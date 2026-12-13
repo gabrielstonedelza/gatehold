@@ -6,6 +6,7 @@ keeping a real secret turns Gatehold's own storage into a target.
 
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any
@@ -94,7 +95,7 @@ class Redactor:
 
     def json(self, value: Any) -> str:
         """Redact a decoded JSON value and return it as JSON text of bounded length."""
-        text = json.dumps(self._value(value), ensure_ascii=False, separators=(",", ":"))
+        text = json.dumps(self.value(value), ensure_ascii=False, separators=(",", ":"))
         return text if len(text) <= STORE_LIMIT else text[:STORE_LIMIT] + "…[truncated]"
 
     def text(self, text: str) -> str:
@@ -126,11 +127,12 @@ class Redactor:
         self.kinds.add("generic")
         return match[0].removesuffix(value) + _marker("generic", value)
 
-    def _value(self, value: Any) -> Any:
+    def value(self, value: Any) -> Any:
+        """Redact a decoded JSON value, keeping its structure."""
         if isinstance(value, str):
             return self.text(value)
         if isinstance(value, list):
-            return [self._value(item) for item in value]
+            return [self.value(item) for item in value]
         if isinstance(value, dict):
             return self._object(value)
         return value
@@ -145,7 +147,7 @@ class Redactor:
                 # Cannot be searched for secrets, and is of little use as evidence.
                 result[safe_key] = f"«omitted:{len(item)} characters of base64»"
             else:
-                result[safe_key] = self._value(item)
+                result[safe_key] = self.value(item)
         return result
 
     def _secret(self, value: Any) -> Any:
@@ -153,7 +155,7 @@ class Redactor:
         if isinstance(value, list):
             return [self._secret(item) for item in value]
         if isinstance(value, dict):  # such as a schema describing the parameter
-            return self._value(value)
+            return self.value(value)
         if value is None or isinstance(value, bool) or value == "":
             return value
         before = set(self.kinds)
@@ -168,3 +170,17 @@ class Redactor:
     @staticmethod
     def _is_binary(key: str, parent: dict[str, Any]) -> bool:
         return key == "blob" or (key == "data" and parent.get("type") in ("image", "audio"))
+
+
+def redact_command(command: Sequence[str]) -> list[str]:
+    """Redact a command line, including a secret that follows its option: ``--api-key abc``."""
+    redactor = Redactor()
+    result: list[str] = []
+    for index, argument in enumerate(command):
+        option = command[index - 1] if index else ""
+        if option.startswith("-") and "=" not in option and not argument.startswith("-"):
+            # As an object, so that the option's name is taken into account.
+            result.append(next(iter(redactor.value({option.lstrip("-"): argument}).values())))
+        else:
+            result.append(redactor.text(argument))
+    return result

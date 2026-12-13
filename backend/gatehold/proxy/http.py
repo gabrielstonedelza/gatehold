@@ -19,9 +19,10 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from gatehold.api.body import read_body
 from gatehold.config import Settings
-from gatehold.events import new_id
+from gatehold.events import Transport, new_id
 from gatehold.proxy.conversation import Conversation, make_id
 from gatehold.proxy.recorder import Recorder
+from gatehold.proxy.redact import Redactor
 
 router = APIRouter()
 log = structlog.get_logger(__name__)
@@ -74,8 +75,9 @@ class Conversations:
         self._entries: OrderedDict[tuple[str, ...], _Entry] = OrderedDict()
 
     def find(
-        self, server_id: str, client: str, user_agent: str, session: str | None
+        self, name: str, url: str, client: str, user_agent: str, session: str | None
     ) -> Conversation:
+        server_id = make_id(name, url)
         key = (server_id, "session", session) if session else (server_id, client, user_agent)
         now = time.monotonic()
         entry = self._entries.pop(key, None)
@@ -84,6 +86,9 @@ class Conversations:
             hashed = hashlib.sha256(f"{server_id}\0{session}".encode()).hexdigest()[:32]
             conversation = Conversation(
                 server_id=server_id,
+                server_name=name,
+                transport=Transport.HTTP,
+                target=url,
                 host=client,
                 fallback_name=user_agent.split("/")[0].split(" ")[0] or "unknown",
                 session_id=hashed if session else new_id(),
@@ -174,12 +179,14 @@ async def proxy(name: str, request: Request) -> Response:
     url = httpx2.URL(str(settings.servers[name]))
     if request.query_params:
         url = url.copy_merge_params(str(request.query_params))
-    server_id = make_id(name, f"{url.scheme}://{url.netloc.decode()}{url.path}")
+    # Without user information and query, which may hold credentials.
+    public_url = Redactor().text(f"{url.scheme}://{url.netloc.decode()}{url.path}")
     body = await read_body(request, MAX_REQUEST_BYTES)
 
     def find(session: str | None) -> Conversation:
         return conversations.find(
-            server_id,
+            name,
+            public_url,
             request.client.host if request.client else "unknown",
             request.headers.get("user-agent", ""),
             session,

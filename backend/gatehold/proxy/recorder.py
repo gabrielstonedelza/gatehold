@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 
 import structlog
 
-from gatehold.events import Event
+from gatehold.events import EventBatch, SessionInfo
 from gatehold.proxy.conversation import Conversation, Message
 
 log = structlog.get_logger(__name__)
@@ -19,7 +19,38 @@ FLUSH_SECONDS = 1.0
 IDLE_SECONDS = 10.0
 MAX_QUEUED_BYTES = 256_000_000
 
-Sink = Callable[[list[Event]], None]
+Sink = Callable[[EventBatch], None]
+
+
+class _Collector:
+    """Builds up the next batch."""
+
+    def __init__(self) -> None:
+        self._batch = EventBatch()
+        self._sessions: dict[tuple[str, str], SessionInfo] = {}
+        self._size = 0
+
+    @property
+    def empty(self) -> bool:
+        return not self._sessions
+
+    @property
+    def full(self) -> bool:
+        return len(self._batch.events) >= FLUSH_EVENTS or self._size >= FLUSH_BYTES
+
+    def add(self, new: EventBatch) -> None:
+        self._batch.events += new.events
+        self._batch.tool_lists += new.tool_lists
+        for session in new.sessions:
+            self._sessions[session.session_id, session.agent_id] = session
+        for event in new.events:
+            self._size += len(event.args_redacted or "") + len(event.result_redacted or "")
+        for tool_list in new.tool_lists:
+            self._size += len(tool_list.model_dump_json())
+
+    def finish(self) -> EventBatch:
+        self._batch.sessions = list(self._sessions.values())
+        return self._batch
 
 
 class Recorder:
@@ -28,7 +59,9 @@ class Recorder:
 
     def __init__(self, sink: Sink) -> None:
         self._sink = sink
-        self._queue: queue.SimpleQueue[tuple[Conversation, Message] | None] = queue.SimpleQueue()
+        self._queue: queue.SimpleQueue[tuple[Conversation, Message | None] | None] = (
+            queue.SimpleQueue()
+        )
         self._lock = threading.Lock()
         self._queued_bytes = 0
         self._dropped = 0
@@ -45,6 +78,11 @@ class Recorder:
             self._queued_bytes += len(raw)
         self._queue.put((conversation, message))
 
+    def end(self, conversation: Conversation) -> None:
+        """Note that a conversation is over."""
+        conversation.ended_at = datetime.now(UTC)
+        self._queue.put((conversation, None))
+
     def close(self, timeout: float = 10) -> None:
         """Record what is queued, then stop."""
         self._queue.put(None)
@@ -53,42 +91,43 @@ class Recorder:
             log.error("events_lost", reason="recording did not finish before shutdown")
 
     def _run(self) -> None:
-        events: list[Event] = []
-        size = 0
+        collector = _Collector()
         deadline = time.monotonic() + IDLE_SECONDS
         while True:
             try:
                 item = self._queue.get(timeout=max(0, deadline - time.monotonic()))
             except queue.Empty:
-                self._flush(events)
-                events, size, deadline = [], 0, time.monotonic() + IDLE_SECONDS
+                self._flush(collector.finish())
+                collector, deadline = _Collector(), time.monotonic() + IDLE_SECONDS
                 continue
             if item is None:
-                self._flush(events)
+                self._flush(collector.finish())
                 return
-            conversation, message = item
-            if not events:
+            if collector.empty:
                 deadline = time.monotonic() + FLUSH_SECONDS
-            try:
-                new = conversation.observe(message)
-            except Exception as error:
-                # The type only: the message could quote unredacted content.
-                log.error("event_lost", error=type(error).__name__)
-                new = []
-            with self._lock:
-                self._queued_bytes -= len(message.raw)
-            events += new
-            size += sum(len(e.args_redacted or "") + len(e.result_redacted or "") for e in new)
-            if len(events) >= FLUSH_EVENTS or size >= FLUSH_BYTES:
-                self._flush(events)
-                events, size, deadline = [], 0, time.monotonic() + IDLE_SECONDS
+            collector.add(self._observe(*item))
+            if collector.full:
+                self._flush(collector.finish())
+                collector, deadline = _Collector(), time.monotonic() + IDLE_SECONDS
 
-    def _flush(self, events: list[Event]) -> None:
+    def _observe(self, conversation: Conversation, message: Message | None) -> EventBatch:
+        if message is None:
+            return EventBatch(sessions=[conversation.info])
+        with self._lock:
+            self._queued_bytes -= len(message.raw)
+        try:
+            return conversation.observe(message)
+        except Exception as error:
+            # The type only: the message could quote unredacted content.
+            log.error("event_lost", error=type(error).__name__)
+            return EventBatch()
+
+    def _flush(self, batch: EventBatch) -> None:
         with self._lock:
             dropped, self._dropped = self._dropped, 0
         if dropped:
             log.error("events_lost", count=dropped, reason="recording could not keep up")
         try:
-            self._sink(events)
+            self._sink(batch)
         except Exception as error:
-            log.error("events_lost", count=len(events), error=type(error).__name__)
+            log.error("events_lost", count=len(batch.events), error=type(error).__name__)

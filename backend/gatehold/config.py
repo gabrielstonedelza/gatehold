@@ -69,6 +69,8 @@ class Settings(BaseSettings):
     with these same settings."""
     ingest_token: SecretStr | None = None
     """Shared by the server and ``gatehold wrap``. Created in the data directory when unset."""
+    admin_token: SecretStr | None = None
+    """Gives full access to the API. Created in the data directory when unset."""
 
     log_level: Literal["debug", "info", "warning", "error"] = "info"
     log_format: Literal["console", "json"] = "console"
@@ -98,8 +100,11 @@ class Settings(BaseSettings):
                 f"refusing to listen on {self.host} without TLS: set tls_cert and tls_key, "
                 "or allow_insecure_bind if access is restricted some other way"
             )
-        if self.ingest_token is not None and not self.ingest_token.get_secret_value():
-            self.ingest_token = None
+        # Docker Compose passes on an unset variable as an empty one.
+        for name in ("ingest_token", "admin_token"):
+            token: SecretStr | None = getattr(self, name)
+            if token is not None and not token.get_secret_value():
+                setattr(self, name, None)
         return self
 
     @property
@@ -132,14 +137,20 @@ class Settings(BaseSettings):
         return self.data_dir / "spool"
 
     def load_ingest_token(self) -> str:
+        return self._load_token("ingest", self.ingest_token)
+
+    def load_admin_token(self) -> str:
+        return self._load_token("admin", self.admin_token)
+
+    def _load_token(self, name: str, configured: SecretStr | None) -> str:
         """The configured token, or the one in the data directory, created on first use."""
-        if self.ingest_token is not None:
-            return self.ingest_token.get_secret_value()
-        path = self.data_dir / "ingest.token"
+        if configured is not None:
+            return configured.get_secret_value()
+        path = self.data_dir / f"{name}.token"
         if not path.exists():
             self.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             # Linked into place, so that a process racing this one never reads half a token.
-            temporary = self.data_dir / f".ingest-{secrets.token_hex(8)}"
+            temporary = self.data_dir / f".{name}-{secrets.token_hex(8)}"
             temporary.touch(mode=0o600)
             temporary.write_text(secrets.token_urlsafe(32))
             with contextlib.suppress(FileExistsError):

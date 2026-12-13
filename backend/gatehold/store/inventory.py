@@ -1,0 +1,211 @@
+"""The inventory of agents, MCP servers and tools, built from what the proxy sees."""
+
+import hashlib
+import threading
+from collections.abc import Iterable
+from datetime import datetime
+
+import structlog
+from sqlalchemy import Engine
+from sqlmodel import Session as DbSession
+from sqlmodel import col, select
+
+from gatehold.events import Direction, EventBatch, SessionInfo, ToolDefinition
+from gatehold.store.models import (
+    Agent,
+    ClientType,
+    McpServer,
+    ServerStatus,
+    Session,
+    Tool,
+    ToolUse,
+    ToolVersion,
+    now,
+)
+
+log = structlog.get_logger(__name__)
+
+
+class NotFoundError(Exception):
+    pass
+
+
+class ChangedError(Exception):
+    """What was reviewed is no longer what is there."""
+
+
+def client_type(name: str) -> ClientType:
+    name = name.lower()
+    if name.startswith("claude-code"):
+        return ClientType.CLAUDE_CODE
+    if name.startswith("cursor"):
+        return ClientType.CURSOR
+    return ClientType.UNKNOWN if name == "unknown" else ClientType.CUSTOM
+
+
+def revision(tools: Iterable[Tool]) -> str:
+    """Identifies the current definitions of all of a server's tools."""
+    lines = sorted(f"{tool.id} {tool.desc_hash}" for tool in tools)
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()
+
+
+class Inventory:
+    def __init__(self, database: Engine) -> None:
+        self._database = database
+        # Every change reads before it writes, so only one may run at a time.
+        self._lock = threading.Lock()
+
+    def record(self, batch: EventBatch) -> None:
+        """Update the inventory. Batches can arrive late, twice, or out of order."""
+        if not batch.sessions:
+            return
+        with self._lock, DbSession(self._database) as db:
+            for info in batch.sessions:
+                self._record_session(db, info, batch)
+            db.flush()
+            for event in batch.events:
+                if event.tool_name and event.direction is Direction.REQUEST:
+                    self._record_use(db, event.agent_id, event.server_id, event.tool_name, event.ts)
+            for tool_list in batch.tool_lists:
+                for definition in tool_list.tools:
+                    self._record_tool(db, tool_list.server_id, definition, tool_list.ts)
+            db.commit()
+
+    @staticmethod
+    def _record_session(db: DbSession, info: SessionInfo, batch: EventBatch) -> None:
+        times = [
+            event.ts
+            for event in batch.events
+            if event.session_id == info.session_id and event.agent_id == info.agent_id
+        ]
+        first = min(times, default=info.ended_at or now())
+        last = max(times, default=first)
+
+        agent = db.get(Agent, info.agent_id) or Agent(
+            id=info.agent_id,
+            name=info.agent_name,
+            client_type=client_type(info.agent_name),
+            host=info.host,
+            first_seen=first,
+            last_seen=last,
+        )
+        server = db.get(McpServer, info.server_id) or McpServer(
+            id=info.server_id,
+            name=info.server_name,
+            transport=info.transport,
+            command_or_url=info.target,
+            first_seen=first,
+            last_seen=last,
+        )
+        for seen in (agent, server):
+            seen.first_seen = min(seen.first_seen, first)
+            seen.last_seen = max(seen.last_seen, last)
+            db.add(seen)
+        db.flush()  # the session refers to both
+
+        session = db.get(Session, info.session_id) or Session(
+            id=info.session_id,
+            agent_id=info.agent_id,
+            server_id=info.server_id,
+            started_at=first,
+            transport=info.transport,
+        )
+        session.agent_id = info.agent_id  # known only once the client gives its name
+        session.started_at = min(session.started_at, first)
+        session.ended_at = info.ended_at or session.ended_at
+        db.add(session)
+
+    @staticmethod
+    def _record_use(db: DbSession, agent: str, server: str, tool: str, ts: datetime) -> None:
+        use = db.get(ToolUse, (agent, server, tool)) or ToolUse(
+            agent_id=agent, server_id=server, tool_name=tool, first_used=ts, last_used=ts
+        )
+        use.first_used = min(use.first_used, ts)
+        use.last_used = max(use.last_used, ts)
+        db.add(use)
+        db.flush()
+
+    @staticmethod
+    def _record_tool(
+        db: DbSession, server_id: str, definition: ToolDefinition, ts: datetime
+    ) -> None:
+        content = definition.model_dump(exclude={"name"})
+        tool = db.exec(
+            select(Tool).where(Tool.server_id == server_id, Tool.name == definition.name)
+        ).first()
+        if tool is None:
+            tool = Tool(
+                server_id=server_id,
+                name=definition.name,
+                first_seen=ts,
+                changed_at=ts,
+                last_seen=ts,
+                **content,
+            )
+            db.add(tool)
+            db.flush()
+            db.add(ToolVersion(tool_id=tool.id, version=1, seen_at=ts, **content))
+            db.flush()
+            return
+
+        version = db.exec(
+            select(ToolVersion).where(
+                ToolVersion.tool_id == tool.id, ToolVersion.desc_hash == definition.desc_hash
+            )
+        ).first()
+        if version is None:
+            newest = db.exec(
+                select(ToolVersion.version)
+                .where(ToolVersion.tool_id == tool.id)
+                .order_by(col(ToolVersion.version).desc())
+            ).first()
+            version = ToolVersion(tool_id=tool.id, version=(newest or 0) + 1, seen_at=ts, **content)
+        version.seen_at = min(version.seen_at, ts)
+        db.add(version)
+
+        tool.first_seen = min(tool.first_seen, ts)
+        if ts >= tool.last_seen:  # otherwise a late batch, which only adds to the history
+            tool.last_seen = ts
+            if tool.desc_hash != definition.desc_hash:
+                log.warning(
+                    "tool_definition_changed", tool=tool.id, server=server_id, name=tool.name
+                )
+                tool.sqlmodel_update(content)
+                tool.version = version.version
+                tool.changed_at = ts
+        db.add(tool)
+        db.flush()
+
+    def set_server_status(
+        self, server_id: str, status: ServerStatus, reviewed: str | None = None
+    ) -> None:
+        """Approving a server also approves its tools as they are now. ``reviewed`` is the
+        ``revision`` that the person looked at, so that a change in the meantime is not approved
+        unseen."""
+        with self._lock, DbSession(self._database) as db:
+            server = db.get(McpServer, server_id)
+            if server is None:
+                raise NotFoundError
+            if status is ServerStatus.APPROVED:
+                tools = db.exec(select(Tool).where(Tool.server_id == server_id)).all()
+                if revision(tools) != reviewed:
+                    raise ChangedError
+                for tool in tools:
+                    tool.approved_hash = tool.desc_hash
+                    db.add(tool)
+            server.status = status
+            db.add(server)
+            db.commit()
+        log.info("server_status_set", server=server_id, status=status.value)
+
+    def approve_tool(self, tool_id: str, desc_hash: str) -> None:
+        with self._lock, DbSession(self._database) as db:
+            tool = db.get(Tool, tool_id)
+            if tool is None:
+                raise NotFoundError
+            if tool.desc_hash != desc_hash:
+                raise ChangedError
+            tool.approved_hash = desc_hash
+            db.add(tool)
+            db.commit()
+        log.info("tool_approved", tool=tool_id)

@@ -23,7 +23,14 @@ def open_database(path: Path) -> Engine:
 
     config = Config()
     config.set_main_option("script_location", "gatehold.store:migrations")
-    with engine.begin() as connection:
+    with engine.connect() as connection:
+        # SQLite changes most things by rebuilding the table, which foreign keys would prevent.
+        # The setting has no effect inside a transaction, so it comes first.
+        connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        # Python would otherwise not start a transaction for schema changes.
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
         config.attributes["connection"] = connection
         command.upgrade(config, "head")
+        connection.commit()
+    engine.dispose()  # new connections enforce foreign keys again
     return engine

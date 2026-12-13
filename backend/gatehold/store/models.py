@@ -8,7 +8,7 @@ from sqlalchemy import JSON, DateTime, Dialect, String, UniqueConstraint
 from sqlalchemy.types import TypeDecorator
 from sqlmodel import Field, SQLModel
 
-from gatehold.events import Decision, new_id
+from gatehold.events import Decision, Transport, new_id
 
 
 class UTCDateTime(TypeDecorator[datetime]):
@@ -54,11 +54,6 @@ class ClientType(StrEnum):
     CURSOR = "cursor"
     CUSTOM = "custom"
     UNKNOWN = "unknown"
-
-
-class Transport(StrEnum):
-    STDIO = "stdio"
-    HTTP = "http"
 
 
 class ServerStatus(StrEnum):
@@ -128,6 +123,7 @@ class Agent(SQLModel, table=True):
 class Session(SQLModel, table=True):
     id: str = Field(default_factory=new_id, primary_key=True)
     agent_id: str = Field(foreign_key="agent.id", index=True)
+    server_id: str = Field(foreign_key="mcpserver.id", index=True)
     started_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
     ended_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
     transport: Transport = Field(sa_type=StrEnumType(Transport))
@@ -140,9 +136,12 @@ class McpServer(SQLModel, table=True):
     command_or_url: str
     status: ServerStatus = Field(default=ServerStatus.UNAPPROVED, sa_type=StrEnumType(ServerStatus))
     first_seen: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    last_seen: datetime = Field(default_factory=now, sa_type=UTCDateTime)
 
 
 class Tool(SQLModel, table=True):
+    """A tool with its current definition, which is also in its ``ToolVersion`` history."""
+
     __table_args__ = (UniqueConstraint("server_id", "name"),)
 
     id: str = Field(default_factory=new_id, primary_key=True)
@@ -150,19 +149,40 @@ class Tool(SQLModel, table=True):
     name: str
     description: str = ""
     input_schema: dict[str, Any] = Field(default_factory=dict, sa_type=JSON)
+    other: dict[str, Any] = Field(default_factory=dict, sa_type=JSON)
     desc_hash: str
     version: int = 1
+    approved_hash: str | None = None
+    """The definition that a person approved. If it is not the current one, the tool changed."""
     first_seen: datetime = Field(default_factory=now, sa_type=UTCDateTime)
     changed_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    last_seen: datetime = Field(default_factory=now, sa_type=UTCDateTime)
 
 
 class ToolVersion(SQLModel, table=True):
+    """Each distinct definition a tool has had, numbered in the order they became known."""
+
+    __table_args__ = (UniqueConstraint("tool_id", "desc_hash"),)
+
     id: str = Field(default_factory=new_id, primary_key=True)
     tool_id: str = Field(foreign_key="tool.id", index=True)
+    version: int
     desc_hash: str
     description: str = ""
     input_schema: dict[str, Any] = Field(default_factory=dict, sa_type=JSON)
+    other: dict[str, Any] = Field(default_factory=dict, sa_type=JSON)
     seen_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+
+
+class ToolUse(SQLModel, table=True):
+    """Which agents call which tools. By name, because an agent can call a tool that its server
+    never listed."""
+
+    agent_id: str = Field(foreign_key="agent.id", primary_key=True)
+    server_id: str = Field(foreign_key="mcpserver.id", primary_key=True)
+    tool_name: str = Field(primary_key=True)
+    first_used: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    last_used: datetime = Field(default_factory=now, sa_type=UTCDateTime)
 
 
 class Case(SQLModel, table=True):

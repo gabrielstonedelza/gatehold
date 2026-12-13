@@ -1,5 +1,7 @@
 import os
+import sqlite3
 import stat
+import threading
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta, timezone
@@ -13,9 +15,9 @@ from sqlmodel import Session as DbSession
 from sqlmodel import SQLModel, select
 
 from gatehold.config import Settings
-from gatehold.events import Direction, Event
+from gatehold.events import Direction, Event, EventBatch, SessionInfo, Transport
 from gatehold.proxy.delivery import Spool
-from gatehold.store.models import Agent, ClientType, Session, Transport
+from gatehold.store.models import Agent, ClientType, Session
 from gatehold.store.store import Store
 
 
@@ -39,6 +41,20 @@ def make_event(ts: datetime, agent_id: str = "agent1") -> Event:
         latency_ms=1.5,
         sensitivity_tags=["source:env"],
     )
+
+
+def make_batch(events: list[Event]) -> EventBatch:
+    session = SessionInfo(
+        session_id="s1",
+        agent_id="agent1",
+        agent_name="Agent",
+        host="laptop",
+        server_id="fs",
+        server_name="files",
+        transport=Transport.STDIO,
+        target="run files",
+    )
+    return EventBatch(events=events, sessions=[session])
 
 
 def test_data_directory_is_private(settings: Settings, store: Store) -> None:
@@ -68,7 +84,7 @@ def test_reopening_keeps_data(settings: Settings, store: Store) -> None:
 
 def test_foreign_keys_are_enforced(store: Store) -> None:
     with DbSession(store.database) as db:
-        db.add(Session(agent_id="missing", transport=Transport.STDIO))
+        db.add(Session(agent_id="missing", server_id="missing", transport=Transport.STDIO))
         with pytest.raises(IntegrityError):
             db.commit()
 
@@ -124,11 +140,50 @@ def test_maintenance_merges_small_files_and_drops_old_days(
     assert store.events.recent() == events[::-1]
 
 
+def test_writing_to_an_expired_day_during_maintenance(store: Store) -> None:
+    old = datetime.now(UTC) - timedelta(days=60)
+    done = threading.Event()
+
+    def maintain() -> None:
+        while not done.is_set():
+            store.events.maintain(retention_days=30)
+
+    thread = threading.Thread(target=maintain)
+    thread.start()
+    try:
+        for _ in range(150):
+            store.events.write([make_event(old)])
+    finally:
+        done.set()
+        thread.join()
+
+
 def test_a_damaged_spool_file_does_not_block_the_rest(settings: Settings, store: Store) -> None:
     spool = Spool(settings.spool_dir)
     (settings.spool_dir / "0-damaged.json").write_text("{")
     event = make_event(datetime.now(UTC))
-    spool.add([event])
+    spool.add(make_batch([event]))
     store.collect_spool(settings.spool_dir)
     assert store.events.recent() == [event]
     assert [path.name for path in settings.spool_dir.iterdir()] == ["0-damaged.rejected"]
+
+
+def test_a_failed_migration_changes_nothing(settings: Settings) -> None:
+    store = Store.open(settings)
+    event = make_event(datetime.now(UTC))
+    store.add(make_batch([event]))
+    with store.database.connect() as connection:
+        connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        connection.exec_driver_sql("ALTER TABLE mcpserver DROP COLUMN last_seen")
+        connection.exec_driver_sql("UPDATE alembic_version SET version_num = '0001'")
+        connection.exec_driver_sql("DROP TABLE tooluse")
+        connection.commit()
+    store.close()
+    # One server exists, for which the new column has no value: nothing may be half done.
+    with pytest.raises(IntegrityError):
+        Store.open(settings)
+    with sqlite3.connect(settings.sqlite_path) as raw:
+        tables = {name for (name,) in raw.execute("SELECT name FROM sqlite_master")}
+        assert {"tool", "toolversion", "session"} <= tables
+        assert raw.execute("SELECT version_num FROM alembic_version").fetchone() == ("0001",)
+    raw.close()

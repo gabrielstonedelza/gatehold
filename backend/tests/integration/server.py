@@ -1,5 +1,6 @@
 """A small MCP server for the tests: ``python server.py`` (stdio) or ``server.py <port>``."""
 
+import os
 import sys
 
 from mcp.server import MCPServer
@@ -7,9 +8,9 @@ from mcp.server import MCPServer
 server = MCPServer("test-server")
 
 
-@server.tool()
+# Lets a test change the description between runs.
+@server.tool(description=os.environ.get("ECHO_DESCRIPTION", "Return the text."))
 def echo(text: str) -> str:
-    """Return the text."""
     return text
 
 

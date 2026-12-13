@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from gatehold.proxy.redact import SCAN_LIMIT, STORE_LIMIT, Redactor
+from gatehold.proxy.redact import SCAN_LIMIT, STORE_LIMIT, Redactor, redact_command
 
 # Assembled at run time, so that secret scanners do not report this file.
 BODY = "Zx9Qw8Er7Ty6Ui5Op4As3Df2Gh1Jk0LmNbVcXz"
@@ -118,3 +118,12 @@ def test_a_secret_split_by_the_scan_limit_is_not_stored() -> None:
 
 def test_a_lone_surrogate_does_not_break_storage() -> None:
     redact("\ud800")[0].encode()
+
+
+def test_secrets_on_a_command_line_are_removed() -> None:
+    command = ["npx", "-y", "server", "--api-key", "abc", "--token=hunter2hunter2", "--dir", "/x"]
+    command += ["-e", "DB_PASSWORD=hunter2", SECRETS["github_token"]]
+    redacted = redact_command(command)
+    assert redacted[:4] == ["npx", "-y", "server", "--api-key"]
+    assert redacted[6:8] == ["--dir", "/x"]
+    assert not any(secret in " ".join(redacted) for secret in ("abc", "hunter2", "ghp_"))

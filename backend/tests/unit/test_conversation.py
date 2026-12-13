@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from gatehold.events import Direction, Event
+from gatehold.events import Direction, Event, Transport
 from gatehold.proxy.conversation import UNREADABLE, Conversation, Message
 from gatehold.proxy.http import MAX_RECORDED_BYTES, _EventStream
 from gatehold.proxy.stdio import server_name
@@ -14,12 +14,18 @@ def observe(
     conversation: Conversation, message: Any, *, from_agent: bool = True, clock: float = 0
 ) -> list[Event]:
     raw = message if isinstance(message, bytes) else json.dumps(message).encode()
-    return conversation.observe(Message(raw, from_agent, datetime.now(UTC), clock))
+    return conversation.observe(Message(raw, from_agent, datetime.now(UTC), clock)).events
 
 
 @pytest.fixture
 def conversation() -> Conversation:
-    return Conversation(server_id="server", host="host")
+    return Conversation(
+        server_id="server",
+        server_name="server",
+        transport=Transport.STDIO,
+        target="run",
+        host="host",
+    )
 
 
 def call(message_id: Any, tool: str = "t") -> dict[str, Any]:

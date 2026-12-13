@@ -5,8 +5,9 @@ See what your AI agents do. Stop what they shouldn't.
 Gatehold is a self-hosted security monitor for AI agent tool activity (MCP servers and tool
 calls). [GATEHOLD_SPEC.md](GATEHOLD_SPEC.md) is the full specification and build plan.
 
-**Status:** Phase 2 (Proxy). Gatehold relays and records MCP traffic. It does not yet detect or
-block anything, and the console does not yet show what was recorded.
+**Status:** Phase 3 (Inventory). Gatehold relays and records MCP traffic, and keeps an inventory of
+agents, servers and tools. It does not yet detect or block anything, and the console does not yet
+show what was recorded.
 
 ## Run
 
@@ -17,8 +18,8 @@ docker compose up --build
 - API health: http://127.0.0.1:7470/api/health
 - Console: http://127.0.0.1:7471
 
-Both ports are published on loopback only. There is no authentication until Phase 6, so do not
-expose them.
+Both ports are published on loopback only. Accounts and roles arrive in Phase 6, so do not expose
+them until then.
 
 ## Put an agent behind Gatehold
 
@@ -69,6 +70,34 @@ in memory first, for example with `«redacted:github_token:VcXz»`. Recognition 
 and by names such as `password`, so a secret with neither can be missed. At most 64,000 characters are
 kept per message.
 
+## Inventory
+
+Gatehold lists every agent, MCP server and tool it sees, and keeps each version of a tool's
+definition. The API needs the administrator token, which is created in the data directory:
+
+```bash
+TOKEN=$(cat ~/.gatehold/data/admin.token)
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:7470/api/servers
+```
+
+With Docker, set `GATEHOLD_ADMIN_TOKEN` to a long random value for `docker compose` instead.
+
+| Request | Purpose |
+|---|---|
+| `GET /api/agents` | Agents |
+| `GET /api/servers?status=unapproved` | Servers, optionally by status |
+| `GET /api/servers/{id}` | One server with its tools, its agents and its current `revision` |
+| `PATCH /api/servers/{id}` | `{"status": "approved", "revision": "..."}`, or `blocked` or `unapproved` |
+| `GET /api/tools?state=changed` | Tools, most recently changed first. States: `new`, `approved`, `changed` |
+| `GET /api/tools/{id}` | One tool with all versions of its definition |
+| `POST /api/tools/{id}/approve` | `{"desc_hash": "..."}` accepts a changed definition |
+
+Approving a server approves its tools as they are at that moment. The `revision` proves that you saw
+the current ones: if a tool changed while you were looking, the request is refused.
+
+**Blocking a server only records your decision for now.** Its traffic is not stopped until policies
+are enforced, in Phase 5.
+
 ## Develop
 
 Needs [uv](https://docs.astral.sh/uv/) and Node.js 22.
@@ -104,6 +133,7 @@ Set environment variables, or the same names in lower case without the prefix in
 | `GATEHOLD_RETENTION_DAYS` | `30` | Days of events to keep |
 | `GATEHOLD_SERVER_URL` | from host and port | Where `gatehold wrap` finds the server |
 | `GATEHOLD_INGEST_TOKEN` | created in the data directory | Lets `gatehold wrap` submit events |
+| `GATEHOLD_ADMIN_TOKEN` | created in the data directory | Gives full access to the API |
 | `GATEHOLD_LOG_LEVEL` | `info` | `debug`, `info`, `warning` or `error` |
 | `GATEHOLD_LOG_FORMAT` | `console` | `console` or `json` |
 

@@ -5,6 +5,7 @@ keep the added latency far below a millisecond.
 """
 
 import os
+import shlex
 import shutil
 import signal
 import socket
@@ -18,10 +19,11 @@ from types import FrameType
 import structlog
 
 from gatehold.config import Settings
+from gatehold.events import Transport
 from gatehold.proxy.conversation import Conversation, make_id
 from gatehold.proxy.delivery import Delivery
 from gatehold.proxy.recorder import Recorder
-from gatehold.proxy.redact import Redactor
+from gatehold.proxy.redact import redact_command
 
 log = structlog.get_logger(__name__)
 
@@ -87,11 +89,15 @@ def wrap(settings: Settings, command: Sequence[str], name: str | None = None) ->
         print(f"gatehold: command not found: {command[0]}", file=sys.stderr)
         return 127
 
-    redactor = Redactor()
-    identity = [redactor.text(part) for part in command]
+    identity = redact_command(command)
+    name = name or server_name(identity)
     host = socket.gethostname()
     conversation = Conversation(
-        server_id=make_id(name or server_name(identity), host, *identity), host=host
+        server_id=make_id(name, host, *identity),
+        server_name=name,
+        transport=Transport.STDIO,
+        target=shlex.join(identity),
+        host=host,
     )
 
     # The server has no business with the token that lets a process submit events.
@@ -130,6 +136,7 @@ def wrap(settings: Settings, command: Sequence[str], name: str | None = None) ->
         child.terminate()  # nobody is left to read the answers
     status = child.wait()
     if recording:
+        recording[0].end(conversation)
         recording[0].close()
         recording[1].close()
     return status if status >= 0 else 128 - status

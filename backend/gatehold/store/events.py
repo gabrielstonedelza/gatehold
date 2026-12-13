@@ -53,7 +53,8 @@ def _connect() -> duckdb.DuckDBPyConnection:
 class EventStore:
     def __init__(self, root: Path) -> None:
         self._root = root
-        # Keeps maintenance from deleting files that a query has listed but not yet read.
+        # Keeps maintenance from deleting files that a query has listed but not yet read, or a
+        # directory that is being written to.
         self._lock = threading.Lock()
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
 
@@ -67,8 +68,9 @@ class EventStore:
         name = batch_id or new_id()
         for (day, agent), batch in partitions.items():
             directory = self._root / f"date={day}" / f"agent={agent}"
-            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-            self._write_file(directory / f"{name}.parquet", batch)
+            with self._lock:
+                directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+                self._write_file(directory / f"{name}.parquet", batch)
 
     def _write_file(self, path: Path, events: list[Event]) -> None:
         columns = ", ".join(f"{column} {kind}" for column, kind in _COLUMNS.items())

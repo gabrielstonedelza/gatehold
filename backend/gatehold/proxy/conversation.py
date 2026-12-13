@@ -12,11 +12,20 @@ import hashlib
 import json
 import re
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
-from gatehold.events import Direction, Event, new_id
+from gatehold.events import (
+    Direction,
+    Event,
+    EventBatch,
+    SessionInfo,
+    ToolDefinition,
+    ToolList,
+    Transport,
+    new_id,
+)
 from gatehold.proxy.redact import Redactor
 
 _CLIENT_INFO_META = "io.modelcontextprotocol/clientInfo"
@@ -31,6 +40,30 @@ def make_id(name: str, *identity: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "unknown"
     digest = hashlib.sha256("\0".join([name, *identity]).encode("utf-8", "replace"))
     return f"{slug}-{digest.hexdigest()[:8]}"
+
+
+def _tools(result: Any) -> list[ToolDefinition]:
+    listed = result.get("tools") if isinstance(result, dict) else None
+    tools = []
+    for tool in listed if isinstance(listed, list) else []:
+        if not isinstance(tool, dict) or not isinstance(tool.get("name"), str):
+            continue
+        # ``_meta`` is not part of what the agent is told.
+        tool = {key: value for key, value in tool.items() if key != "_meta"}
+        canonical = json.dumps(tool, sort_keys=True, separators=(",", ":"))
+        safe = Redactor().value(tool)
+        schema = safe.pop("inputSchema", None)
+        description = safe.pop("description", None)
+        tools.append(
+            ToolDefinition(
+                name=safe.pop("name")[:_MAX_NAME],
+                description=description if isinstance(description, str) else "",
+                input_schema=schema if isinstance(schema, dict) else {},
+                other=safe,
+                desc_hash=hashlib.sha256(canonical.encode()).hexdigest(),
+            )
+        )
+    return tools
 
 
 @dataclass(frozen=True)
@@ -54,42 +87,62 @@ class Conversation:
     """One agent talking to one server."""
 
     server_id: str
+    server_name: str
+    transport: Transport
+    target: str
+    """The server's command or URL, redacted."""
     host: str
     """Where the agent runs, to tell apart the same client on different machines."""
     client_name: str | None = None
     fallback_name: str = "unknown"
     """Used for as long as the client has not given its name."""
     session_id: str = field(default_factory=new_id)
+    ended_at: datetime | None = None
     parent: "Conversation | None" = None
     _pending: OrderedDict[tuple[bool, str], _Pending] = field(default_factory=OrderedDict)
 
     @property
-    def agent_id(self) -> str:
+    def agent_name(self) -> str:
         known = self.client_name or (self.parent and self.parent.client_name)
-        return make_id(known or self.fallback_name, self.host)
+        return known or self.fallback_name
+
+    @property
+    def agent_id(self) -> str:
+        return make_id(self.agent_name, self.host)
+
+    @property
+    def info(self) -> SessionInfo:
+        return SessionInfo(
+            session_id=self.session_id,
+            agent_id=self.agent_id,
+            agent_name=self.agent_name,
+            host=self.host,
+            server_id=self.server_id,
+            server_name=self.server_name,
+            transport=self.transport,
+            target=self.target,
+            ended_at=self.ended_at,
+        )
 
     def exchange(self) -> "Conversation":
         """For one HTTP request and its response, where there is no session id: several agents
         may then share this conversation, and use the same message ids at the same time."""
-        return Conversation(
-            server_id=self.server_id,
-            host=self.host,
-            fallback_name=self.fallback_name,
-            session_id=self.session_id,
-            parent=self,
-        )
+        return replace(self, client_name=None, parent=self, _pending=OrderedDict())
 
-    def observe(self, message: Message) -> list[Event]:
+    def observe(self, message: Message) -> EventBatch:
         """Never raises for bad input: a message that cannot be read is still recorded."""
+        batch = EventBatch()
         try:
             decoded = json.loads(message.raw)
             items = decoded if isinstance(decoded, list) else [decoded]
             size = len(message.raw) // max(len(items), 1)
-            return [self._event(item, message, size) for item in items]
+            batch.events = [self._event(item, message, size, batch.tool_lists) for item in items]
         except (ValueError, TypeError, RecursionError):
-            return [self._build(message, len(message.raw), Direction.REQUEST, UNREADABLE)]
+            batch.events = [self._build(message, len(message.raw), Direction.REQUEST, UNREADABLE)]
+        batch.sessions = [self.info]
+        return batch
 
-    def _event(self, item: Any, message: Message, size: int) -> Event:
+    def _event(self, item: Any, message: Message, size: int, tool_lists: list[ToolList]) -> Event:
         if not isinstance(item, dict):
             raise TypeError("not a JSON-RPC message")
         redactor = Redactor()
@@ -117,6 +170,10 @@ class Conversation:
             raise TypeError("not a JSON-RPC message")
         request = self._pending.pop(self._key(not message.from_agent, item), None)
         body = {key: item[key] for key in ("result", "error") if key in item}
+        if request and request.method == "tools/list" and not message.from_agent:
+            tools = _tools(item.get("result"))
+            if tools:
+                tool_lists.append(ToolList(ts=message.ts, server_id=self.server_id, tools=tools))
         return self._build(
             message,
             size,

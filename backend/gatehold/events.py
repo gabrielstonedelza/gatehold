@@ -2,6 +2,7 @@
 starts quickly."""
 
 from enum import StrEnum
+from typing import Any
 from uuid import uuid4
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
@@ -23,6 +24,11 @@ class Decision(StrEnum):
     ALLOW = "allow"
     ALERT = "alert"
     BLOCK = "block"
+
+
+class Transport(StrEnum):
+    STDIO = "stdio"
+    HTTP = "http"
 
 
 class Event(BaseModel):
@@ -50,10 +56,54 @@ class Event(BaseModel):
     sensitivity_tags: list[str] = []
 
 
+class SessionInfo(BaseModel):
+    """Who is talking to what. The server builds its inventory from these."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    session_id: str
+    agent_id: str
+    agent_name: str
+    host: str
+    server_id: str
+    server_name: str
+    transport: Transport
+    target: str
+    """The server's command or URL, redacted."""
+    ended_at: AwareDatetime | None = None
+
+
+class ToolDefinition(BaseModel):
+    """A tool as its server describes it to agents, redacted."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str
+    description: str
+    input_schema: dict[str, Any]
+    other: dict[str, Any]
+    """The rest, such as the title and annotations. Agents see these too."""
+    desc_hash: str
+    """Covers the whole original definition, so that any change shows."""
+
+
+class ToolList(BaseModel):
+    """The answer to one ``tools/list``. Sent apart from its event, where long text is cut off."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ts: AwareDatetime
+    server_id: str
+    tools: list[ToolDefinition]
+
+
 class EventBatch(BaseModel):
-    """What ``gatehold wrap`` sends to the server. Resending a batch is harmless."""
+    """What the proxy hands to the store, or ``gatehold wrap`` sends to the server. Storing a batch
+    again is harmless."""
 
     model_config = ConfigDict(extra="forbid")
 
     batch_id: str = Field(default_factory=new_id, pattern=r"^[0-9a-f]{32}$")
-    events: list[Event]
+    events: list[Event] = []
+    sessions: list[SessionInfo] = []
+    tool_lists: list[ToolList] = []

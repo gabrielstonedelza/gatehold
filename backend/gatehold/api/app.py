@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from gatehold import __version__
-from gatehold.api import health, ingest
+from gatehold.api import health, ingest, inventory
 from gatehold.config import Settings
 from gatehold.proxy import http
 from gatehold.proxy.recorder import Recorder
@@ -35,11 +35,12 @@ def create_app(settings: Settings) -> FastAPI:
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         store = Store.open(settings)
-        recorder = Recorder(store.events.write)
+        recorder = Recorder(store.add)
         app.state.settings = settings
         app.state.store = store
         app.state.recorder = recorder
         app.state.ingest_token = settings.load_ingest_token()
+        app.state.admin_token = settings.load_admin_token()
         app.state.conversations = http.Conversations()
         maintenance = asyncio.create_task(_maintain(store, settings))
         log.info("started", version=__version__, data_dir=str(settings.data_dir))
@@ -68,5 +69,6 @@ def create_app(settings: Settings) -> FastAPI:
     )
     app.include_router(health.router, prefix="/api")
     app.include_router(ingest.router, prefix="/api")
+    app.include_router(inventory.router, prefix="/api")
     app.include_router(http.router)
     return app

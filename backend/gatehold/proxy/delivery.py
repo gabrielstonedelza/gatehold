@@ -12,7 +12,7 @@ import httpx2
 import structlog
 
 from gatehold.config import Settings
-from gatehold.events import Event, EventBatch
+from gatehold.events import EventBatch
 
 log = structlog.get_logger(__name__)
 
@@ -25,9 +25,8 @@ class Spool:
         self._directory = directory
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
 
-    def add(self, events: list[Event]) -> Path:
+    def add(self, batch: EventBatch) -> Path:
         """Raises ``OSError`` when the spool is full."""
-        batch = EventBatch(events=events)
         content = batch.model_dump_json().encode()
         if self._size() + len(content) > MAX_SPOOL_BYTES:
             raise OSError("the spool is full")
@@ -69,9 +68,9 @@ class Delivery:
         self._problem: str | None = None
         self._retry_at = 0.0
 
-    def __call__(self, events: list[Event]) -> None:
-        if events:
-            self._spool.add(events)
+    def __call__(self, batch: EventBatch) -> None:
+        if batch.sessions:
+            self._spool.add(batch)
         if time.monotonic() >= self._retry_at:
             self._deliver()
 
