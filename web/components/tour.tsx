@@ -12,12 +12,12 @@ type Stop = { href: string; target?: string; title: string; text: ReactNode; att
 
 const STOPS: Stop[] = [
   {
-    href: "/",
+    href: "/overview",
     title: "Welcome to Gatehold",
     text: "Your agents call tools, and Gatehold sees every call. This tour shows where to look and what to do, in about three minutes.",
   },
   {
-    href: "/",
+    href: "/overview",
     target: "numbers",
     title: "Overview: is anything wrong?",
     text: "Start your day here. The four numbers say whether something serious is open, and how busy your agents were.",
@@ -65,20 +65,20 @@ const STOPS: Stop[] = [
     text: "Send detections and cases to Splunk, a webhook, syslog or a file. Nothing leaves Gatehold until you set this up.",
   },
   {
-    href: "/",
+    href: "/overview",
     target: "mode",
     title: "Monitor or enforce",
     text: "This always shows whether any policy can block calls. MONITOR means that Gatehold only watches.",
   },
   {
-    href: "/",
+    href: "/overview",
     target: "search",
     title: "Find anything",
     text: "Search for agents, servers, tools, detections and cases, or jump to a page. The same works with ⌘K, Ctrl+K or a slash.",
     attempt: "Press g, then d, to go to detections.",
   },
   {
-    href: "/",
+    href: "/overview",
     title: "That is the tour",
     text: "The checklist on this page has the next steps. You can repeat the tour, or open the documentation, from the menu with your name.",
   },

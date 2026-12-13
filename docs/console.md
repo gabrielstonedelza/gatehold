@@ -1,6 +1,6 @@
 # The console
 
-The console is at <http://localhost:7471>. To be shown around, open the menu with your name, at the bottom
+The console is at <http://localhost:7471/overview>. To be shown around, open the menu with your name, at the bottom
 left, and select **Take the tour**.
 
 ## On every page
@@ -16,6 +16,9 @@ left, and select **Take the tour**.
 ![The overview with its four numbers, the chart and the lists](images/overview.png)
 
 Answers three questions: is anything wrong, what is going on, and what needs you?
+
+- **Traffic through the gate** shows calls on their way from agents to servers. New ones appear as they happen.
+  In between, the latest are shown again, and the line below says so.
 
 - The four numbers lead to what is behind them.
 - **Detections, last 14 days** shows each day by severity. Select a day to see its detections.

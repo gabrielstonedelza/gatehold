@@ -10,6 +10,7 @@ import { GettingStarted } from "@/components/getting-started";
 import { Age, Card, Empty, Loaded, Page } from "@/components/layout";
 import { CountUp } from "@/components/motion";
 import { SeverityChart } from "@/components/severity-chart";
+import { Traffic } from "@/components/traffic";
 import { useApi } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { count, plural } from "@/lib/format";
@@ -36,13 +37,29 @@ export default function OverviewPage() {
   );
 }
 
-function Number({ name, value, about, href }: { name: string; value: number; about?: ReactNode; href: string }) {
+type NumberProps = { name: string; value: number; about?: ReactNode; href: string; trend?: number[]; serious?: boolean };
+
+function Number({ name, value, about, href, trend, serious }: NumberProps) {
   return (
-    <Link href={href} className="lift block rounded-card border border-subtle bg-surface p-5 hover:bg-hover">
+    <Link href={href} className={cn("lift relative block overflow-hidden rounded-card border border-subtle bg-surface p-5 hover:bg-hover", serious && "beacon")}>
+      {trend && <Trend values={trend} />}
       <span className="block">{name}</span>
       <span className="mt-2 block text-2xl font-semibold text-primary"><CountUp value={value} /></span>
       <span className="mt-1 block text-xs text-muted">{about}</span>
     </Link>
+  );
+}
+
+/** The last 24 hours as a line behind the number, which says the same in words. */
+function Trend({ values }: { values: number[] }) {
+  const most = Math.max(...values);
+  if (most === 0) return null;
+  const line = values.map((value, at) => `${at ? "L" : "M"}${at} ${(1 - value / most) * 10}`).join("");
+  return (
+    <svg aria-hidden viewBox="0 -0.5 23 11" preserveAspectRatio="none" className="trace absolute right-0 bottom-0 h-3/5 w-1/2" fill="none">
+      <path d={`${line}V10.5H0Z`} className="fill-accent-subtle" />
+      <path d={line} vectorEffect="non-scaling-stroke" strokeWidth="1.5" className="stroke-accent" />
+    </svg>
   );
 }
 
@@ -60,16 +77,19 @@ function Content({ data }: { data: Overview }) {
           value={critical + high}
           about={critical + high ? `${critical} critical, ${high} high` : "Nothing serious is open"}
           href="/detections?severity=critical&severity=high"
+          serious={critical > 0}
         />
         <Number name="Active agents" value={data.active_agents} about="Last 24 hours" href="/inventory?tab=agents" />
-        <Number name="Tool calls" value={data.calls} about="Last 24 hours" href={`/activity?${recent}`} />
+        <Number name="Tool calls" value={data.calls} trend={data.hours.map((hour) => hour.calls)} about="Last 24 hours" href={`/activity?${recent}`} />
         <Number
           name="Blocked calls"
           value={data.blocked}
+          trend={data.hours.map((hour) => hour.blocked)}
           about={data.mode === "monitor" ? "Last 24 hours. No policy blocks calls now." : "Last 24 hours"}
           href={`/activity?decision=block&${recent}`}
         />
       </div>
+      <Traffic />
       <div className="stagger grid grid-cols-1 gap-4 lg:grid-cols-3">
         <SeverityChart days={data.days} />
         <Card title="Busiest agents, last 24 hours">
@@ -94,7 +114,7 @@ function Content({ data }: { data: Overview }) {
         </Card>
         <Card title="Needs attention" className="lg:col-span-2" actions={<More href="/detections" />}>
           {data.attention.length === 0 && <Empty title="No open detections" />}
-          <ul>
+          <ul className="stagger">
             {data.attention.map((one) => (
               <li key={one.id}>
                 <Link href={`/detections?open=${one.id}`} className={ROW}>
@@ -108,7 +128,7 @@ function Content({ data }: { data: Overview }) {
         </Card>
         <Card title="Inventory to review" actions={<More href="/inventory?tab=tools" />}>
           {data.changes.length === 0 && <Empty title="Nothing to review" />}
-          <ul>
+          <ul className="stagger">
             {data.changes.map((change) => {
               const tool = change.kind === "tool_changed";
               const Icon = tool ? RefreshCw : ServerCog;

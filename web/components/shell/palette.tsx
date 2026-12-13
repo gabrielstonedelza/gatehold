@@ -81,7 +81,7 @@ function Search({ onClose }: { onClose: () => void }) {
     { name: "Connect an agent or server", icon: Boxes, href: "/inventory?connect=1", show: true },
     { name: "Write a policy", icon: KINDS.tool[0], href: "/policies?new=1", show: canWrite },
     { name: "Read the documentation", icon: BookOpen, href: "/docs", show: true },
-    { name: "Take the tour", icon: Compass, href: "/", show: true, before: start },
+    { name: "Take the tour", icon: Compass, href: "/overview", show: true, before: start },
   ].filter((one) => one.show && matches(one.name));
   const results = wanted.length > 1 ? (found.data ?? []) : [];
 

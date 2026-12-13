@@ -70,7 +70,7 @@ function Checklist({ hide }: { hide: () => void }) {
               <ChevronRight size={14} aria-hidden className="mt-1 shrink-0 text-muted" />
             </>
           );
-          return <li key={name}>{start ? <button className={look} onClick={start}>{content}</button> : <Link className={look} href={href ?? "/"}>{content}</Link>}</li>;
+          return <li key={name}>{start ? <button className={look} onClick={start}>{content}</button> : <Link className={look} href={href ?? "/overview"}>{content}</Link>}</li>;
         })}
       </ol>
     </section>

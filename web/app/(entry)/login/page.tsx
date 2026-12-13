@@ -16,9 +16,9 @@ import { passkeyLogin } from "@/lib/webauthn";
 
 /** Only pages of this console: anyone can write a link with another address in it. */
 function safe(next: string | null): string {
-  if (!next) return "/";
+  if (!next) return "/overview";
   const url = new URL(next, location.origin);
-  return url.origin === location.origin ? url.pathname + url.search : "/";
+  return url.origin === location.origin ? url.pathname + url.search : "/overview";
 }
 
 export default function Login() {
@@ -32,7 +32,6 @@ export default function Login() {
 
   const enter = () => {
     client.clear();
-    localStorage.setItem("gatehold.known", "yes");
     router.replace(safe(next));
   };
   const passkey = useAction<void, Me>(passkeyLogin, { done: enter });

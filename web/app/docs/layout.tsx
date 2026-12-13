@@ -12,9 +12,9 @@ export default function DocsLayout({ children }: { children: ReactNode }) {
     <>
       <header className="no-print sticky top-0 z-20 border-b border-subtle bg-base/90 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-[1440px] items-center gap-4 px-6">
-          <Link href="/welcome" className="flex items-center gap-3 rounded-control text-base font-semibold text-primary"><Logo alive /> Gatehold</Link>
+          <Link href="/" className="flex items-center gap-3 rounded-control text-base font-semibold text-primary"><Logo alive /> Gatehold</Link>
           <span className="text-muted max-sm:hidden">Documentation</span>
-          <Button asChild size="sm" className="ml-auto"><Link href="/">Open the console</Link></Button>
+          <Button asChild size="sm" className="ml-auto"><Link href="/overview">Open the console</Link></Button>
         </div>
       </header>
       <div className="mx-auto flex max-w-[1440px]">

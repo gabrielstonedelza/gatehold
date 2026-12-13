@@ -12,7 +12,7 @@ import {
 
 /** ``key`` is pressed after g. */
 export const PAGES: { href: string; name: string; icon: LucideIcon; key: string }[] = [
-  { href: "/", name: "Overview", icon: LayoutDashboard, key: "o" },
+  { href: "/overview", name: "Overview", icon: LayoutDashboard, key: "o" },
   { href: "/activity", name: "Live activity", icon: Activity, key: "a" },
   { href: "/detections", name: "Detections", icon: ShieldAlert, key: "d" },
   { href: "/cases", name: "Cases", icon: FolderKanban, key: "c" },

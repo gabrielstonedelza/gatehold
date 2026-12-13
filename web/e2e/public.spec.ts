@@ -27,13 +27,28 @@ test.beforeEach(async ({ page }) => {
 test.afterEach(() => expect(problems).toEqual([]));
 
 test("landing page, also with less motion and on a phone", async ({ page }) => {
+  // Its first address.
   await page.goto("/welcome");
+  await expect(page).toHaveURL(/7571\/$/);
   await expect(page.getByRole("heading", { level: 1 })).toContainText("See what your AI agents do");
-  const pause = page.getByRole("button", { name: "Pause" });
-  await pause.click();
-  await expect(page.getByRole("button", { name: "Play" })).toBeVisible();
+
+  // The attack goes on by itself while it is on the screen, until somebody chooses a step.
+  const attack = page.locator("#attack");
+  await attack.getByRole("list").scrollIntoViewIfNeeded();
+  await expect(attack.getByRole("button", { name: /A hidden instruction/ })).toHaveAttribute("aria-current", "step", { timeout: 10_000 });
+  await attack.getByRole("button", { name: /The gate closes/ }).click();
+  await expect(attack.getByText("Gatehold blocked this email")).toBeVisible();
+
+  const image = page.locator("#console");
+  await image.getByRole("button", { name: "Policies" }).click();
+  await expect(image.getByRole("img", { name: "The page Policies of the console" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Pause animations" }).click();
+  await expect(page.getByRole("button", { name: "Play animations" })).toBeVisible();
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect(page.getByRole("button", { name: "Play" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Play animations" })).toBeHidden();
+  // Without motion, the whole story is there at once.
+  await expect(attack.getByText("Case opened")).toBeVisible();
   await accessible(page, "welcome");
   await page.setViewportSize({ width: 375, height: 812 });
   // What sticks out is cut off, so it does not make the page wider.

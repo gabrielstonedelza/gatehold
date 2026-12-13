@@ -61,7 +61,7 @@ function Progress({ current }: { current: number }) {
 function LoggedIn({ children }: { children: ReactNode }) {
   // Without a login this leads to the login page, and from there back here.
   const me = useApi<Me>("auth/me");
-  return <Loaded query={me}>{(found) => found.role === "admin" ? children : <Empty title="Gatehold is set up already."><Button asChild><Link href="/">Open the overview</Link></Button></Empty>}</Loaded>;
+  return <Loaded query={me}>{(found) => found.role === "admin" ? children : <Empty title="Gatehold is set up already."><Button asChild><Link href="/overview">Open the overview</Link></Button></Empty>}</Loaded>;
 }
 
 function Step({ title, about, children }: { title: string; about: ReactNode; children: ReactNode }) {
@@ -92,7 +92,6 @@ function Administrator() {
         action="Create administrator"
         onSubmit={async (values) => {
           await call<Me>("auth/setup", { method: "POST", json: { ...values, token: values.token?.trim() } });
-          localStorage.setItem("gatehold.known", "yes");
           await client.invalidateQueries();
         }}
       >
@@ -217,8 +216,8 @@ function FirstCall({ back }: { back: () => void }) {
         )}
       </div>
       <div className="flex gap-2">
-        <Button asChild variant="primary"><Link href={first ? "/activity" : "/"}>{first ? "Open live activity" : "Finish later"}</Link></Button>
-        <Button onClick={() => { start(); router.push("/"); }}>Take the tour</Button>
+        <Button asChild variant="primary"><Link href={first ? "/activity" : "/overview"}>{first ? "Open live activity" : "Finish later"}</Link></Button>
+        <Button onClick={() => { start(); router.push("/overview"); }}>Take the tour</Button>
         <Button variant="ghost" onClick={back}>Back</Button>
       </div>
     </Step>

@@ -32,6 +32,7 @@ def test_overview(client: TestClient) -> None:
 
     found = client.get("/api/overview").json()
     assert (found["calls"], found["blocked"], found["active_agents"]) == (3, 0, 2)
+    assert [hour["calls"] for hour in found["hours"]] == [0] * 23 + [3]
     assert found["mode"] == "monitor"
     assert found["open_detections"]["critical"] >= 1
     assert found["attention"][0]["severity"] == "critical"

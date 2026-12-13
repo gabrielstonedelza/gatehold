@@ -99,7 +99,6 @@ test.afterAll(async () => {
 test("first run: from an empty server to the first call", async () => {
   // Whoever is new here first reads what this is.
   await page.goto("/");
-  await expect(page).toHaveURL(/\/welcome$/);
   await page.getByRole("link", { name: "Set up Gatehold" }).first().click();
   await expect(page).toHaveURL(/\/setup$/);
   await accessible(page, "setup");
@@ -130,12 +129,14 @@ test("first run: from an empty server to the first call", async () => {
 });
 
 test("overview answers what is wrong, what happens and what needs attention", async () => {
-  await page.goto("/");
+  await page.goto("/overview");
   await expect(page.getByRole("link", { name: /Tool calls\s*11/ })).toBeVisible();
   await expect(page.getByRole("link", { name: /Blocked calls\s*1/ })).toBeVisible();
   await expect(page.getByText("ENFORCE")).toBeVisible();
   await expect(page.getByText("Live", { exact: true })).toBeVisible();
   await expect(page.getByText("Server not approved yet").first()).toBeVisible();
+  // The numbers have stopped running.
+  await page.waitForTimeout(1500);
   await accessible(page, "overview");
 
   await page.getByRole("button", { name: "Show table" }).click();
@@ -145,7 +146,7 @@ test("overview answers what is wrong, what happens and what needs attention", as
 });
 
 test("the tour leads through every page, and the checklist knows what is done", async () => {
-  await page.goto("/");
+  await page.goto("/overview");
   const started = page.getByRole("region", { name: "Getting started" });
   await expect(started).toContainText("2 of 5 done");
   await started.getByRole("button", { name: /Take the tour/ }).click();
@@ -166,7 +167,7 @@ test("the tour leads through every page, and the checklist knows what is done", 
   await expect(page).toHaveURL(/\/policies$/);
   await tour.press("Escape");
   await expect(tour).toBeHidden();
-  await page.goto("/");
+  await page.goto("/overview");
   await expect(started).toContainText("3 of 5 done");
   await expect(started.getByRole("link", { name: /Approve a server/ })).toBeVisible();
 });
@@ -326,7 +327,7 @@ test("policies: checked, then tested, and only then enforced", async () => {
 });
 
 test("shortcuts and the command palette", async () => {
-  await page.goto("/");
+  await page.goto("/overview");
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
   for (const [key, name] of [["d", "Detections"], ["c", "Cases"], ["a", "Live activity"], ["o", "Overview"]] as const) {
     await page.keyboard.press("g");
@@ -485,7 +486,7 @@ test("people: an invited analyst sees only what the role allows", async ({ brows
   await phone.getByLabel("New password").fill(PASSWORD);
   await phone.getByRole("button", { name: "Set password and log in" }).click();
   await expect(phone.getByRole("heading", { name: "Overview" })).toBeVisible();
-  for (const path of ["/", "/activity", "/detections", "/cases", "/inventory", "/policies", "/integrations", "/settings", "/settings?tab=analyst"]) {
+  for (const path of ["/overview", "/activity", "/detections", "/cases", "/inventory", "/policies", "/integrations", "/settings", "/settings?tab=analyst"]) {
     await phone.goto(path);
     await expect(phone.getByRole("heading", { level: 1 })).toBeVisible();
     await phone.waitForLoadState("load");

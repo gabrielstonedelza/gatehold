@@ -114,7 +114,7 @@ export function SeverityChart({ days }: { days: Days }) {
                     fill={`var(--severity-${severity})`}
                     shape={Segment}
                     isAnimationActive={!still}
-                    animationDuration={700}
+                    animationDuration={1100}
                   />
                 ))}
               </BarChart>

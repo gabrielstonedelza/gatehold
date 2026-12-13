@@ -43,13 +43,13 @@ export function Sidebar() {
         narrow ? "w-16" : "w-60",
       )}
     >
-      <Link href="/" className="flex h-14 items-center gap-3 px-5 text-base font-semibold text-primary">
+      <Link href="/overview" className="flex h-14 items-center gap-3 px-5 text-base font-semibold text-primary">
         <Logo alive />
         <span className={cn("max-md:sr-only", narrow && "sr-only")}>Gatehold</span>
       </Link>
       <nav aria-label="Main" className="flex-1 space-y-1 overflow-y-auto px-3 py-2">
         {PAGES.map(({ href, name, icon: Icon }) => {
-          const active = href === "/" ? path === "/" : path.startsWith(href);
+          const active = path.startsWith(href);
           const link = (
             <Link
               key={href}

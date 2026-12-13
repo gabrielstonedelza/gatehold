@@ -1,3 +1,4 @@
+import json
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -13,11 +14,12 @@ from gatehold.engine import shell
 from gatehold.engine.analyze import Analyzer
 from gatehold.engine.catalog import Catalog
 from gatehold.engine.engine import CLASSES, Engine
-from gatehold.events import EventBatch
+from gatehold.events import Decision, EventBatch, Ruling
+from gatehold.proxy.conversation import Message
 from gatehold.proxy.redact import Redactor
 from gatehold.store.models import Activity, Case, Detection
 from tests.corpus.replay import fill
-from tests.unit.test_inventory import Agent, client, tool
+from tests.unit.test_inventory import START, Agent, client, tool
 
 __all__ = ["client"]  # a fixture
 
@@ -206,3 +208,13 @@ def test_a_catalog_can_be_replaced(tmp_path: Path) -> None:
 )
 def test_command_lines_are_split_into_programs(text: str, expected: object) -> None:
     assert shell.split(text) == expected
+
+
+def test_the_title_says_that_the_call_was_blocked(client: TestClient) -> None:
+    agent = Agent(client, "ops-bot", "database")
+    params = {"name": "query", "arguments": {"sql": "DROP TABLE customers"}}
+    request = json.dumps({"id": 1, "method": "tools/call", "params": params}).encode()
+    ruling = Ruling(Decision.BLOCK, "no-destruction")
+    agent.store.add(agent.conversation.observe(Message(request, True, START, 0, [ruling])))
+    found = client.get("/api/detections").json()
+    assert "Empties or drops a database table (blocked)" in [one["title"] for one in found]

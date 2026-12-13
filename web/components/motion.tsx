@@ -19,7 +19,7 @@ export function useStill(): boolean {
   );
 }
 
-const COUNT_MS = 700;
+const COUNT_MS = 1200;
 
 /** A number that runs to its new value. Screen readers only get that value. */
 export function CountUp({ value }: { value: number }) {
@@ -43,4 +43,20 @@ export function CountUp({ value }: { value: number }) {
       <span className="sr-only">{count(value)}</span>
     </>
   );
+}
+
+/** Whether the element has been on the screen, and whether it is now. */
+export function useSeen<T extends Element>() {
+  const ref = useRef<T>(null);
+  const [state, setState] = useState({ seen: false, here: false });
+  useEffect(() => {
+    if (!ref.current) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setState((before) => ({ here: Boolean(entry?.isIntersecting), seen: before.seen || Boolean(entry?.isIntersecting) })),
+      { threshold: 0.25 },
+    );
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, []);
+  return { ref, ...state };
 }

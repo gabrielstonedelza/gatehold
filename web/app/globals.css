@@ -125,7 +125,7 @@
 @keyframes rise {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(18px);
   }
 }
 
@@ -211,7 +211,7 @@
   animation: fade-out 120ms ease-in forwards;
 }
 .rise {
-  animation: rise 320ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  animation: rise 480ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
 }
 .pop {
   animation: pop 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -273,22 +273,22 @@
 
 /* The parts of a page or list come in one after another. */
 .stagger > * {
-  animation: rise 360ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  animation: rise 560ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
 }
 .stagger > :nth-child(2) {
-  animation-delay: 50ms;
+  animation-delay: 80ms;
 }
 .stagger > :nth-child(3) {
-  animation-delay: 100ms;
+  animation-delay: 160ms;
 }
 .stagger > :nth-child(4) {
-  animation-delay: 150ms;
+  animation-delay: 240ms;
 }
 .stagger > :nth-child(5) {
-  animation-delay: 200ms;
+  animation-delay: 320ms;
 }
 .stagger > :nth-child(n + 6) {
-  animation-delay: 250ms;
+  animation-delay: 400ms;
 }
 
 /* Comes in while scrolling. Browsers that cannot do that show it at once. */
@@ -307,6 +307,31 @@
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* Uncovers a line from its beginning to its end. */
+@keyframes trace {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+.trace {
+  animation: trace 1400ms cubic-bezier(0.4, 0, 0.2, 1) 300ms backwards;
+}
+/* Something serious is open. */
+@keyframes beacon {
+  50% {
+    box-shadow: 0 0 22px -4px var(--severity-critical);
+    border-color: var(--severity-critical);
+  }
+}
+.beacon {
+  animation:
+    rise 560ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards,
+    beacon 3s ease-in-out 1s infinite;
 }
 
 /* A case is saved as PDF by printing its page. */
@@ -342,58 +367,141 @@
   }
 }
 
-/* The illustration on the landing page. */
-@keyframes passes {
-  0% {
-    left: 22%;
-    opacity: 0;
-  }
-  15% {
-    opacity: 1;
-  }
-  45%,
-  60% {
-    left: calc(50% - 8px);
-  }
-  90% {
-    opacity: 1;
-  }
-  100% {
-    left: 76%;
-    opacity: 0;
+/* The landing page. */
+[data-paused] *,
+[data-paused] ::before,
+[data-paused] ::after {
+  animation-play-state: paused !important;
+}
+.lattice {
+  background-image:
+    linear-gradient(var(--border-subtle) 1px, transparent 1px),
+    linear-gradient(90deg, var(--border-subtle) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse 75% 60% at 50% 30%, black, transparent);
+  animation: lattice 5s linear infinite;
+}
+@keyframes lattice {
+  to {
+    background-position: 0 56px;
   }
 }
-@keyframes stopped {
-  0% {
-    left: 22%;
+@keyframes entrance {
+  from {
     opacity: 0;
-    background: var(--accent);
+    transform: translateY(28px);
+    filter: blur(6px);
   }
-  15% {
-    opacity: 1;
+}
+.entrance > * {
+  animation: entrance 800ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+.entrance > :nth-child(2) {
+  animation-delay: 140ms;
+}
+.entrance > :nth-child(3) {
+  animation-delay: 280ms;
+}
+.entrance > :nth-child(n + 4),
+.entrance.late > * {
+  animation-delay: 420ms;
+}
+.progress {
+  animation: grow-x 3600ms linear;
+  transform-origin: left;
+}
+.progress.slow {
+  animation-duration: 5200ms;
+}
+@keyframes land {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+}
+.land {
+  animation: land 500ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+@keyframes slam {
+  0% {
+    opacity: 0;
+    transform: scale(1.12);
   }
   45% {
-    left: calc(50% - 8px);
-    background: var(--accent);
-    transform: none;
+    opacity: 1;
+    transform: scale(0.985);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--decision-block) 60%, transparent);
   }
-  55% {
-    left: calc(50% - 8px);
-    background: var(--decision-block);
-    transform: scale(1.6);
-  }
-  70%,
   100% {
-    left: calc(50% - 8px);
-    background: var(--decision-block);
     transform: none;
+    box-shadow: 0 0 0 26px transparent;
   }
 }
-.passes {
-  animation: passes 2100ms ease-in-out both;
+.slam {
+  animation: slam 800ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
 }
-.stopped {
-  animation: stopped 2100ms ease-in-out both;
+@keyframes sweep {
+  from {
+    background-size: 0% 100%;
+  }
+}
+.sweep {
+  background: linear-gradient(var(--severity-high-chip), var(--severity-high-chip)) 0 0 / 100% 100% no-repeat;
+  box-decoration-break: clone;
+  animation: sweep 1100ms ease-out 400ms backwards;
+}
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.beam {
+  animation: turn 12s linear infinite;
+}
+@keyframes blip {
+  to {
+    r: 20px;
+    opacity: 0;
+  }
+}
+.blip {
+  animation: blip 1300ms ease-out both;
+}
+@keyframes insert {
+  from {
+    max-width: 0;
+    padding-inline: 0;
+    opacity: 0;
+  }
+  60% {
+    opacity: 1;
+    box-shadow: 0 0 28px var(--accent);
+  }
+  to {
+    max-width: 160px;
+  }
+}
+.insert {
+  display: inline-block;
+  overflow: hidden;
+  max-width: 160px;
+  padding-inline: 6px;
+  vertical-align: middle;
+  animation: insert 1200ms cubic-bezier(0.2, 0.8, 0.2, 1) 500ms backwards;
+}
+/* Stands up while it is scrolled into view. */
+@supports (animation-timeline: view()) {
+  @keyframes tilt {
+    from {
+      transform: perspective(1400px) rotateX(18deg) scale(0.92);
+    }
+  }
+  .tilt {
+    animation: tilt linear backwards;
+    animation-timeline: view();
+    animation-range: entry 10% entry 100%;
+    transform-origin: bottom;
+  }
 }
 
 /* The guides under /docs, which are made from Markdown. */
