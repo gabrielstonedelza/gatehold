@@ -83,6 +83,20 @@ def up(
 
     settings = _load_settings(host=host, port=port)
     configure_logging(settings)
+    if settings.self_signed and settings.tls_cert and settings.tls_key:
+        import structlog
+
+        from gatehold.certificate import ensure_certificate
+
+        hosts = [settings.host, *settings.allowed_hosts]
+        structlog.get_logger("gatehold").warning(
+            "self_signed_certificate",
+            advice="Others can reach this server, and it has no certificate of its own. It made "
+            "one, which nothing trusts by itself. Set GATEHOLD_TLS_CERT and GATEHOLD_TLS_KEY "
+            "instead.",
+            certificate=str(settings.tls_cert),
+            sha256=ensure_certificate(settings.tls_cert, settings.tls_key, hosts),
+        )
     # Recording and detection run beside the proxy. Let waiting requests go first sooner.
     sys.setswitchinterval(0.0005)
     uvicorn.run(

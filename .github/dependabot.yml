@@ -1,0 +1,22 @@
+# Proposes updates for everything that is pinned. A week's delay avoids most releases that turn out to
+# be compromised.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /backend
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups: { all: { patterns: ["*"], update-types: [minor, patch] } }
+  - package-ecosystem: npm
+    directory: /web
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups: { all: { patterns: ["*"], update-types: [minor, patch] } }
+  - package-ecosystem: docker
+    directory: /deploy
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }

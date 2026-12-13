@@ -43,16 +43,18 @@ def test_misspelled_key_in_config_file_is_an_error(
 
 
 @pytest.mark.parametrize("host", ["0.0.0.0", "::", "192.168.1.5", "gatehold.internal"])  # noqa: S104
-def test_public_bind_requires_tls(host: str) -> None:
-    with pytest.raises(ValidationError, match="without TLS"):
-        Settings(host=host)
-    Settings(host=host, allow_insecure_bind=True)
-    Settings(host=host, tls_cert=Path("cert.pem"), tls_key=Path("key.pem"))
+def test_public_bind_is_never_without_tls_by_accident(host: str) -> None:
+    settings = Settings(host=host)
+    assert settings.self_signed
+    assert settings.local_url.startswith("https://")
+    assert Settings(host=host, allow_insecure_bind=True).tls_cert is None
+    own = Settings(host=host, tls_cert=Path("cert.pem"), tls_key=Path("key.pem"))
+    assert not own.self_signed
 
 
 @pytest.mark.parametrize("host", ["localhost", "127.0.0.1", "::1"])
 def test_loopback_bind_needs_no_tls(host: str) -> None:
-    Settings(host=host)
+    assert Settings(host=host).tls_cert is None
 
 
 def test_tls_settings_come_in_pairs() -> None:

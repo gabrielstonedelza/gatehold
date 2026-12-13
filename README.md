@@ -5,10 +5,14 @@ See what your AI agents do. Stop what they shouldn't.
 Gatehold is a self-hosted security monitor for AI agent tool activity (MCP servers and tool
 calls). [GATEHOLD_SPEC.md](GATEHOLD_SPEC.md) is the full specification and build plan.
 
-**Status:** Phase 8 (Exporters and AI analyst). Gatehold relays and records MCP traffic, keeps an
+**Status:** Phase 9 (Hardening and release). Gatehold relays and records MCP traffic, keeps an
 inventory of agents, servers and tools, reports threats, blocks what your policies forbid, and has a
 console in which people work on cases. It can send what it finds to a SIEM. It blocks nothing, and sends
 nothing anywhere, until you tell it to.
+
+**New here?** [Get started](docs/start.md) leads from nothing to a first detection in about ten minutes.
+The other guides are in [docs](docs/index.md), and [the threat model](docs/threat-model.md) says what
+Gatehold protects against and what it does not.
 
 ## Run
 
@@ -65,8 +69,8 @@ For Cursor, in `.cursor/mcp.json`:
 }
 ```
 
-If `gatehold` is not on the agent's `PATH`, give its full path. In a checkout that is
-`backend/.venv/bin/gatehold`.
+Install the command with `uv tool install ./backend` or `pipx install ./backend`. If the agent does not
+find it, give its full path, which `which gatehold` prints.
 
 The tools keep working when the Gatehold server is down. Events are then saved to disk and
 delivered later.
@@ -359,9 +363,10 @@ Set environment variables, or the same names in lower case without the prefix in
 | Variable | Default | Meaning |
 |---|---|---|
 | `GATEHOLD_DATA_DIR` | `~/.gatehold/data` | SQLite database and Parquet events |
-| `GATEHOLD_HOST` | `127.0.0.1` | Listen address. Anything but loopback requires TLS |
+| `GATEHOLD_HOST` | `127.0.0.1` | Listen address. With anything but loopback, the server uses TLS |
 | `GATEHOLD_PORT` | `7470` | Listen port |
-| `GATEHOLD_TLS_CERT`, `GATEHOLD_TLS_KEY` | unset | PEM files. Set both |
+| `GATEHOLD_TLS_CERT`, `GATEHOLD_TLS_KEY` | unset | PEM files. Set both. Without them, a server that others can reach makes its own certificate |
+| `GATEHOLD_SERVER_CERTIFICATE` | unset | For `gatehold wrap` on another machine: the server's certificate, if that machine does not trust it |
 | `GATEHOLD_ALLOW_INSECURE_BIND` | `false` | Allow a non-loopback address without TLS |
 | `GATEHOLD_ALLOWED_HOSTS` | `["localhost", "127.0.0.1"]` | Accepted `Host` headers |
 | `GATEHOLD_SERVERS` | `{}` | Remote MCP servers: names and URLs |

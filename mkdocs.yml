@@ -1,0 +1,38 @@
+# Build: uv run --project backend --only-group docs mkdocs build --strict
+site_name: Gatehold
+site_description: See what your AI agents do. Stop what they shouldn't.
+docs_dir: docs
+site_dir: site
+strict: true
+theme:
+  name: material
+  font: false # would load them from Google
+  features: [navigation.sections, content.code.copy, toc.follow]
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: black
+      toggle: { icon: material/weather-night, name: Dark }
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: black
+      toggle: { icon: material/weather-sunny, name: Light }
+extra:
+  generator: false
+markdown_extensions:
+  - admonition
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - pymdownx.tabbed: { alternate_style: true }
+  - toc: { permalink: true }
+validation:
+  links: { anchors: warn, not_found: warn }
+nav:
+  - Overview: index.md
+  - Get started: start.md
+  - Connect agents: connect.md
+  - Policies: policies.md
+  - Detections: detections.md
+  - For a team: team.md
+  - Threat model: threat-model.md
+  - Check a release: releases.md

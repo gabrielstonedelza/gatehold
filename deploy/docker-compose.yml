@@ -18,7 +18,8 @@ services:
       # publishing the port on loopback only, below.
       GATEHOLD_HOST: 0.0.0.0
       GATEHOLD_ALLOW_INSECURE_BIND: "true"
-      GATEHOLD_ALLOWED_HOSTS: '["localhost", "127.0.0.1", "gatehold"]'
+      # The console reaches the server as "gatehold", so keep that one.
+      GATEHOLD_ALLOWED_HOSTS: ${GATEHOLD_ALLOWED_HOSTS:-["localhost", "127.0.0.1", "gatehold"]}
       # Taken from your shell or .env file, if set there.
       GATEHOLD_INGEST_TOKEN:
       GATEHOLD_ADMIN_TOKEN:

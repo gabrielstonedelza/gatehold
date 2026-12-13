@@ -60,6 +60,8 @@ class Settings(BaseSettings):
     port: int = Field(default=7470, ge=1, le=65535)
 
     tls_cert: Path | None = None
+    """With ``tls_key``, the certificate of the server. When unset and others can reach the server,
+    it makes one for itself."""
     tls_key: Path | None = None
     allow_insecure_bind: bool = False
     """Permit a non-loopback bind without TLS. Only for use behind something that already
@@ -85,6 +87,9 @@ class Settings(BaseSettings):
     server_url: AnyHttpUrl | None = None
     """Where ``gatehold wrap`` and ``gatehold status`` find the server, if not on this machine
     with these same settings."""
+    server_certificate: Path | None = None
+    """Where ``gatehold wrap`` runs on another machine: the certificate of the server, or of the
+    authority that signed it, if that is not one that the machine trusts anyway."""
     ingest_token: SecretStr | None = None
     """Shared by the server and ``gatehold wrap``. Created in the data directory when unset."""
     admin_token: SecretStr | None = None
@@ -129,10 +134,8 @@ class Settings(BaseSettings):
         if (self.tls_cert is None) != (self.tls_key is None):
             raise ValueError("tls_cert and tls_key must be set together")
         if not is_loopback(self.host) and self.tls_cert is None and not self.allow_insecure_bind:
-            raise ValueError(
-                f"refusing to listen on {self.host} without TLS: set tls_cert and tls_key, "
-                "or allow_insecure_bind if access is restricted some other way"
-            )
+            self.tls_cert = self.data_dir / "tls" / "server.crt"
+            self.tls_key = self.data_dir / "tls" / "server.key"
         # Docker Compose passes on an unset variable as an empty one.
         for name in ("ingest_token", "admin_token", "encryption_key"):
             token: SecretStr | None = getattr(self, name)
@@ -142,6 +145,11 @@ class Settings(BaseSettings):
             raise ValueError("encryption_key must have at least 32 characters")
         self.export_dir = (self.export_dir or self.data_dir / "exports").expanduser().resolve()
         return self
+
+    @property
+    def self_signed(self) -> bool:
+        """Whether the server uses a certificate that it makes for itself."""
+        return self.tls_cert == self.data_dir / "tls" / "server.crt"
 
     @property
     def local_url(self) -> str:
@@ -164,7 +172,10 @@ class Settings(BaseSettings):
     def ssl_context(self) -> ssl.SSLContext:
         """For connecting to the server: trusts its own certificate as well as public ones."""
         context = ssl.create_default_context()
-        if self.tls_cert:
+        if self.server_certificate:
+            context.load_verify_locations(self.server_certificate.expanduser())
+        # One that it makes for itself is not there until it has started once.
+        if self.tls_cert and (not self.self_signed or self.tls_cert.exists()):
             context.load_verify_locations(self.tls_cert)
         return context
 

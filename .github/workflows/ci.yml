@@ -31,6 +31,12 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run mypy
       - run: uv run pytest
+      # Known vulnerabilities in what is shipped.
+      - run: |
+          uv export --locked --no-dev --no-emit-project --quiet --output-file "$RUNNER_TEMP/shipped.txt"
+          uvx pip-audit@2.10.1 --requirement "$RUNNER_TEMP/shipped.txt" --disable-pip --require-hashes
+      - run: uvx zizmor@1.33.1 --offline ../.github/workflows
+      - run: uv run --only-group docs mkdocs build --strict --config-file ../mkdocs.yml
 
   web:
     runs-on: ubuntu-latest
@@ -50,6 +56,8 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+      # Known vulnerabilities in what is shipped.
+      - run: npm audit --omit=dev --audit-level=high
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
@@ -81,3 +89,17 @@ jobs:
       - run: curl --fail --silent --show-error http://127.0.0.1:7471/api/auth/state | grep setup_needed
       - if: failure()
         run: docker compose logs
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: gatehold-gatehold
+          output-file: gatehold.spdx.json
+          upload-artifact: false
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: gatehold-web
+          output-file: gatehold-web.spdx.json
+          upload-artifact: false
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: sbom
+          path: "*.spdx.json"
