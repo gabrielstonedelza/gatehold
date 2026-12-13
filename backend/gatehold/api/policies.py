@@ -8,7 +8,7 @@ from anyio import to_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
 
-from gatehold.api.auth import check_bearer, require_admin
+from gatehold.api.auth import Admin, Analyst, Viewer, check_bearer
 from gatehold.api.body import read_body
 from gatehold.events import PolicyMode
 from gatehold.policy.model import Policy, PolicyError, parse
@@ -19,7 +19,6 @@ from gatehold.store.models import now
 from gatehold.store.store import Store
 
 router = APIRouter(prefix="/policies")
-ADMIN = [Depends(require_admin)]
 
 MAX_BODY_BYTES = 1_000_000
 
@@ -77,8 +76,8 @@ def get_snapshot(server_id: str, request: Request, policies: Stored) -> Response
     return Response(content, media_type="application/json", headers={"ETag": etag})
 
 
-@router.get("", dependencies=ADMIN, response_model_exclude_none=True)
-def list_policies(policies: Stored) -> PolicyList:
+@router.get("", response_model_exclude_none=True)
+def list_policies(_: Viewer, policies: Stored) -> PolicyList:
     found = policies.all()
     enforcing = any(policy.enforces for policy in found)
     return PolicyList(
@@ -88,8 +87,9 @@ def list_policies(policies: Stored) -> PolicyList:
     )
 
 
-@router.post("/test", dependencies=ADMIN)
+@router.post("/test")
 async def try_policies(
+    principal: Analyst,
     given: Given,
     policies: Stored,
     request: Request,
@@ -108,7 +108,7 @@ async def try_policies(
         )
         if session_id and not result.calls:
             raise NotFoundError
-        policies.mark_tested(tried)
+        policies.mark_tested(tried, actor=principal.actor)
         return result
 
     try:
@@ -119,9 +119,9 @@ async def try_policies(
         ) from None
 
 
-@router.put("/{name}", dependencies=ADMIN, response_model_exclude_none=True)
+@router.put("/{name}", response_model_exclude_none=True)
 def set_policy(
-    name: str, given: Given, policies: Stored, allow_untested: bool = False
+    name: str, principal: Admin, given: Given, policies: Stored, allow_untested: bool = False
 ) -> PolicyView:
     """Create or replace a policy."""
     if len(given) != 1 or given[0].name != name:
@@ -129,7 +129,7 @@ def set_policy(
             status.HTTP_422_UNPROCESSABLE_CONTENT, f"Send one policy, with the name {name!r}."
         )
     try:
-        policies.put(given[0], untested=allow_untested)
+        policies.put(given[0], untested=allow_untested, actor=principal.actor)
     except FromFileError:
         raise HTTPException(
             status.HTTP_409_CONFLICT, "This policy is defined in a file. Change it there."
@@ -143,10 +143,10 @@ def set_policy(
     return _view(policies, given[0])
 
 
-@router.delete("/{name}", dependencies=ADMIN, status_code=status.HTTP_204_NO_CONTENT)
-def delete_policy(name: str, policies: Stored) -> None:
+@router.delete("/{name}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_policy(name: str, principal: Admin, policies: Stored) -> None:
     try:
-        policies.delete(name)
+        policies.delete(name, actor=principal.actor)
     except NotFoundError:
         raise HTTPException(status.HTTP_404_NOT_FOUND) from None
     except FromFileError:

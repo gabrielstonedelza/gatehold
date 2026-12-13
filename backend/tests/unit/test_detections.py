@@ -169,7 +169,7 @@ def test_other_agents_are_not_blamed(client: TestClient) -> None:
 def test_bookkeeping_is_forgotten_but_detections_are_kept(client: TestClient) -> None:
     agent = Agent(client)
     read(agent, "deploy.sh", TOKEN)
-    agent.store.forget(retention_days=8)
+    agent.store.forget(retention_days=1)
     with DbSession(agent.store.database) as db:
         assert db.exec(select(func.count()).select_from(Activity)).one() == 0
         assert db.exec(select(func.count()).select_from(Detection)).one() > 0

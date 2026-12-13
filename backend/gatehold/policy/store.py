@@ -1,6 +1,7 @@
 """Policies in force on the server: from files, which win, and those set through the API."""
 
-import threading
+import hashlib
+import json
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -12,9 +13,11 @@ from sqlmodel import col, select
 from gatehold.events import ServerStatus
 from gatehold.policy.guard import Snapshot, ToolHashes
 from gatehold.policy.model import Conditions, Policy, PolicyError, Scope, parse
+from gatehold.store import audit
 from gatehold.store.inventory import NotFoundError
-from gatehold.store.models import McpServer, PolicyTest, Tool
+from gatehold.store.models import AuditLog, McpServer, PolicyTest, Tool
 from gatehold.store.models import Policy as PolicyRow
+from gatehold.store.writer import Writer
 
 log = structlog.get_logger(__name__)
 
@@ -38,9 +41,9 @@ def _fingerprint(paths: list[Path]) -> tuple[tuple[str, int, int], ...]:
 
 
 class Policies:
-    def __init__(self, database: Engine, lock: threading.Lock, path: Path | None) -> None:
+    def __init__(self, database: Engine, write: Writer, path: Path | None) -> None:
         self._database = database
-        self._lock = lock
+        self._write = write
         self._path = path
         self._from_files: list[Policy] = []
         self._fingerprint: tuple[tuple[str, int, int], ...] | None = None
@@ -81,10 +84,33 @@ class Policies:
         self._from_files = policies
         self.invalidate()
         log.info("policy_files_loaded", policies=len(policies))
+        self._record_files(policies)
         tested = self.tested(policies)
         for policy in policies:
             if policy.enforces and policy.name not in tested:
                 log.warning("policy_enforced_untested", policy=policy.name)
+
+    def _record_files(self, policies: list[Policy]) -> None:
+        """Who changed them is for the files' own history to say, but that they did belongs in
+        the audit log. Not every time that the server starts."""
+        content = [policy.model_dump(mode="json", exclude_none=True) for policy in policies]
+        text = json.dumps(content, sort_keys=True)
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        with self._write() as db:
+            last = db.exec(
+                select(AuditLog)
+                .where(AuditLog.target == "policy-files")
+                .order_by(col(AuditLog.id).desc())
+            ).first()
+            if last is None or last.detail.get("digest") != digest:
+                audit.record(
+                    db,
+                    "policy-files",
+                    "policy.load_files",
+                    "policy-files",
+                    digest=digest,
+                    policies=content,
+                )
 
     def reload(self) -> None:
         """Take over changes to the files. If they cannot be read, what was in force stays so."""
@@ -125,7 +151,7 @@ class Policies:
         ]
         return sorted([*stored, *self._from_files], key=lambda policy: policy.name)
 
-    def put(self, policy: Policy, *, untested: bool = False) -> None:
+    def put(self, policy: Policy, *, untested: bool = False, actor: str) -> None:
         if policy.name in self.names_from_files():
             raise FromFileError
         if policy.enforces and not untested and not self.tested([policy]):
@@ -138,35 +164,42 @@ class Policies:
             "action": policy.action,
             "message": policy.message,
         }
-        with self._lock, DbSession(self._database) as db:
+        with self._write() as db:
             row = db.exec(select(PolicyRow).where(PolicyRow.name == policy.name)).first()
             if row is None:
                 row = PolicyRow(name=policy.name, action=policy.action)
             row.sqlmodel_update(content)
             db.add(row)
-            db.commit()
+            audit.record(
+                db,
+                actor,
+                "policy.set",
+                f"policy:{policy.name}",
+                untested=untested,
+                policy=policy.model_dump(mode="json", exclude_none=True),
+            )
         self.invalidate()
-        log.info("policy_set", policy=policy.name, mode=policy.mode.value, enabled=policy.enabled)
 
-    def delete(self, name: str) -> None:
+    def delete(self, name: str, *, actor: str) -> None:
         if name in self.names_from_files():
             raise FromFileError
-        with self._lock, DbSession(self._database) as db:
+        with self._write() as db:
             row = db.exec(select(PolicyRow).where(PolicyRow.name == name)).first()
             if row is None:
                 raise NotFoundError
             db.delete(row)
-            db.commit()
+            audit.record(db, actor, "policy.delete", f"policy:{name}")
         self.invalidate()
-        log.info("policy_deleted", policy=name)
 
     # --- Tests
 
-    def mark_tested(self, policies: Iterable[Policy]) -> None:
-        with self._lock, DbSession(self._database) as db:
+    def mark_tested(self, policies: Iterable[Policy], *, actor: str) -> None:
+        with self._write() as db:
             for policy in policies:
                 db.merge(PolicyTest(digest=policy.digest))
-            db.commit()
+                audit.record(
+                    db, actor, "policy.test", f"policy:{policy.name}", digest=policy.digest
+                )
 
     def tested(self, policies: list[Policy]) -> set[str]:
         """The names of those that were tested as they are now."""

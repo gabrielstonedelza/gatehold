@@ -3,7 +3,6 @@
 import base64
 import json
 import re
-import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -20,8 +19,11 @@ from gatehold.engine.engine import Engine
 from gatehold.events import EventBatch, Transport
 from gatehold.policy.store import Policies
 from gatehold.proxy.conversation import Conversation, Message
+from gatehold.store.accounts import Accounts
+from gatehold.store.cases import Cases
 from gatehold.store.events import EventStore
 from gatehold.store.inventory import Inventory, ToolChange, revision
+from gatehold.store.live import Live
 from gatehold.store.models import (
     Activity,
     Agent,
@@ -33,6 +35,7 @@ from gatehold.store.models import (
     ToolUse,
 )
 from gatehold.store.store import Store
+from gatehold.store.writer import Writer
 
 HERE = Path(__file__).parent
 START = datetime(2026, 3, 4, 10, 0, tzinfo=UTC)  # a Wednesday
@@ -134,14 +137,18 @@ class _Run:
             "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
         )
         SQLModel.metadata.create_all(database)
-        lock = threading.Lock()
+        live = Live()
+        write = Writer(database, live)
         self.store = Store(
             database=database,
             events=cast(EventStore, _NoEvents()),
-            inventory=Inventory(database, lock),
+            inventory=Inventory(write),
             engine=self.engine,
-            policies=Policies(database, lock, None),
-            _lock=lock,
+            policies=Policies(database, write, None),
+            accounts=Accounts(database, write),
+            cases=Cases(write),
+            live=live,
+            _write=write,
         )
         standard = yaml.safe_load((HERE / "servers.yaml").read_text())
         self.servers: dict[str, dict[str, Any]] = {
@@ -190,9 +197,11 @@ class _Run:
         if about["approved"] and (server, "approved") not in self.conversations:
             with DbSession(self.store.database) as db:
                 tools = db.exec(select(Tool).where(Tool.server_id == server)).all()
-            self.store.inventory.set_server_status(server, ServerStatus.APPROVED, revision(tools))
+            self.store.inventory.set_server_status(
+                server, ServerStatus.APPROVED, revision(tools), actor="test"
+            )
         if about.get("blocked"):
-            self.store.inventory.set_server_status(server, ServerStatus.BLOCKED)
+            self.store.inventory.set_server_status(server, ServerStatus.BLOCKED, actor="test")
 
     def add_history(self, history: dict[str, Any]) -> None:
         agent = next(iter(self.conversations.values())).info.agent_id

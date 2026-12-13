@@ -1,0 +1,53 @@
+"""The one way to change the database."""
+
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
+
+import structlog
+from sqlalchemy import Engine, event
+from sqlmodel import Session as DbSession
+
+from gatehold.store.live import Live
+from gatehold.store.models import Case, Detection
+
+log = structlog.get_logger(__name__)
+
+
+class _Session(DbSession):
+    """Remembers what has to be said once the transaction is permanent."""
+
+
+@event.listens_for(_Session, "after_flush")
+def _note(db: DbSession, _context: Any) -> None:
+    for row in (*db.new, *db.dirty):
+        if isinstance(row, Detection | Case):
+            kind = "case" if isinstance(row, Case) else "detection"
+            db.info.setdefault("changed", {})[kind, row.id] = {
+                "id": row.id,
+                "title": row.title,
+                "severity": row.severity.value,
+                "status": row.status.value,
+            }
+
+
+class Writer:
+    """Every change reads before it writes, so only one may run at a time. Changes to detections
+    and cases are announced, and audited changes logged, once they are permanent."""
+
+    def __init__(self, database: Engine, live: Live) -> None:
+        self._database = database
+        self._live = live
+        self._lock = threading.Lock()
+
+    @contextmanager
+    def __call__(self) -> Iterator[DbSession]:
+        """A transaction, committed at the end unless something is raised."""
+        with self._lock, _Session(self._database) as db:
+            yield db
+            db.commit()
+            changed, audited = db.info.get("changed", {}), db.info.get("audited", [])
+            for entry in audited:
+                log.info("audit", **entry)
+        self._live.publish([(kind, data) for (kind, _), data in changed.items()])

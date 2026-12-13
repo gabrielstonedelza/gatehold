@@ -12,7 +12,12 @@ from gatehold.events import EventBatch, Transport
 from gatehold.proxy.conversation import Conversation, Message
 from gatehold.store.store import Store
 
-START = datetime(2026, 1, 1, tzinfo=UTC)
+# Recent enough not to be past retention.
+START = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=5)
+
+
+def at(hour: int) -> str:
+    return f"{START:%Y-%m-%d}T{hour:02}:00:00Z"
 
 
 @pytest.fixture
@@ -84,8 +89,8 @@ def test_agents_servers_and_tools_are_discovered(client: TestClient) -> None:
         ("claude-code", "claude-code"),
         ("Cursor", "cursor"),
     ]
-    assert agents[0]["first_seen"] == "2026-01-01T00:00:00Z"
-    assert agents[0]["last_seen"] == "2026-01-01T02:00:00Z"
+    assert agents[0]["first_seen"] == at(0)
+    assert agents[0]["last_seen"] == at(2)
     (server,) = client.get("/api/servers").json()
     assert server["status"] == "unapproved"
     detail = client.get(f"/api/servers/{server['id']}").json()
@@ -113,7 +118,7 @@ def test_any_change_to_a_tool_is_recorded(client: TestClient, changed: dict[str,
 
     found = only_tool(client)
     assert found["version"] == 2
-    assert found["changed_at"] == "2026-01-01T02:00:00Z"
+    assert found["changed_at"] == at(2)
     new, old = found["versions"]
     assert (new["version"], old["version"]) == (2, 1)
     assert old["description"] == "Search"
@@ -146,7 +151,7 @@ def test_late_and_repeated_batches_do_not_undo_newer_ones(client: TestClient) ->
         agent.store.add(batch)
     found = only_tool(client)
     assert found["description"] == "new"
-    assert found["first_seen"] == "2026-01-01T01:00:00Z"
+    assert found["first_seen"] == at(1)
     assert len(found["versions"]) == 2
 
 
@@ -156,7 +161,7 @@ def test_returning_to_an_earlier_definition_reuses_its_version(client: TestClien
         agent.list_tools(tool(description=description), hour=hour)
     found = only_tool(client)
     assert (found["version"], len(found["versions"])) == (1, 2)
-    assert found["changed_at"] == "2026-01-01T02:00:00Z"
+    assert found["changed_at"] == at(2)
 
 
 def test_approving_covers_exactly_what_was_reviewed(client: TestClient) -> None:

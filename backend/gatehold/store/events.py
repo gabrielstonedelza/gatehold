@@ -10,6 +10,7 @@ import time
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import duckdb
@@ -48,6 +49,11 @@ def _connect() -> duckdb.DuckDBPyConnection:
     return duckdb.connect(
         config={"autoinstall_known_extensions": "false", "autoload_known_extensions": "false"}
     )
+
+
+def summary(event: Event) -> dict[str, Any]:
+    """An event without its content, which can be long."""
+    return event.model_dump(mode="json", exclude={"args_redacted", "result_redacted"})
 
 
 class EventStore:
@@ -125,18 +131,34 @@ class EventStore:
         decision: Decision | None = None,
         agent_id: str | None = None,
         session_id: str | None = None,
+        server_id: str | None = None,
+        tool_name: str | None = None,
+        event_id: str | None = None,
+        before: tuple[datetime, str] | None = None,
     ) -> list[tuple[str, datetime, str]]:
-        """The ids, times and agents of matching events, newest first. ``load`` gets the rest."""
+        """The ids, times and agents of matching events, newest first. ``load`` gets the rest.
+        ``before`` is the time and id of an event, to continue after it."""
         wanted = {
             "method": method,
             "direction": direction,
             "policy_decision": decision,
             "agent_id": agent_id,
             "session_id": session_id,
+            "server_id": server_id,
+            "tool_name": tool_name,
+            "id": event_id,
         }
-        tests = [(f"{column} = ?", value) for column, value in wanted.items() if value is not None]
+        tests: list[tuple[str, list[object]]] = [
+            (f"{column} = ?", [value]) for column, value in wanted.items() if value is not None
+        ]
         if since is not None:
-            tests.append(("ts >= ?", since.astimezone(UTC).replace(tzinfo=None)))  # type: ignore[arg-type]
+            tests.append(("ts >= ?", [since.astimezone(UTC).replace(tzinfo=None)]))
+        last_day = "9999"
+        if before is not None:
+            ts = before[0].astimezone(UTC)
+            last_day = ts.date().isoformat()
+            at = ts.replace(tzinfo=None)
+            tests.append(("(ts < ? OR (ts = ? AND id > ?))", [at, at, before[1]]))
         where = " AND ".join(test for test, _ in tests) or "true"
         first_day = since.astimezone(UTC).date().isoformat() if since else ""
         found: list[tuple[str, datetime, str]] = []
@@ -144,13 +166,15 @@ class EventStore:
             for day in sorted(self._root.glob("date=*"), reverse=True):
                 if day.name.removeprefix("date=") < first_day or len(found) >= limit:
                     break
+                if day.name.removeprefix("date=") > last_day:
+                    continue
                 files = [str(path) for path in day.glob("agent=*/*.parquet")]
                 if files:
                     rows = db.execute(
                         "SELECT DISTINCT id, ts, agent_id "  # noqa: S608 (constants only)
                         "FROM read_parquet(?, hive_partitioning = false) "
                         f"WHERE {where} ORDER BY ts DESC, id LIMIT ?",
-                        [files, *(value for _, value in tests), limit - len(found)],
+                        [files, *(v for _, values in tests for v in values), limit - len(found)],
                     ).fetchall()
                     found += [(i, ts.replace(tzinfo=UTC), agent) for i, ts, agent in rows]
         return found

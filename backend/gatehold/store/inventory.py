@@ -1,17 +1,16 @@
 """The inventory of agents, MCP servers and tools, built from what the proxy sees."""
 
 import hashlib
-import threading
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 
 import structlog
-from sqlalchemy import Engine
 from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
 from gatehold.events import Direction, EventBatch, SessionInfo, ToolDefinition, client_type
+from gatehold.store import audit
 from gatehold.store.models import (
     Agent,
     Detection,
@@ -24,6 +23,7 @@ from gatehold.store.models import (
     ToolVersion,
     now,
 )
+from gatehold.store.writer import Writer
 
 log = structlog.get_logger(__name__)
 
@@ -53,13 +53,10 @@ class ToolChange:
 
 
 class Inventory:
-    def __init__(
-        self, database: Engine, lock: threading.Lock, changed: Callable[[], None] = lambda: None
-    ) -> None:
+    def __init__(self, write: Writer, changed: Callable[[], None] = lambda: None) -> None:
         """``changed`` is called after a server or tool was approved or blocked."""
         self._changed = changed
-        self._database = database
-        self._lock = lock
+        self._write = write
 
     def record(self, db: DbSession, batch: EventBatch) -> list[ToolChange]:
         """Update the inventory. Batches can arrive late, twice, or out of order."""
@@ -187,12 +184,12 @@ class Inventory:
         return change
 
     def set_server_status(
-        self, server_id: str, status: ServerStatus, reviewed: str | None = None
+        self, server_id: str, status: ServerStatus, reviewed: str | None = None, *, actor: str
     ) -> None:
         """Approving a server also approves its tools as they are now. ``reviewed`` is the
         ``revision`` that the person looked at, so that a change in the meantime is not approved
         unseen."""
-        with self._lock, DbSession(self._database) as db:
+        with self._write() as db:
             server = db.get(McpServer, server_id)
             if server is None:
                 raise NotFoundError
@@ -214,12 +211,18 @@ class Inventory:
                 for detection in db.exec(settled):
                     detection.status = DetectionStatus.RESOLVED
                     db.add(detection)
-            db.commit()
+            audit.record(
+                db,
+                actor,
+                "server.set_status",
+                f"server:{server_id}",
+                name=server.name,
+                status=status.value,
+            )
         self._changed()
-        log.info("server_status_set", server=server_id, status=status.value)
 
-    def approve_tool(self, tool_id: str, desc_hash: str) -> None:
-        with self._lock, DbSession(self._database) as db:
+    def approve_tool(self, tool_id: str, desc_hash: str, *, actor: str) -> None:
+        with self._write() as db:
             tool = db.get(Tool, tool_id)
             if tool is None:
                 raise NotFoundError
@@ -227,6 +230,7 @@ class Inventory:
                 raise ChangedError
             tool.approved_hash = desc_hash
             db.add(tool)
-            db.commit()
+            audit.record(
+                db, actor, "tool.approve", f"tool:{tool_id}", name=tool.name, desc_hash=desc_hash
+            )
         self._changed()
-        log.info("tool_approved", tool=tool_id)

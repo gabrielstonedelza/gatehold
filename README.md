@@ -5,9 +5,10 @@ See what your AI agents do. Stop what they shouldn't.
 Gatehold is a self-hosted security monitor for AI agent tool activity (MCP servers and tool
 calls). [GATEHOLD_SPEC.md](GATEHOLD_SPEC.md) is the full specification and build plan.
 
-**Status:** Phase 5 (Policy). Gatehold relays and records MCP traffic, keeps an inventory of agents,
-servers and tools, reports threats, and blocks what your policies forbid. It blocks nothing until you
-tell it to. The console does not yet show any of this.
+**Status:** Phase 6 (Cases & API). Gatehold relays and records MCP traffic, keeps an inventory of
+agents, servers and tools, reports threats, blocks what your policies forbid, and lets people work on
+cases through its API. It blocks nothing until you tell it to. The console does not yet show any of
+this.
 
 ## Run
 
@@ -16,10 +17,10 @@ docker compose up --build
 ```
 
 - API health: http://127.0.0.1:7470/api/health
-- Console: http://127.0.0.1:7471
+- Console: http://localhost:7471
 
-Both ports are published on loopback only. Accounts and roles arrive in Phase 6, so do not expose
-them until then.
+Both ports are published on loopback only. To let others in, put TLS in front, and set
+`GATEHOLD_CONSOLE_URL` and `GATEHOLD_ALLOWED_HOSTS` to match.
 
 ## Put an agent behind Gatehold
 
@@ -73,7 +74,7 @@ kept per message.
 ## Inventory
 
 Gatehold lists every agent, MCP server and tool it sees, and keeps each version of a tool's
-definition. The API needs the administrator token, which is created in the data directory:
+definition. Scripts use the administrator token, which is created in the data directory:
 
 ```bash
 TOKEN=$(cat ~/.gatehold/data/admin.token)
@@ -97,6 +98,58 @@ the current ones: if a tool changed while you were looking, the request is refus
 
 Blocking a server cuts it off: agents get an error for everything they ask of it. Running
 `gatehold wrap` processes follow within about three seconds.
+
+## People
+
+| Role | May |
+|---|---|
+| `viewer` | See everything except accounts and the audit log |
+| `analyst` | Also work on detections and cases, and test policies |
+| `admin` | Also approve and block servers and tools, change policies, manage accounts, and read the audit log |
+
+Requests from a browser need the header `X-Gatehold: 1`, so that other websites cannot act for someone
+who is logged in. To create the first administrator:
+
+```bash
+curl -c cookies -H 'X-Gatehold: 1' --json "{\"token\": \"$TOKEN\", \"email\": \"you@example.com\", \"password\": \"...\"}" http://localhost:7470/api/auth/setup
+```
+
+| Request | Purpose |
+|---|---|
+| `POST /api/auth/login`, `POST /api/auth/logout` | Log in with a password, and out |
+| `POST /api/auth/passkeys/options`, `POST /api/auth/passkeys` | Add a passkey, within 15 minutes of logging in |
+| `POST /api/auth/passkey-login/options`, `POST /api/auth/passkey-login` | Log in with a passkey |
+| `POST /api/auth/password` | Change your password, and log out everywhere else |
+| `GET /api/users`, `PATCH /api/users/{id}` | See accounts, change a role, switch an account off |
+| `POST /api/users` | Invite someone. The answer has a code with which they set their password, valid for 7 days |
+| `POST /api/users/{id}/invite` | A new code for someone who lost access. Using it removes their old password and passkeys |
+
+Logins end after 12 hours without use, and after 7 days at the latest. Passkeys only work at the
+address in `GATEHOLD_CONSOLE_URL`, and not at a bare IP address. Whoever has the administrator token
+can do everything, so keep it as safe as the server itself.
+
+**Audit log.** Logins and all changes to accounts, servers, tools, policies, detections and cases are
+recorded. Each entry contains the hash of the one before it, and `GET /api/audit/verify` finds entries
+that were changed or removed. Someone with write access to the database could still rewrite all of it,
+or cut off the end. To notice that, ship the server's own log elsewhere: it has the hash of every
+entry.
+
+## Cases
+
+Serious detections open a case by themselves. A case goes through `new`, `triage`, `investigating`,
+`contained`, `resolved` and `closed`. Steps can be skipped, but only a resolved case can be closed, and
+a closed one is reopened by investigating it again. Resolving a case also resolves its open detections.
+
+| Request | Purpose |
+|---|---|
+| `GET /api/cases`, `GET /api/cases/{id}` | Cases, optionally by `status`, `severity` or `assignee` |
+| `POST /api/cases` | `{"title": "...", "detection_ids": ["..."]}` |
+| `PATCH /api/cases/{id}` | Change `title`, `severity`, `status`, `assignee` or `summary` |
+| `POST /api/cases/{id}/detections`, `DELETE /api/cases/{id}/detections/{id}` | Add or remove detections |
+| `POST /api/cases/{id}/notes` | `{"body": "..."}`. Notes cannot be changed, and secrets in them are removed |
+| `GET /api/cases/{id}/timeline` | Messages, detections, notes and changes in order |
+| `GET /api/cases/{id}/report` | All of it as Markdown |
+| `GET /api/live` | Messages, detections and cases as they happen, as server-sent events |
 
 ## Detections
 
@@ -174,6 +227,7 @@ one. Policies from files cannot be changed through the API.
 | `DELETE /api/policies/{name}` | Delete one |
 | `POST /api/policies/test?days=7` | Try out the policies that you send, or the stored ones. Or `?session_id=...` |
 | `GET /api/events?decision=block` | Recorded messages, here those that were blocked |
+| `GET /api/events/{id}` | One message with its content and detections |
 
 **Test before you enforce.** This shows what policies would have done to recorded calls:
 
@@ -233,6 +287,7 @@ Set environment variables, or the same names in lower case without the prefix in
 | `GATEHOLD_CATALOG` | built in | File that replaces the catalog of sources and destinations |
 | `GATEHOLD_POLICIES` | unset | YAML file with policies, or a directory of such files |
 | `GATEHOLD_POLICY_ON_FAILURE` | `auto` | `open` lets calls through while policies cannot be checked, `closed` refuses them, `auto` refuses them if any policy was enforced |
+| `GATEHOLD_CONSOLE_URL` | `http://localhost:7471` | Where people open the console. With `https`, cookies are only sent encrypted |
 | `GATEHOLD_RETENTION_DAYS` | `30` | Days of events to keep |
 | `GATEHOLD_SERVER_URL` | from host and port | Where `gatehold wrap` finds the server |
 | `GATEHOLD_INGEST_TOKEN` | created in the data directory | Lets `gatehold wrap` submit events |

@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
-from gatehold.api.auth import require_admin
+from gatehold.api.auth import Admin, Viewer
 from gatehold.events import Transport
 from gatehold.policy.model import ToolState
 from gatehold.store.inventory import ChangedError, Inventory, NotFoundError, revision
@@ -24,7 +24,7 @@ from gatehold.store.models import (
     ToolVersion,
 )
 
-router = APIRouter(dependencies=[Depends(require_admin)])
+router = APIRouter()
 
 
 def _database(request: Request) -> Iterator[DbSession]:
@@ -124,7 +124,7 @@ def _tool_fields(tool: Tool) -> dict[str, Any]:
 
 
 @router.get("/agents")
-def list_agents(db: Db, limit: Limit = 100, offset: Offset = 0) -> list[AgentView]:
+def list_agents(_: Viewer, db: Db, limit: Limit = 100, offset: Offset = 0) -> list[AgentView]:
     agents = db.exec(
         select(Agent).order_by(col(Agent.last_seen).desc(), Agent.id).limit(limit).offset(offset)
     )
@@ -133,6 +133,7 @@ def list_agents(db: Db, limit: Limit = 100, offset: Offset = 0) -> list[AgentVie
 
 @router.get("/servers")
 def list_servers(
+    _: Viewer,
     db: Db,
     status: ServerStatus | None = None,
     limit: Limit = 100,
@@ -145,7 +146,7 @@ def list_servers(
 
 
 @router.get("/servers/{server_id}")
-def get_server(server_id: str, db: Db) -> ServerDetail:
+def get_server(server_id: str, _: Viewer, db: Db) -> ServerDetail:
     server = db.get(McpServer, server_id)
     if server is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND)
@@ -162,7 +163,7 @@ def get_server(server_id: str, db: Db) -> ServerDetail:
 
 @router.patch("/servers/{server_id}")
 def set_server_status(
-    server_id: str, change: StatusChange, inventory: Changes, db: Db
+    server_id: str, change: StatusChange, principal: Admin, inventory: Changes, db: Db
 ) -> ServerDetail:
     """Approve or block a server, or undo either.
 
@@ -170,7 +171,9 @@ def set_server_status(
     seconds.
     """
     try:
-        inventory.set_server_status(server_id, change.status, change.revision)
+        inventory.set_server_status(
+            server_id, change.status, change.revision, actor=principal.actor
+        )
     except NotFoundError:
         raise HTTPException(status.HTTP_404_NOT_FOUND) from None
     except ChangedError:
@@ -178,11 +181,12 @@ def set_server_status(
             status.HTTP_409_CONFLICT,
             "The revision is missing or out of date. Review the server's tools again.",
         ) from None
-    return get_server(server_id, db)
+    return get_server(server_id, principal, db)
 
 
 @router.get("/tools")
 def list_tools(
+    _: Viewer,
     db: Db,
     server_id: str | None = None,
     state: ToolState | None = None,
@@ -203,7 +207,7 @@ def list_tools(
 
 
 @router.get("/tools/{tool_id}")
-def get_tool(tool_id: str, db: Db) -> ToolDetail:
+def get_tool(tool_id: str, _: Viewer, db: Db) -> ToolDetail:
     tool = db.get(Tool, tool_id)
     if tool is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND)
@@ -224,14 +228,16 @@ def get_tool(tool_id: str, db: Db) -> ToolDetail:
 
 
 @router.post("/tools/{tool_id}/approve")
-def approve_tool(tool_id: str, approval: ToolApproval, inventory: Changes, db: Db) -> ToolDetail:
+def approve_tool(
+    tool_id: str, approval: ToolApproval, principal: Admin, inventory: Changes, db: Db
+) -> ToolDetail:
     """Accept a tool's current definition."""
     try:
-        inventory.approve_tool(tool_id, approval.desc_hash)
+        inventory.approve_tool(tool_id, approval.desc_hash, actor=principal.actor)
     except NotFoundError:
         raise HTTPException(status.HTTP_404_NOT_FOUND) from None
     except ChangedError:
         raise HTTPException(
             status.HTTP_409_CONFLICT, "The tool has changed again. Review it once more."
         ) from None
-    return get_tool(tool_id, db)
+    return get_tool(tool_id, principal, db)

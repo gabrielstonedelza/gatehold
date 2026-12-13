@@ -25,6 +25,7 @@ services:
       GATEHOLD_SERVERS:
       GATEHOLD_POLICY_ON_FAILURE: ${GATEHOLD_POLICY_ON_FAILURE:-auto}
       GATEHOLD_POLICIES: /policies
+      GATEHOLD_CONSOLE_URL: ${GATEHOLD_CONSOLE_URL:-http://localhost:7471}
     ports: ["127.0.0.1:7470:7470"]
     volumes:
       - data:/data

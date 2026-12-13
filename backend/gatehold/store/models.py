@@ -223,7 +223,8 @@ class Detection(SQLModel, table=True):
 class CaseNote(SQLModel, table=True):
     id: str = Field(default_factory=new_id, primary_key=True)
     case_id: str = Field(foreign_key="case.id", index=True)
-    author: str = Field(foreign_key="user.id")
+    author: str | None = Field(default=None, foreign_key="user.id")
+    """Nobody in particular, if it was added with the administrator token."""
     body: str
     created_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
 
@@ -254,11 +255,36 @@ class Exporter(SQLModel, table=True):
 
 
 class User(SQLModel, table=True):
-    """Credentials (passkeys, password hash) arrive with auth in Phase 6."""
+    """Accounts are switched off and not deleted, because cases and notes refer to them."""
 
     id: str = Field(default_factory=new_id, primary_key=True)
     email: str = Field(unique=True)
     role: Role = Field(default=Role.VIEWER, sa_type=StrEnumType(Role))
+    password_hash: str | None = None
+    active: bool = True
+    created_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    invite_hash: str | None = None
+    invite_expires: datetime | None = Field(default=None, sa_type=UTCDateTime)
+
+
+class Passkey(SQLModel, table=True):
+    id: str = Field(primary_key=True)
+    """The credential's own id, in base64url."""
+    user_id: str = Field(foreign_key="user.id", index=True)
+    name: str
+    public_key: bytes
+    sign_count: int = 0
+    created_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    used_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+
+
+class LoginSession(SQLModel, table=True):
+    """Someone who is logged in. Only a hash is kept of the token that proves it."""
+
+    token_hash: str = Field(primary_key=True)
+    user_id: str = Field(foreign_key="user.id", index=True)
+    created_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    used_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
 
 
 class AuditLog(SQLModel, table=True):
@@ -268,6 +294,7 @@ class AuditLog(SQLModel, table=True):
     ts: datetime = Field(default_factory=now, sa_type=UTCDateTime)
     actor: str
     action: str
-    target: str
+    target: str = Field(index=True)
+    detail: dict[str, Any] = Field(default_factory=dict, sa_type=JSON)
     hash_prev: str
     hash: str

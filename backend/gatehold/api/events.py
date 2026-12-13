@@ -3,27 +3,92 @@
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, status
+from pydantic import AwareDatetime, BaseModel
+from sqlmodel import col, select
 
-from gatehold.api.auth import require_admin
-from gatehold.events import Decision, Event
+from gatehold.api.auth import Viewer
+from gatehold.api.detections import DetectionView
+from gatehold.api.inventory import Db
+from gatehold.events import Decision, Direction, Event
+from gatehold.store.events import summary
+from gatehold.store.models import Detection
 from gatehold.store.store import Store
 
-router = APIRouter(prefix="/events", dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/events")
+
+
+class EventView(BaseModel):
+    """Without the content, which can be long."""
+
+    id: str
+    ts: datetime
+    session_id: str
+    agent_id: str
+    server_id: str
+    tool_name: str | None
+    direction: Direction
+    method: str
+    bytes_in: int
+    bytes_out: int
+    latency_ms: float | None
+    policy_decision: Decision
+    sensitivity_tags: list[str]
+
+
+class EventDetail(BaseModel):
+    event: Event
+    detections: list[DetectionView]
 
 
 @router.get("")
 def list_events(
+    _: Viewer,
     request: Request,
     decision: Decision | None = None,
     agent_id: str | None = None,
     session_id: str | None = None,
-    since: datetime | None = None,
+    server_id: str | None = None,
+    tool_name: str | None = None,
+    method: str | None = None,
+    direction: Direction | None = None,
+    since: AwareDatetime | None = None,
+    before_ts: AwareDatetime | None = None,
+    before_id: str = "",
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-) -> list[Event]:
-    """Newest first."""
+) -> list[EventView]:
+    """Newest first. For the next page, give the time and id of the last event of this one."""
     store: Store = request.app.state.store
     found = store.events.search(
-        limit=limit, decision=decision, agent_id=agent_id, session_id=session_id, since=since
+        limit=limit,
+        decision=decision,
+        agent_id=agent_id,
+        session_id=session_id,
+        server_id=server_id,
+        tool_name=tool_name,
+        method=method,
+        direction=direction,
+        since=since,
+        before=(before_ts, before_id) if before_ts else None,
     )
-    return store.events.load(found)
+    return [EventView(**summary(event)) for event in store.events.load(found)]
+
+
+@router.get("/{event_id}")
+def get_event(event_id: str, _: Viewer, db: Db, request: Request) -> EventDetail:
+    """One message with its redacted content, and what was detected in it."""
+    store: Store = request.app.state.store
+    found = store.events.load(store.events.search(limit=1, event_id=event_id))
+    if not found:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    about = db.exec(
+        select(Detection)
+        .where(col(Detection.agent_id) == found[0].agent_id)
+        .order_by(col(Detection.ts))
+    )
+    return EventDetail(
+        event=found[0],
+        detections=[
+            DetectionView.model_validate(d) for d in about if event_id in d.evidence_event_ids
+        ],
+    )

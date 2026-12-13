@@ -2,11 +2,11 @@
 
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict
 from sqlmodel import case, col, func, select
 
-from gatehold.api.auth import require_admin
+from gatehold.api.auth import Analyst, Viewer
 from gatehold.api.inventory import Db, Limit, Offset
 from gatehold.engine.engine import CLASSES, INJECTION_WINDOW
 from gatehold.events import Confidence, Event, Severity
@@ -14,7 +14,7 @@ from gatehold.store.inventory import NotFoundError
 from gatehold.store.models import Detection, DetectionStatus
 from gatehold.store.store import Store
 
-router = APIRouter(prefix="/detections", dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/detections")
 
 
 class DetectionView(BaseModel):
@@ -62,8 +62,21 @@ class StatusChange(BaseModel):
     status: DetectionStatus
 
 
+def find_evidence(store: Store, detection: Detection) -> list[Event]:
+    """Oldest first. Events past retention are missing."""
+    if not detection.agent_id:
+        return []
+    return store.events.find(
+        detection.evidence_event_ids,
+        detection.agent_id,
+        detection.ts - INJECTION_WINDOW - timedelta(minutes=1),
+        detection.updated_at,
+    )
+
+
 @router.get("")
 def list_detections(
+    _: Viewer,
     db: Db,
     status: DetectionStatus | None = None,
     severity: Severity | None = None,
@@ -88,7 +101,7 @@ def list_detections(
 
 
 @router.get("/rules")
-def rule_stats(db: Db) -> list[RuleStats]:
+def rule_stats(_: Viewer, db: Db) -> list[RuleStats]:
     wrong = func.sum(case((col(Detection.status) == DetectionStatus.FALSE_POSITIVE, 1), else_=0))
     rows = db.exec(
         select(Detection.rule, func.count(), wrong)
@@ -107,38 +120,27 @@ def rule_stats(db: Db) -> list[RuleStats]:
 
 
 @router.get("/{detection_id}")
-def get_detection(detection_id: str, db: Db, request: Request) -> DetectionDetail:
+def get_detection(detection_id: str, _: Viewer, db: Db, request: Request) -> DetectionDetail:
     detection = db.get(Detection, detection_id)
     if detection is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND)
-    store: Store = request.app.state.store
-    evidence = (
-        store.events.find(
-            detection.evidence_event_ids,
-            detection.agent_id,
-            detection.ts - INJECTION_WINDOW - timedelta(minutes=1),
-            detection.updated_at,
-        )
-        if detection.agent_id
-        else []
-    )
     about = CLASSES[detection.class_code]
     return DetectionDetail(
         **detection.model_dump(),
         class_name=about.name,
         recommended_action=about.action,
-        evidence=evidence,
+        evidence=find_evidence(request.app.state.store, detection),
     )
 
 
 @router.patch("/{detection_id}")
 def set_detection_status(
-    detection_id: str, change: StatusChange, db: Db, request: Request
+    detection_id: str, change: StatusChange, principal: Analyst, db: Db, request: Request
 ) -> DetectionDetail:
     """Mark a detection as resolved or as a false positive, or reopen it."""
     store: Store = request.app.state.store
     try:
-        store.set_detection_status(detection_id, change.status)
+        store.set_detection_status(detection_id, change.status, actor=principal.actor)
     except NotFoundError:
         raise HTTPException(status.HTTP_404_NOT_FOUND) from None
-    return get_detection(detection_id, db, request)
+    return get_detection(detection_id, principal, db, request)

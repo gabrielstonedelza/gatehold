@@ -11,6 +11,7 @@ import secrets
 import ssl
 from pathlib import Path
 from typing import Annotated, Literal, Self
+from urllib.parse import urlsplit
 
 from pydantic import AnyHttpUrl, Field, SecretStr, StringConstraints, model_validator
 from pydantic_settings import (
@@ -32,6 +33,14 @@ def config_path() -> Path:
         # Falling back to defaults here could silently drop security settings.
         raise FileNotFoundError(f"GATEHOLD_CONFIG points to a missing file: {path}")
     return path
+
+
+def is_address(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
 
 
 def is_loopback(host: str) -> bool:
@@ -81,6 +90,9 @@ class Settings(BaseSettings):
     admin_token: SecretStr | None = None
     """Gives full access to the API. Created in the data directory when unset."""
 
+    console_url: AnyHttpUrl = AnyHttpUrl("http://localhost:7471")
+    """Where people open the console. Passkeys only work at exactly this address."""
+
     log_level: Literal["debug", "info", "warning", "error"] = "info"
     log_format: Literal["console", "json"] = "console"
 
@@ -126,6 +138,15 @@ class Settings(BaseSettings):
         scheme = "https" if self.tls_cert else "http"
         host = "127.0.0.1" if self.host in ("0.0.0.0", "::") else self.host  # noqa: S104
         return f"{scheme}://{f'[{host}]' if ':' in host else host}:{self.port}"
+
+    @property
+    def console_origin(self) -> str:
+        """As browsers write it: without a path, or a port that goes without saying."""
+        url = urlsplit(str(self.console_url))
+        usual = {"http": 80, "https": 443}[url.scheme]
+        port = "" if url.port in (None, usual) else f":{url.port}"
+        host = url.hostname or ""
+        return f"{url.scheme}://{f'[{host}]' if ':' in host else host}{port}"
 
     def ssl_context(self) -> ssl.SSLContext:
         """For connecting to the server: trusts its own certificate as well as public ones."""

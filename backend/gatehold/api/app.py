@@ -10,7 +10,20 @@ from fastapi import FastAPI
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from gatehold import __version__
-from gatehold.api import detections, events, health, ingest, inventory, policies
+from gatehold.api import (
+    accounts,
+    audit,
+    cases,
+    detections,
+    events,
+    health,
+    ingest,
+    inventory,
+    live,
+    policies,
+)
+from gatehold.api.limits import ApiLimits
+from gatehold.api.passkeys import Passkeys
 from gatehold.config import Settings
 from gatehold.engine.analyze import Analyzer
 from gatehold.engine.catalog import Catalog
@@ -50,6 +63,7 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.settings = settings
         app.state.store = store
         app.state.recorder = recorder
+        app.state.passkeys = Passkeys(store.accounts, settings.console_origin)
         app.state.ingest_token = settings.load_ingest_token()
         app.state.admin_token = settings.load_admin_token()
         app.state.analyzer = Analyzer(Catalog.load(settings.catalog))
@@ -77,14 +91,23 @@ def create_app(settings: Settings) -> FastAPI:
         docs_url=None,
         redoc_url=None,
     )
+    app.add_middleware(ApiLimits)
     app.add_middleware(
         TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts, www_redirect=False
     )
-    app.include_router(health.router, prefix="/api")
-    app.include_router(ingest.router, prefix="/api")
-    app.include_router(inventory.router, prefix="/api")
-    app.include_router(detections.router, prefix="/api")
-    app.include_router(policies.router, prefix="/api")
-    app.include_router(events.router, prefix="/api")
+    for router in (
+        health.router,
+        ingest.router,
+        accounts.auth,
+        accounts.users,
+        audit.router,
+        inventory.router,
+        detections.router,
+        cases.router,
+        policies.router,
+        events.router,
+        live.router,
+    ):
+        app.include_router(router, prefix="/api")
     app.include_router(http.router)
     return app
