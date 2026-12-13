@@ -8,7 +8,7 @@ COPY README.md LICENSE ./
 COPY gatehold ./gatehold
 RUN uv sync --locked --no-dev --no-editable
 
-FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 RUN useradd --system --uid 10001 --create-home gatehold \
     && install -d -o gatehold -g gatehold -m 700 /data
 COPY --from=build /app/.venv /app/.venv
