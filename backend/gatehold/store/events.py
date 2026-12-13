@@ -8,9 +8,10 @@ import shutil
 import threading
 import time
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 import duckdb
@@ -49,6 +50,14 @@ def _connect() -> duckdb.DuckDBPyConnection:
     return duckdb.connect(
         config={"autoinstall_known_extensions": "false", "autoload_known_extensions": "false"}
     )
+
+
+@dataclass(frozen=True)
+class CallQuery:
+    total: int
+    found: list[tuple[str, datetime, str]]
+    """The newest of them, for ``EventStore.load``."""
+    groups: list[tuple[str, int]]
 
 
 def summary(event: Event) -> dict[str, Any]:
@@ -202,6 +211,98 @@ class EventStore:
         for agent_id, decision, number in rows:
             counts[agent_id, Decision(decision)] = number
         return counts
+
+    def query_calls(
+        self,
+        *,
+        limit: int,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        agent_ids: Sequence[str] | None = None,
+        server_ids: Sequence[str] | None = None,
+        tool: str = "",
+        text: str = "",
+        tag: str = "",
+        decision: Decision | None = None,
+        group: Literal["agent", "server", "tool", "day", "decision"] | None = None,
+    ) -> CallQuery:
+        """Tool calls that match everything given. ``tool`` and ``text`` may be anywhere in the name
+        and the content. ``tag`` is how a tag begins. The last two also look at the answer."""
+        tests = ["method = 'tools/call'", "direction = 'request'"]
+        values: list[object] = []
+
+        def test(sql: str, *given: object) -> None:
+            tests.append(sql)
+            values.extend(given)
+
+        if since is not None:
+            test("ts >= ?", since.astimezone(UTC).replace(tzinfo=None))
+        if until is not None:
+            test("ts < ?", until.astimezone(UTC).replace(tzinfo=None))
+        if agent_ids is not None:
+            test("list_contains(?, agent_id)", list(agent_ids))
+        if server_ids is not None:
+            test("list_contains(?, server_id)", list(server_ids))
+        if tool:
+            test("contains(lower(coalesce(tool_name, '')), lower(?))", tool)
+        if decision is not None:
+            test("policy_decision = ?", decision.value)
+        content = "contains(lower(coalesce({}, '')), lower(?))"
+        tagged = "contains(',' || array_to_string(sensitivity_tags, ','), ',' || ?)"
+        answered = (
+            "id IN (SELECT left(id, -2) FROM files WHERE direction = 'response' "
+            "AND id LIKE '%.r' AND {})"
+        )
+        if text:
+            here, there = content.format("args_redacted"), content.format("result_redacted")
+            test(f"({here} OR {answered.format(there)})", text, text)
+        if tag:
+            test(f"({tagged} OR {answered.format(tagged)})", tag, tag)
+        groups = {
+            "agent": "agent_id",
+            "server": "server_id",
+            "tool": "coalesce(tool_name, '')",
+            "day": "strftime(ts, '%Y-%m-%d')",
+            "decision": "policy_decision",
+        }
+        first = since.astimezone(UTC).date().isoformat() if since else ""
+        last = until.astimezone(UTC).date().isoformat() if until else "9999"
+        with self._lock, _connect() as db:
+            files = [
+                str(path)
+                for day in self._root.glob("date=*")
+                if first <= day.name.removeprefix("date=") <= last
+                for path in day.glob("agent=*/*.parquet")
+            ]
+            if not files:
+                return CallQuery(0, [], [])
+            found = (
+                "WITH files AS (SELECT * FROM read_parquet(?, hive_partitioning = false)), "  # noqa: S608
+                f"found AS (SELECT DISTINCT ON (id) * FROM files WHERE {' AND '.join(tests)}) "
+            )
+            (total,) = db.execute(
+                f"{found} SELECT count(*) FROM found",  # noqa: S608
+                [files, *values],
+            ).fetchall()
+            rows = db.execute(
+                f"{found} SELECT id, ts, agent_id FROM found ORDER BY ts DESC, id LIMIT ?",  # noqa: S608
+                [files, *values, limit],
+            ).fetchall()
+            counted = (
+                db.execute(
+                    f"{found} SELECT {groups[group]} AS name, count(*) AS number FROM found "  # noqa: S608
+                    f"GROUP BY name ORDER BY {'name' if group == 'day' else 'number DESC, name'} "
+                    "LIMIT 100",
+                    [files, *values],
+                ).fetchall()
+                if group
+                else []
+            )
+        return CallQuery(
+            total[0],
+            [(i, ts.replace(tzinfo=UTC), agent) for i, ts, agent in rows],
+            [(str(name), number) for name, number in counted],
+        )
 
     def answers(self, requests: Sequence[Event]) -> dict[str, Event]:
         """The answers to requests, as far as there are any, by the id of the request."""

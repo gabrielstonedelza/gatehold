@@ -5,9 +5,10 @@ See what your AI agents do. Stop what they shouldn't.
 Gatehold is a self-hosted security monitor for AI agent tool activity (MCP servers and tool
 calls). [GATEHOLD_SPEC.md](GATEHOLD_SPEC.md) is the full specification and build plan.
 
-**Status:** Phase 7 (Web console). Gatehold relays and records MCP traffic, keeps an inventory of
-agents, servers and tools, reports threats, blocks what your policies forbid, and has a console in which
-people work on cases. It blocks nothing until you tell it to.
+**Status:** Phase 8 (Exporters and AI analyst). Gatehold relays and records MCP traffic, keeps an
+inventory of agents, servers and tools, reports threats, blocks what your policies forbid, and has a
+console in which people work on cases. It can send what it finds to a SIEM. It blocks nothing, and sends
+nothing anywhere, until you tell it to.
 
 ## Run
 
@@ -273,6 +274,61 @@ so they stay in force while the server is down.
   server, rather than a destination.
 - Each call is judged by itself. Chains such as GH-03 are reported, not blocked.
 
+## Send to other systems
+
+On **Integrations** in the console, an administrator adds exporters. New detections and cases, and
+messages if you want them, are then sent as they happen:
+
+| Type | Sends |
+| --- | --- |
+| Webhook | `POST` with JSON: `{"source": "gatehold", "version": ..., "items": [...]}` |
+| Splunk | To an HTTP Event Collector, with source types such as `gatehold:detection` |
+| Syslog (CEF) | RFC 5424 over TLS, TCP or UDP, one entry per line |
+| JSON Lines file | To `exports` in the data directory, rotated at 100 MB, with five older files |
+
+**Send test event** shows whether it works. If a receiver is down, what is new waits and is sent
+later, also after a restart. At most 20,000 entries wait, and the console shows how many were given up
+beyond that. An entry can arrive twice, then with the same `id`. Syslog gives no receipts, so there a
+lost entry goes unnoticed.
+
+Connections must be encrypted unless the receiver is on the same computer or you switch that off for
+one exporter; syslog over TCP and UDP never is. With a signing secret, a webhook has the header
+`X-Gatehold-Signature: t=TIME,v1=MAC`, where `MAC` is the HMAC-SHA256 of `TIME`, a dot and the body.
+
+Credentials are encrypted with `GATEHOLD_ENCRYPTION_KEY`, at least 32 random characters, or else with a
+key that Gatehold puts in the keyring of your system. Docker has no keyring, so set the variable there
+before you add an exporter, for example in `.env`:
+
+```bash
+echo "GATEHOLD_ENCRYPTION_KEY=$(openssl rand -hex 32)" >> .env
+```
+
+Keep a copy of it. Without it you have to enter all credentials again.
+
+To export once what is stored:
+
+```bash
+gatehold export detections --days 7 --format jsonl --output detections.jsonl
+```
+
+## AI analyst
+
+Off unless an administrator adds a key for Anthropic or OpenAI under **Settings**, **AI analyst**. It
+can summarize a case, explain a detection, and turn a question such as "Which agents read secrets this
+week?" into a search. Without a key, Gatehold contacts no AI provider.
+
+- Nothing is sent by itself. Whoever asks first sees the whole request, and what they saw is what is
+  sent. The audit log notes it.
+- For a case or a detection: titles, explanations, times, decisions, and the names of agents, servers
+  and tools. Arguments, results, excerpts and notes only if the administrator allows that. Secrets that
+  Gatehold recognizes are removed.
+- For a question: only the question. The model answers with a search, which runs on your server.
+- Answers can be wrong, also because an attacker can write what the model reads. They decide nothing,
+  and never change a policy, a detection or the status of a case.
+
+If an Anthropic model declines, Gatehold lets Anthropic answer with another Claude model where that is
+offered, and shows which one it was. `GATEHOLD_ANALYST_URL` sends requests to a gateway of your own.
+
 ## Develop
 
 Needs [uv](https://docs.astral.sh/uv/) and Node.js 22.
@@ -317,6 +373,9 @@ Set environment variables, or the same names in lower case without the prefix in
 | `GATEHOLD_SERVER_URL` | from host and port | Where `gatehold wrap` finds the server |
 | `GATEHOLD_INGEST_TOKEN` | created in the data directory | Lets `gatehold wrap` submit events |
 | `GATEHOLD_ADMIN_TOKEN` | created in the data directory | Gives full access to the API |
+| `GATEHOLD_ENCRYPTION_KEY` | kept in the system's keyring | Encrypts stored credentials. At least 32 characters |
+| `GATEHOLD_EXPORT_DIR` | `exports` in the data directory | Where exporters write files |
+| `GATEHOLD_ANALYST_URL` | that of the provider | Address for requests to the AI provider |
 | `GATEHOLD_LOG_LEVEL` | `info` | `debug`, `info`, `warning` or `error` |
 | `GATEHOLD_LOG_FORMAT` | `console` | `console` or `json` |
 

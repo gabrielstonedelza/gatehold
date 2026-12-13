@@ -9,6 +9,9 @@ export const BACKEND = join(__dirname, "../../backend");
 process.env.E2E_DIR ??= mkdtempSync(join(tmpdir(), "gatehold-e2e-"));
 export const DIRECTORY = process.env.E2E_DIR;
 
+/** Stands in for an AI provider and for the receiver of a webhook. */
+export const OUTSIDE = "http://localhost:7572";
+
 export const ADMIN_TOKEN = "only-for-these-tests-admin";
 export const PASSWORD = "only for these tests";
 export const ENVIRONMENT = {
@@ -18,4 +21,8 @@ export const ENVIRONMENT = {
   GATEHOLD_CONSOLE_URL: CONSOLE,
   GATEHOLD_INGEST_TOKEN: "only-for-these-tests-ingest",
   GATEHOLD_ADMIN_TOKEN: ADMIN_TOKEN,
+  GATEHOLD_ENCRYPTION_KEY: "only-for-these-tests-encryption-key",
+  GATEHOLD_ANALYST_URL: OUTSIDE,
+  // Never the real one of this computer.
+  PYTHON_KEYRING_BACKEND: "keyring.backends.fail.Keyring",
 };

@@ -22,6 +22,9 @@ services:
       # Taken from your shell or .env file, if set there.
       GATEHOLD_INGEST_TOKEN:
       GATEHOLD_ADMIN_TOKEN:
+      # Needed to store credentials of exporters, or the key of an AI provider. Keep a copy.
+      GATEHOLD_ENCRYPTION_KEY:
+      GATEHOLD_ANALYST_URL:
       GATEHOLD_SERVERS:
       GATEHOLD_POLICY_ON_FAILURE: ${GATEHOLD_POLICY_ON_FAILURE:-auto}
       GATEHOLD_POLICIES: /policies

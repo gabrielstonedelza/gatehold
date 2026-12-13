@@ -62,6 +62,18 @@ ACCESS: dict[str, str] = {
     "POST /api/cases/{case_id}/notes": ANALYST,
     "GET /api/cases/{case_id}/timeline": VIEWER,
     "GET /api/cases/{case_id}/report": VIEWER,
+    "DELETE /api/cases/{case_id}/ai-summary": ANALYST,
+    "GET /api/exporters": ADMIN,
+    "POST /api/exporters": ADMIN,
+    "PUT /api/exporters/{exporter_id}": ADMIN,
+    "DELETE /api/exporters/{exporter_id}": ADMIN,
+    "POST /api/exporters/{exporter_id}/test": ADMIN,
+    "GET /api/export": ANALYST,
+    "GET /api/analyst": VIEWER,
+    "PUT /api/analyst": ADMIN,
+    "DELETE /api/analyst": ADMIN,
+    "POST /api/analyst/preview": ANALYST,
+    "POST /api/analyst/send": ANALYST,
     "GET /api/policies": VIEWER,
     "POST /api/policies/test": ANALYST,
     "PUT /api/policies/{name}": ADMIN,
@@ -80,7 +92,7 @@ ENDLESS = "GET /api/live"  # only tried by those who are refused. Others: see th
 
 def send(browser: TestClient, endpoint: str, **more: Any) -> int:
     method, path = endpoint.split()
-    for name in ("server", "tool", "detection", "case", "event", "user", "passkey"):
+    for name in ("server", "tool", "detection", "case", "event", "user", "passkey", "exporter"):
         path = path.replace(f"{{{name}_id}}", "nothing")
     path = path.replace("{name}", "nothing")
     if path.endswith("/snapshot"):
@@ -177,3 +189,11 @@ def test_answers_are_not_cached(client: TestClient) -> None:
     response = client.get("/api/agents")
     assert response.headers["cache-control"] == "no-store, no-transform"
     assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_invalid_requests_are_not_repeated(client: TestClient) -> None:
+    sent = {"email": "ama@example.com", "password": ["hunter2"], "hunter3": "hunter2"}
+    response = client.post("/api/auth/login", json=sent, headers={"X-Gatehold": "1"})
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["msg"]
+    assert "hunter2" not in response.text

@@ -5,6 +5,7 @@ agent starts, and should not have to load the web server and databases.
 """
 
 import sys
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -14,6 +15,18 @@ from pydantic import ValidationError
 from gatehold import __version__
 from gatehold.config import Settings
 from gatehold.logs import configure_logging
+
+
+class Subject(StrEnum):
+    DETECTIONS = "detections"
+    CASES = "cases"
+    MESSAGES = "messages"
+
+
+class ExportFormat(StrEnum):
+    JSONL = "jsonl"
+    CEF = "cef"
+
 
 app = typer.Typer(
     help="See what your AI agents do. Stop what they shouldn't.",
@@ -200,3 +213,64 @@ def _print_test(result: dict[str, Any]) -> None:
                 f"{sample['server']}/{sample['tool']}  {sample['arguments'][:120]}"
             )
         )
+
+
+@app.command()
+def export(
+    what: Annotated[
+        Subject, typer.Argument(help="What to export.", show_choices=True)
+    ] = Subject.DETECTIONS,
+    days: Annotated[int, typer.Option(min=1, max=3650, help="How far to go back.")] = 30,
+    format: Annotated[ExportFormat, typer.Option(help="One entry per line either way.")] = (
+        ExportFormat.JSONL
+    ),
+    output: Annotated[
+        Path | None, typer.Option("--output", "-o", help="A new file. Printed if not given.")
+    ] = None,
+) -> None:
+    """Write out detections, cases or messages that are stored.
+
+    To send new ones to other systems as they happen, add an exporter in the console.
+    """
+    import contextlib
+    import os
+    from datetime import UTC, datetime, timedelta
+
+    import httpx2
+
+    settings = _load_settings()
+    since = datetime.now(UTC) - timedelta(days=days)
+    query = {"what": what.value, "since": since.isoformat(), "format": format.value}
+    try:
+        token = settings.load_admin_token()
+    except OSError as error:
+        raise _fail(f"Cannot read {error.filename}: {error.strerror}") from None
+    try:
+        # What was recorded is nobody else's business, and an older file may still be wanted.
+        target = (
+            os.fdopen(os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb")
+            if output
+            else None
+        )
+    except OSError as error:
+        raise _fail(f"Cannot write {output}: {error.strerror}") from None
+    try:
+        with (
+            target or contextlib.nullcontext(sys.stdout.buffer) as file,
+            httpx2.Client(verify=settings.ssl_context(), trust_env=False, timeout=300) as client,
+            client.stream(
+                "GET",
+                f"{settings.local_url}/api/export",
+                params=query,
+                headers={"Authorization": f"Bearer {token}"},
+            ) as response,
+        ):
+            if response.status_code == 401:
+                raise _fail("The server does not accept the admin token. Set GATEHOLD_ADMIN_TOKEN.")
+            if not response.is_success:
+                raise _fail(f"The server answered HTTP {response.status_code}.")
+            for chunk in response.iter_bytes():
+                file.write(chunk)
+            file.flush()
+    except httpx2.HTTPError as error:
+        raise _fail(f"The export is not complete: {error}") from None

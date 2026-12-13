@@ -8,10 +8,11 @@ from gatehold.config import Settings
 
 @pytest.fixture(autouse=True)
 def isolated_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep the developer's own Gatehold configuration and data out of the tests."""
+    """Keep the developer's own Gatehold configuration, keyring and data out of the tests."""
     for name in list(os.environ):
         if name.startswith("GATEHOLD_"):
             monkeypatch.delenv(name)
+    monkeypatch.setenv("PYTHON_KEYRING_BACKEND", "keyring.backends.fail.Keyring")
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
 
 

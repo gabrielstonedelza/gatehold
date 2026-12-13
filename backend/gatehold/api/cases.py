@@ -67,6 +67,8 @@ class NoteView(BaseModel):
 class CaseDetail(CaseView):
     summary: str
     ai_summary: str | None
+    ai_summary_at: datetime | None
+    ai_summary_model: str | None
     detection_list: list[DetectionView]
     """Oldest first."""
     notes: list[NoteView]
@@ -259,6 +261,15 @@ def add_note(case_id: str, note: NewNote, principal: Analyst, cases: Stored, db:
     return get_case(case_id, principal, db)
 
 
+@router.delete("/{case_id}/ai-summary")
+def remove_ai_summary(case_id: str, principal: Analyst, cases: Stored, db: Db) -> CaseDetail:
+    try:
+        cases.remove_ai_summary(case_id, actor=principal.actor)
+    except NotFoundError:
+        _missing()
+    return get_case(case_id, principal, db)
+
+
 @router.get("/{case_id}/timeline")
 def get_timeline(case_id: str, _: Viewer, db: Db, request: Request) -> list[Moment]:
     """Everything that happened, oldest first. MCP messages past retention are missing."""
@@ -329,6 +340,13 @@ def get_report(case_id: str, _: Viewer, db: Db, request: Request) -> Response:
     ]
     if case.summary:
         parts += ["## Summary", _block(case.summary)]
+    if case.ai_summary and case.ai_summary_at:
+        parts += [
+            "## AI summary",
+            f"Written by {_line(case.ai_summary_model)}, {_when(case.ai_summary_at)}. "
+            "Check it against the evidence below.",
+            _block(case.ai_summary),
+        ]
     parts.append("## Detections")
     for found in _detections(db, case_id):
         frameworks = ", ".join([*found.owasp_ids, *found.atlas_ids]) or "none"

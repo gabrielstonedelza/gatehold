@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
+import { AnalystButton } from "@/components/analyst";
 import { SeverityChip, StatusChip, Tag, Tags } from "@/components/chips";
 import { type Columns, columnsOf, DataTable, RowButton } from "@/components/data-table";
 import { Escalate } from "@/components/escalate";
@@ -228,6 +229,7 @@ function Detail({ detection }: { detection: DetectionDetail }) {
         <span className="text-table">{words(detection.confidence)} confidence</span>
       </div>
       <p className="text-primary">{detection.explanation}</p>
+      <AnalystButton key={detection.id} task="explain_detection" about={detection.id} label="Explain with AI" title="Explain this detection" />
       <Section title="What to do"><p>{detection.recommended_action}</p></Section>
       {detection.excerpt && <Section title="What gave rise to this"><Content label="Excerpt" text={detection.excerpt} /></Section>}
       <Section title="Evidence">

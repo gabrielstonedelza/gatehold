@@ -163,6 +163,20 @@ class Cases:
                 db, actor, "case.remove_detection", f"case:{case_id}", detection=detection_id
             )
 
+    def set_ai_summary(self, case_id: str, text: str | None, model: str | None) -> None:
+        """Whoever asked for it is noted with the request itself."""
+        with self._write() as db:
+            case = self._get(db, case_id)
+            case.ai_summary = text
+            case.ai_summary_model = model if text else None
+            case.ai_summary_at = now() if text else None
+
+    def remove_ai_summary(self, case_id: str, *, actor: str) -> None:
+        with self._write() as db:
+            case = self._get(db, case_id)
+            case.ai_summary = case.ai_summary_model = case.ai_summary_at = None
+            audit.record(db, actor, "case.remove_ai_summary", f"case:{case_id}")
+
     def add_note(self, case_id: str, body: str, *, author: str | None, actor: str) -> str:
         with self._write() as db:
             self._get(db, case_id)

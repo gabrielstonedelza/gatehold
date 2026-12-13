@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 
+import { AnalystButton, useAnalystOn } from "@/components/analyst";
 import { SeverityChip, StatusChip, Tag } from "@/components/chips";
 import { Card, Empty, Fact, Facts, Loaded, Page } from "@/components/layout";
 import { Button } from "@/components/ui/button";
@@ -46,6 +47,7 @@ function CaseView({ data }: { data: CaseDetail }) {
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[1fr_360px] print:block print:space-y-4">
         <div className="min-w-0 space-y-4">
           <Summary data={data} canWork={canWork} save={(summary) => change.mutateAsync({ summary })} />
+          <AiSummary data={data} canWork={canWork} />
           <Evidence data={data} canWork={canWork} />
           <Timeline id={data.id} />
         </div>
@@ -97,6 +99,33 @@ function Summary({ data, canWork, save }: { data: CaseDetail; canWork: boolean; 
             <Button onClick={() => setDraft(null)}>Cancel</Button>
           </div>
         </div>
+      )}
+    </Card>
+  );
+}
+
+/** Only there if it was asked for, and never in place of what people write. */
+function AiSummary({ data, canWork }: { data: CaseDetail; canWork: boolean }) {
+  const on = useAnalystOn();
+  const remove = useAction(() => call(`cases/${data.id}/ai-summary`, { method: "DELETE" }), { said: "AI summary deleted." });
+  if (!data.ai_summary && !on) return null;
+  return (
+    <Card
+      title="AI summary"
+      actions={
+        <div className="no-print flex gap-2">
+          {data.ai_summary && canWork && <Button size="sm" disabled={remove.isPending} onClick={() => remove.mutate()}>Delete</Button>}
+          <AnalystButton task="summarize_case" about={data.id} label={data.ai_summary ? "Write again" : "Summarize with AI"} title="Summarize this case" />
+        </div>
+      }
+    >
+      {data.ai_summary ? (
+        <>
+          <p className="break-words whitespace-pre-wrap text-primary">{visible(data.ai_summary)}</p>
+          <p className="mt-3 text-xs text-muted">Written by {data.ai_summary_model ?? "a model"}{data.ai_summary_at && `, ${fullTime(data.ai_summary_at)}`}. It can be wrong, so check it against the evidence.</p>
+        </>
+      ) : (
+        <p>You see what would be sent before anything is.</p>
       )}
     </Card>
   );
@@ -168,6 +197,8 @@ function describe({ kind, data }: Moment): string {
   const { status, severity, assignee, title, summary } = data;
   if (data.action === "case.add_detections") return "Added detections";
   if (data.action === "case.remove_detection") return "Removed a detection";
+  if (data.action === "analyst.send") return "Asked the AI analyst for a summary";
+  if (data.action === "case.remove_ai_summary") return "Deleted the AI summary";
   return [
     status && `Status set to ${words(String(status)).toLowerCase()}`,
     severity && `Severity set to ${String(severity)}`,

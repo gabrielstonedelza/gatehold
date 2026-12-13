@@ -1,12 +1,13 @@
 "use client";
 
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, CircleCheck, MoreHorizontal, Trash2, UserPlus } from "lucide-react";
 import { useState } from "react";
 
 import { Tag } from "@/components/chips";
 import { EntryForm } from "@/components/credentials";
 import { Card, Empty, Fact, Facts, Loaded, Page, Snippet } from "@/components/layout";
+import { Toggle } from "@/components/exporter-form";
 import { PasskeyForm } from "@/components/passkey-form";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/field";
@@ -16,7 +17,7 @@ import { useToast } from "@/components/ui/toast";
 import { call, query, useAction, useApi } from "@/lib/api";
 import { fullTime, plural, words } from "@/lib/format";
 import { useCan, useMe } from "@/lib/me";
-import type { AuditEntry, AuthState, Invited, Passkey, Role, ServerSettings, User, Verification } from "@/lib/types";
+import type { AnalystProvider, AnalystState, AuditEntry, AuthState, Invited, Passkey, Role, ServerSettings, User, Verification } from "@/lib/types";
 import { useUrl } from "@/lib/url";
 
 export default function Settings() {
@@ -268,11 +269,97 @@ function Audit() {
   );
 }
 
+const MODELS: Record<AnalystProvider, { name: string; models: string[] }> = {
+  anthropic: { name: "Anthropic", models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"] },
+  openai: { name: "OpenAI", models: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"] },
+};
+
 function Analyst() {
+  const found = useApi<AnalystState>("analyst");
+  const isAdmin = useCan("admin");
   return (
-    <Card title="AI analyst" className="max-w-3xl">
-      <p className="text-primary">Off. Not in this version yet.</p>
-      <p className="mt-2">Gatehold sends nothing to any AI provider. Later you can add your own key here, to have cases summarised and detections explained, and you will see exactly what would be sent before it is.</p>
-    </Card>
+    <div className="grid max-w-5xl grid-cols-1 items-start gap-4 lg:grid-cols-2">
+      <Card title="AI analyst">
+        <Loaded query={found}>
+          {(state) =>
+            isAdmin ? (
+              // Starts again after a change, so that it always shows what is stored.
+              <AnalystForm key={JSON.stringify(state)} state={state} />
+            ) : (
+              <p className="text-primary">{state.enabled ? `On, with ${state.model} of ${MODELS[state.provider ?? "anthropic"].name}.` : "Off. An administrator can switch it on."}</p>
+            )
+          }
+        </Loaded>
+      </Card>
+      <Card title="What is sent">
+        <div className="space-y-3">
+          <p>Nothing, until someone asks for a summary, an explanation or a search. They first see the whole request, and then decide whether to send it. The audit log notes who did.</p>
+          <p>For a case or a detection: its title, explanation and times, the names of the agent, server and tool, and the decisions. Secrets that Gatehold recognizes are removed. The accounts of your people and the names of computers are left out.</p>
+          <p>For a search: only the question.</p>
+          <p>The answers never allow, block or close anything.</p>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+function AnalystForm({ state }: { state: AnalystState }) {
+  const toast = useToast();
+  const client = useQueryClient();
+  const [provider, setProvider] = useState<AnalystProvider>(state.provider ?? "anthropic");
+  const [removing, setRemoving] = useState(false);
+  const remove = useAction(() => call("analyst", { method: "DELETE" }), { said: "Key deleted. The AI analyst is off." });
+  const same = state.configured && provider === state.provider;
+  return (
+    <>
+      <p className="mb-4 text-primary">{state.enabled ? `On. Requests go to ${state.address}.` : state.configured ? "Off. A key is stored." : "Off. It needs a key of your own, and you pay the provider for what you use."}</p>
+      <EntryForm
+        action="Save"
+        onSubmit={async (values) => {
+          await call("analyst", {
+            method: "PUT",
+            json: {
+              provider,
+              model: values.model?.trim(),
+              ...(values.key?.trim() ? { key: values.key.trim() } : {}),
+              enabled: values.enabled === "on",
+              include_content: values.include_content === "on",
+            },
+          });
+          toast("Saved.");
+          void client.invalidateQueries();
+        }}
+      >
+        <Toggle name="enabled" label="Use the AI analyst" defaultChecked={state.enabled || !state.configured} />
+        <Field label="Provider">
+          {(props) => (
+            <Select {...props} className="w-full" value={provider} onChange={(event) => setProvider(event.target.value as AnalystProvider)}>
+              {Object.entries(MODELS).map(([id, { name }]) => <option key={id} value={id}>{name}</option>)}
+            </Select>
+          )}
+        </Field>
+        <Field label="Model" hint={provider === "anthropic" ? "If the model declines, Anthropic may let another Claude model answer. The answer names the one that did." : undefined}>
+          {(props) => <Input key={provider} {...props} name="model" list="models" required autoComplete="off" defaultValue={same ? (state.model ?? "") : MODELS[provider].models[0]} />}
+        </Field>
+        <datalist id="models">{MODELS[provider].models.map((model) => <option key={model} value={model} />)}</datalist>
+        <Field label="API key" hint={same ? "One is stored. Leave this empty to keep it." : "Stored encrypted, and never shown again."}>
+          {(props) => <Input {...props} name="key" type="password" autoComplete="off" required={!same} />}
+        </Field>
+        <Toggle name="include_content" label="Send recorded content as well" hint="Arguments and results of calls, excerpts and notes. Answers are better with it, but it may hold private text." defaultChecked={state.include_content} />
+      </EntryForm>
+      {state.configured && <Button size="sm" className="mt-4" onClick={() => setRemoving(true)}>Delete the key</Button>}
+      {removing && (
+        <Confirm
+          open
+          danger
+          onClose={() => setRemoving(false)}
+          title="Delete the key?"
+          description="The AI analyst is off until somebody adds a key again. Summaries that were written stay."
+          action="Delete"
+          pending={remove.isPending}
+          onConfirm={() => remove.mutate(undefined, { onSettled: () => setRemoving(false) })}
+        />
+      )}
+    </>
   );
 }

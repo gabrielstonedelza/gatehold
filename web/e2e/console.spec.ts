@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 
 import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 
-import { ADMIN_TOKEN, API, BACKEND, CONSOLE, DIRECTORY, ENVIRONMENT, PASSWORD } from "./settings";
+import { ADMIN_TOKEN, API, BACKEND, CONSOLE, DIRECTORY, ENVIRONMENT, OUTSIDE, PASSWORD } from "./settings";
 
 test.describe.configure({ mode: "serial" });
 
@@ -45,9 +46,33 @@ async function accessible(one: Page, name: string) {
   await one.screenshot({ path: join(DIRECTORY, "screens", `${name}.png`) });
 }
 
+/** What was sent out of Gatehold, and what is answered to it. */
+const outside: { url: string; authorization: string; body: Record<string, unknown> }[] = [];
+let outsideStatus = 200;
+let aiAnswer = "";
+let server: Server;
+
+function startOutside(): Promise<void> {
+  server = createServer((request, response) => {
+    let text = "";
+    request.on("data", (chunk) => (text += chunk));
+    request.on("end", () => {
+      const headers = request.headers;
+      outside.push({ url: request.url ?? "", authorization: String(headers.authorization ?? headers["x-api-key"]), body: JSON.parse(text) });
+      response.writeHead(outsideStatus, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({
+        id: "msg_1", type: "message", role: "assistant", model: "claude-opus-5-5", stop_reason: "end_turn", stop_sequence: null,
+        content: [{ type: "text", text: aiAnswer }], usage: { input_tokens: 1, output_tokens: 1 },
+      }));
+    });
+  });
+  return new Promise((done) => server.listen(Number(new URL(OUTSIDE).port), "localhost", done));
+}
+
 const drawer = () => page.getByRole("dialog");
 
 test.beforeAll(async ({ browser }) => {
+  await startOutside();
   context = await browser.newContext({ baseURL: CONSOLE, viewport: { width: 1440, height: 900 } });
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   page = await context.newPage();
@@ -67,11 +92,14 @@ test.beforeAll(async ({ browser }) => {
 });
 test.afterEach(() => {
   // Expected: being asked to log in, and what the server refuses in a test.
-  const unexpected = problems.filter((text) => !/status of 4\d\d/.test(text));
+  const unexpected = problems.filter((text) => !/status of (4\d\d|502)/.test(text));
   problems = [];
   expect(unexpected).toEqual([]);
 });
-test.afterAll(() => context.close());
+test.afterAll(async () => {
+  await context.close();
+  server.close();
+});
 
 test("first run: from an empty server to the first call", async () => {
   await page.goto("/");
@@ -290,6 +318,127 @@ test("shortcuts and the command palette", async () => {
   await expect(page).toHaveURL(/\/policies$/);
 });
 
+test("integrations: add a webhook, test it, and see when it fails", async () => {
+  await page.goto("/integrations");
+  await expect(page.getByText("No exporters yet")).toBeVisible();
+  await page.getByRole("button", { name: "Add exporter" }).click();
+  const dialog = page.getByRole("dialog");
+  await accessible(page, "exporter-add");
+  await dialog.getByLabel("Name").fill("Security team");
+  // Refused, in words that help.
+  await dialog.getByLabel("Address").fill("http://siem.example.com/x");
+  await dialog.getByRole("button", { name: "Add exporter" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("https://");
+  await dialog.getByLabel("Address").fill(`${OUTSIDE}/hook/secret-path`);
+  await dialog.getByLabel("Authorization header (optional)").fill("Bearer hunter2");
+  await dialog.getByRole("button", { name: "Add exporter" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Send test event" }).click();
+  await expect(page.getByText("Test event delivered.")).toBeVisible();
+  expect(outside.at(-1)).toMatchObject({ url: "/hook/secret-path", authorization: "Bearer hunter2", body: { items: [{ type: "test" }] } });
+
+  // Changing something else keeps the credentials, which are not shown.
+  await page.getByRole("button", { name: "More for Security team" }).click();
+  await page.getByRole("menuitem", { name: "Change" }).click();
+  await expect(dialog.getByText(/Leave this empty to keep it/).first()).toBeVisible();
+  expect(await page.content()).not.toMatch(/hunter2|secret-path/);
+  await dialog.getByLabel("From severity").selectOption("low");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText(/from severity low/)).toBeVisible();
+  await page.getByRole("button", { name: "Send test event" }).click();
+  await expect.poll(() => outside.filter(({ url }) => url === "/hook/secret-path").length).toBe(2);
+
+  outsideStatus = 500;
+  await page.request.post("/api/cases", { headers: { "X-Gatehold": "1" }, data: { title: "To be exported", severity: "high" } });
+  await expect(page.getByText("The receiver answered 500.")).toBeVisible({ timeout: 10_000 });
+  await accessible(page, "integrations");
+  outsideStatus = 200;
+  await expect(page.getByText("The receiver answered 500.")).toHaveCount(0, { timeout: 30_000 });
+  expect(outside.at(-1)?.body).toMatchObject({ items: [{ type: "case.created", data: { title: "To be exported" } }] });
+
+  await page.getByRole("switch", { name: "Send to Security team" }).click();
+  await expect(page.getByRole("switch", { name: "Send to Security team" })).not.toBeChecked();
+  expect(await (await page.request.get("/api/exporters")).json()).toMatchObject([{ enabled: false, min_severity: "low", subjects: ["cases", "detections"] }]);
+
+  const download = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Download" }).click();
+  const lines = readFileSync(await (await download).path(), "utf8").trim().split("\n");
+  expect(JSON.parse(lines[0] ?? "")).toHaveProperty("data.class_code");
+
+  await page.getByRole("button", { name: "More for Security team" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByText("No exporters yet")).toBeVisible();
+});
+
+test("AI analyst: off until there is a key, and sends only what was shown", async () => {
+  // Off: not offered anywhere.
+  await page.goto("/detections?status=all");
+  await page.getByRole("row").nth(1).getByRole("button").first().click();
+  await expect(drawer().getByText("What to do")).toBeVisible();
+  await expect(page.getByText("Explain with AI")).toHaveCount(0);
+  await page.goto("/activity");
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+  await expect(page.getByText("Ask a question")).toHaveCount(0);
+
+  await page.goto("/settings?tab=analyst");
+  await page.getByLabel("API key").fill("sk-hunter2");
+  await accessible(page, "analyst-settings");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText(`On. Requests go to ${OUTSIDE}.`)).toBeVisible();
+  expect(await page.content()).not.toContain("sk-hunter2");
+
+  outside.length = 0;
+  aiAnswer = "The agent was told to send a key away.";
+  await page.goto("/detections?status=all");
+  await page.getByRole("row").nth(1).getByRole("button").first().click();
+  await page.getByRole("button", { name: "Explain with AI" }).click();
+  const dialog = page.getByRole("dialog", { name: "Explain this detection" });
+  await expect(dialog.getByText(/Nothing has been sent yet/)).toBeVisible();
+  await dialog.getByText("The request as it is sent").click();
+  const shown = JSON.parse(await dialog.getByLabel("Request", { exact: true }).innerText());
+  await accessible(page, "analyst-preview");
+  expect(outside).toEqual([]);
+  outsideStatus = 401;
+  await dialog.getByRole("button", { name: "Send" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("does not accept the API key");
+  outsideStatus = 200;
+  await dialog.getByRole("button", { name: "Send" }).click();
+  await expect(dialog.getByText(aiAnswer)).toBeVisible();
+  expect(outside.at(-1)?.body).toEqual(shown);
+  expect(outside.at(-1)?.authorization).toContain("sk-hunter2");
+  await dialog.getByRole("button", { name: "Done" }).click();
+
+  const [first] = await (await page.request.get("/api/cases")).json();
+  await page.goto(`/cases/${first.id}`);
+  await page.getByRole("button", { name: "Summarize with AI" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Send" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
+  await expect(page.getByText(/Written by claude-opus-5-5, /)).toBeVisible();
+  await accessible(page, "analyst-summary");
+
+  aiAnswer = JSON.stringify({
+    answerable: true, reason: "", about: "calls", agent: "", server: "", tool: "", text: "", tag: "", decision: "any",
+    severities: [], detection_class: "any", status: "any", since: "", until: "", group_by: "agent",
+  });
+  await page.goto("/activity");
+  await page.getByRole("button", { name: "Ask a question" }).click();
+  await page.getByRole("textbox", { name: "Question" }).fill("Which agent makes the most calls?");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Send" }).click();
+  await expect(page.getByRole("dialog").getByText("What was searched for")).toBeVisible();
+  await accessible(page, "analyst-result");
+  await page.getByRole("dialog").getByRole("listitem").getByRole("link").first().click();
+  await expect(page).toHaveURL(/\/activity\?open=/);
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+
+  await page.goto("/settings?tab=analyst");
+  await page.getByRole("button", { name: "Delete the key" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByText(/Off. It needs a key of your own/)).toBeVisible();
+});
+
 test("people: an invited analyst sees only what the role allows", async ({ browser }) => {
   await page.goto("/settings");
   await expect(page.getByText("Test key")).toBeVisible();
@@ -309,19 +458,19 @@ test("people: an invited analyst sees only what the role allows", async ({ brows
   await phone.getByLabel("New password").fill(PASSWORD);
   await phone.getByRole("button", { name: "Set password and log in" }).click();
   await expect(phone.getByRole("heading", { name: "Overview" })).toBeVisible();
-  for (const path of ["/", "/activity", "/detections", "/cases", "/inventory", "/policies", "/settings"]) {
+  for (const path of ["/", "/activity", "/detections", "/cases", "/inventory", "/policies", "/integrations", "/settings", "/settings?tab=analyst"]) {
     await phone.goto(path);
     await expect(phone.getByRole("heading", { level: 1 })).toBeVisible();
     await phone.waitForLoadState("load");
-    const outside = await phone.evaluate(() =>
+    const tooWide = await phone.evaluate(() =>
       document.documentElement.scrollWidth <= innerWidth
         ? []
         : [...document.querySelectorAll("body *")]
             .filter((element) => element.getBoundingClientRect().right > innerWidth)
             .map((element) => element.outerHTML.slice(0, 160)),
     );
-    expect.soft(outside, path).toEqual([]);
-    await accessible(phone, `phone${path.replace("/", "-")}`);
+    expect.soft(tooWide, path).toEqual([]);
+    await accessible(phone, `phone${path.replace(/[/?=]/g, "-")}`);
   }
   await expect(phone.getByRole("tab", { name: "People" })).toHaveCount(0);
   await phone.goto("/policies");

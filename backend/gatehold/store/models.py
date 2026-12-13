@@ -84,6 +84,19 @@ class ExporterType(StrEnum):
     JSONL = "jsonl"
 
 
+class Subject(StrEnum):
+    """What an exporter can send."""
+
+    DETECTIONS = "detections"
+    CASES = "cases"
+    MESSAGES = "messages"
+
+
+class Provider(StrEnum):
+    ANTHROPIC = "anthropic"
+    OPENAI = "openai"
+
+
 class Role(StrEnum):
     ADMIN = "admin"
     ANALYST = "analyst"
@@ -190,6 +203,8 @@ class Case(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
     summary: str = ""
     ai_summary: str | None = None
+    ai_summary_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    ai_summary_model: str | None = None
 
 
 class Detection(SQLModel, table=True):
@@ -249,9 +264,45 @@ class PolicyTest(SQLModel, table=True):
 
 class Exporter(SQLModel, table=True):
     id: str = Field(default_factory=new_id, primary_key=True)
+    name: str = Field(unique=True)
     type: ExporterType = Field(sa_type=StrEnumType(ExporterType))
     config_encrypted: bytes
     enabled: bool = True
+    subjects: list[str] = Field(default_factory=list, sa_type=JSON)
+    min_severity: Severity = Field(default=Severity.INFO, sa_type=StrEnumType(Severity))
+    """Of the detections and cases that are sent."""
+    include_excerpts: bool = False
+    """Whether detections contain the redacted text that gave rise to them."""
+    position: int = 0
+    """The last entry of ``Outgoing`` that was dealt with."""
+    lost: int = 0
+    """Entries that were given up, because too many were waiting or they were too large."""
+    sent_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    created_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+
+
+class Outgoing(SQLModel, table=True):
+    """Waits to be sent by the exporters, in this order. Ids are never used again."""
+
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: int | None = Field(default=None, primary_key=True)
+    subject: Subject = Field(sa_type=StrEnumType(Subject))
+    kind: str
+    items: list[dict[str, Any]] = Field(sa_type=JSON)
+    """With an ``id``, ``ts`` and ``data`` each."""
+
+
+class AnalystSettings(SQLModel, table=True):
+    """One row at most. Without it there is no AI analyst."""
+
+    id: int = Field(default=1, primary_key=True)
+    provider: Provider = Field(sa_type=StrEnumType(Provider))
+    model: str
+    key_encrypted: bytes
+    enabled: bool = False
+    include_content: bool = False
+    """Whether requests may contain redacted content, or only what Gatehold says itself."""
 
 
 class User(SQLModel, table=True):

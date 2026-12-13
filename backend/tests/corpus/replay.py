@@ -15,13 +15,16 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session as DbSession
 from sqlmodel import SQLModel, select
 
+from gatehold.config import Settings
 from gatehold.engine.engine import Engine
 from gatehold.events import EventBatch, Transport
 from gatehold.policy.store import Policies
 from gatehold.proxy.conversation import Conversation, Message
 from gatehold.store.accounts import Accounts
+from gatehold.store.analyst import AnalystStore
 from gatehold.store.cases import Cases
 from gatehold.store.events import EventStore
+from gatehold.store.exporters import Exporters
 from gatehold.store.inventory import Inventory, ToolChange, revision
 from gatehold.store.live import Live
 from gatehold.store.models import (
@@ -34,7 +37,9 @@ from gatehold.store.models import (
     Tool,
     ToolUse,
 )
+from gatehold.store.outbox import Outbox
 from gatehold.store.store import Store
+from gatehold.store.vault import Vault
 from gatehold.store.writer import Writer
 
 HERE = Path(__file__).parent
@@ -138,7 +143,9 @@ class _Run:
         )
         SQLModel.metadata.create_all(database)
         live = Live()
-        write = Writer(database, live)
+        outbox = Outbox()
+        write = Writer(database, live, outbox)
+        vault = Vault(Settings())
         self.store = Store(
             database=database,
             events=cast(EventStore, _NoEvents()),
@@ -148,6 +155,9 @@ class _Run:
             accounts=Accounts(database, write),
             cases=Cases(write),
             live=live,
+            outbox=outbox,
+            exporters=Exporters(database, write, outbox, vault),
+            analyst=AnalystStore(database, write, vault),
             _write=write,
         )
         standard = yaml.safe_load((HERE / "servers.yaml").read_text())

@@ -6,16 +6,21 @@ from collections.abc import AsyncIterator
 
 import structlog
 from anyio import to_thread
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from gatehold import __version__
+from gatehold.analyst.analyst import Analyst
 from gatehold.api import (
     accounts,
+    analyst,
     audit,
     cases,
     detections,
     events,
+    exporters,
     health,
     ingest,
     inventory,
@@ -28,6 +33,7 @@ from gatehold.api.passkeys import Passkeys
 from gatehold.config import Settings
 from gatehold.engine.analyze import Analyzer
 from gatehold.engine.catalog import Catalog
+from gatehold.exporters.dispatcher import Dispatcher
 from gatehold.policy.guard import Guard
 from gatehold.proxy import http
 from gatehold.proxy.recorder import Recorder
@@ -37,6 +43,13 @@ log = structlog.get_logger(__name__)
 
 MAINTENANCE_SECONDS = 300
 POLICY_SECONDS = 2
+
+
+async def _explain_invalid(_: Request, error: Exception) -> JSONResponse:
+    """What is wrong, without repeating what was sent: it can be a password or a key."""
+    assert isinstance(error, RequestValidationError)  # noqa: S101 (narrows the type)
+    problems = [{name: one[name] for name in ("type", "loc", "msg")} for one in error.errors()]
+    return JSONResponse({"detail": problems}, status_code=422)
 
 
 async def _maintain(store: Store, settings: Settings) -> None:
@@ -70,6 +83,13 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.analyzer = Analyzer(Catalog.load(settings.catalog))
         app.state.guard = Guard(store.policies.snapshot, settings.policy_on_failure)
         app.state.conversations = http.Conversations(app.state.analyzer)
+        app.state.analyst = Analyst(store, settings, detections.find_evidence)
+        assert settings.export_dir is not None  # noqa: S101 (Settings fills it in)
+        dispatcher = Dispatcher(
+            store.exporters, store.outbox, settings.export_dir, settings.console_origin
+        )
+        app.state.dispatcher = dispatcher
+        await dispatcher.reload()
         maintenance = asyncio.gather(_maintain(store, settings), _watch_policies(store))
         log.info("started", version=__version__, data_dir=str(settings.data_dir))
         try:
@@ -81,6 +101,7 @@ def create_app(settings: Settings) -> FastAPI:
             with contextlib.suppress(asyncio.CancelledError):
                 await maintenance
             await to_thread.run_sync(recorder.close)
+            await dispatcher.close()
             store.close()
 
     app = FastAPI(
@@ -92,6 +113,7 @@ def create_app(settings: Settings) -> FastAPI:
         docs_url=None,
         redoc_url=None,
     )
+    app.add_exception_handler(RequestValidationError, _explain_invalid)
     app.add_middleware(ApiLimits)
     app.add_middleware(
         TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts, www_redirect=False
@@ -110,6 +132,9 @@ def create_app(settings: Settings) -> FastAPI:
         events.calls,
         overview.router,
         live.router,
+        exporters.router,
+        exporters.once,
+        analyst.router,
     ):
         app.include_router(router, prefix="/api")
     app.include_router(http.router)

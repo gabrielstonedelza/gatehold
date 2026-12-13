@@ -142,6 +142,8 @@ export type Note = { id: string; author: string; body: string; created_at: strin
 export type CaseDetail = Case & {
   summary: string;
   ai_summary: string | null;
+  ai_summary_at: string | null;
+  ai_summary_model: string | null;
   detection_list: Detection[];
   notes: Note[];
 };
@@ -228,3 +230,43 @@ export type Verification = {
   broken_at: number | null;
   last_hash: string;
 };
+
+export type Subject = "detections" | "cases" | "messages";
+export type ExporterType = "webhook" | "hec" | "cef" | "jsonl";
+export type Exporter = {
+  id: string;
+  name: string;
+  type: ExporterType;
+  enabled: boolean;
+  subjects: Subject[];
+  min_severity: Severity;
+  include_excerpts: boolean;
+  target: string | null;
+  config: Record<string, string | number | boolean | null>;
+  credentials: string[];
+  sent_at: string | null;
+  waiting: number;
+  lost: number;
+  problem: string | null;
+  failing_since: string | null;
+};
+
+export type AnalystProvider = "anthropic" | "openai";
+export type AnalystState = {
+  configured: boolean;
+  enabled: boolean;
+  provider: AnalystProvider | null;
+  model: string | null;
+  include_content: boolean;
+  address: string | null;
+};
+export type AnalystTask = "summarize_case" | "explain_detection" | "ask";
+export type AnalystPreview = { id: string; url: string; body: Record<string, unknown> };
+export type AnalystResult = {
+  query: Record<string, string | boolean | string[]> & { about: "calls" | "detections" };
+  total: number;
+  rows: { id: string; ts: string; title: string; agent: string; server: string; label: string }[];
+  groups: { name: string; count: number }[];
+  notes: string[];
+};
+export type AnalystReply = { task: AnalystTask; model: string; text: string | null; result: AnalystResult | null };

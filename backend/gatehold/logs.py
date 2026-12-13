@@ -39,6 +39,9 @@ def configure_logging(settings: Settings) -> None:
 
     # Logs every request at info level, including the full URL.
     logging.getLogger("httpx2").setLevel(logging.WARNING)
+    # These two would log whole requests and headers at debug level.
+    logging.getLogger("anthropic").setLevel(logging.WARNING)
+    logging.getLogger("httpcore2").setLevel(logging.WARNING)
 
     structlog.configure(
         processors=[*shared, structlog.stdlib.ProcessorFormatter.wrap_for_formatter],

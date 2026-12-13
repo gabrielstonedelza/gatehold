@@ -5,6 +5,7 @@ import { Pause, Play, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
+import { AnalystButton } from "@/components/analyst";
 import { DecisionChip, SeverityChip, Tags } from "@/components/chips";
 import { Connect } from "@/components/connect";
 import { type Columns, columnsOf, DataTable, RowButton } from "@/components/data-table";
@@ -155,10 +156,13 @@ export default function Activity() {
       title="Live activity"
       about="Tool calls as your agents make them."
       actions={
-        <Button onClick={toggle}>
-          {paused ? <Play size={16} strokeWidth={1.75} /> : <Pause size={16} strokeWidth={1.75} />}
-          {paused ? (waiting ? `Resume, ${plural(waiting, "new call")}` : "Resume") : "Pause"}
-        </Button>
+        <>
+          <AnalystButton task="ask" about="" size="md" label="Ask a question" title="Ask a question" />
+          <Button onClick={toggle}>
+            {paused ? <Play size={16} strokeWidth={1.75} /> : <Pause size={16} strokeWidth={1.75} />}
+            {paused ? (waiting ? `Resume, ${plural(waiting, "new call")}` : "Resume") : "Pause"}
+          </Button>
+        </>
       }
     >
       <Loaded query={calls}>

@@ -17,12 +17,16 @@ from gatehold.events import EventBatch
 from gatehold.policy.store import Policies
 from gatehold.store import audit
 from gatehold.store.accounts import Accounts
+from gatehold.store.analyst import AnalystStore
 from gatehold.store.cases import Cases
 from gatehold.store.database import open_database
 from gatehold.store.events import EventStore, summary
+from gatehold.store.exporters import Exporters
 from gatehold.store.inventory import Inventory, NotFoundError
 from gatehold.store.live import Live
 from gatehold.store.models import Activity, Detection, DetectionStatus, ProcessedBatch
+from gatehold.store.outbox import Outbox
+from gatehold.store.vault import Vault
 from gatehold.store.writer import Writer
 
 log = structlog.get_logger(__name__)
@@ -38,6 +42,9 @@ class Store:
     accounts: Accounts
     cases: Cases
     live: Live
+    outbox: Outbox
+    exporters: Exporters
+    analyst: AnalystStore
     _write: Writer
 
     @classmethod
@@ -45,7 +52,9 @@ class Store:
         settings.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         database = open_database(settings.sqlite_path)
         live = Live()
-        write = Writer(database, live)
+        outbox = Outbox()
+        write = Writer(database, live, outbox)
+        vault = Vault(settings)
         policies = Policies(database, write, settings.policies)
         return cls(
             database=database,
@@ -56,6 +65,9 @@ class Store:
             accounts=Accounts(database, write),
             cases=Cases(write),
             live=live,
+            outbox=outbox,
+            exporters=Exporters(database, write, outbox, vault),
+            analyst=AnalystStore(database, write, vault),
             _write=write,
         )
 
@@ -77,6 +89,7 @@ class Store:
                 # The events are worth keeping even so, and a batch that can never be processed
                 # must not be sent again forever.
                 log.error("detection_failed", batch=batch.batch_id, error=type(error).__name__)
+            self.outbox.add_messages(db, batch.events, batch.sessions)
         if self.live.watched:
             self.live.publish([("event", summary(event)) for event in batch.events])
         if changes:
@@ -101,6 +114,7 @@ class Store:
         with self._write() as db:
             db.exec(delete(ProcessedBatch).where(col(ProcessedBatch.processed_at) < oldest))
             db.exec(delete(Activity).where(col(Activity.hour) < oldest))
+            self.exporters.clean_up(db)
 
     def collect_spool(self, directory: Path) -> None:
         """Store batches that ``gatehold wrap`` processes saved here while the server was down."""

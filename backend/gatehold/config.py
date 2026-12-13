@@ -90,6 +90,16 @@ class Settings(BaseSettings):
     admin_token: SecretStr | None = None
     """Gives full access to the API. Created in the data directory when unset."""
 
+    encryption_key: SecretStr | None = None
+    """Protects the credentials of exporters and of the AI analyst. Any long random text. When
+    unset, a key is kept in the keyring of the operating system."""
+
+    export_dir: Path | None = None
+    """Where exporters write files. ``exports`` in the data directory when unset."""
+
+    analyst_url: AnyHttpUrl | None = None
+    """Reach the AI provider through this address, such as that of your own gateway."""
+
     console_url: AnyHttpUrl = AnyHttpUrl("http://localhost:7471")
     """Where people open the console. Passkeys only work at exactly this address."""
 
@@ -124,10 +134,13 @@ class Settings(BaseSettings):
                 "or allow_insecure_bind if access is restricted some other way"
             )
         # Docker Compose passes on an unset variable as an empty one.
-        for name in ("ingest_token", "admin_token"):
+        for name in ("ingest_token", "admin_token", "encryption_key"):
             token: SecretStr | None = getattr(self, name)
             if token is not None and not token.get_secret_value():
                 setattr(self, name, None)
+        if self.encryption_key and len(self.encryption_key.get_secret_value()) < 32:
+            raise ValueError("encryption_key must have at least 32 characters")
+        self.export_dir = (self.export_dir or self.data_dir / "exports").expanduser().resolve()
         return self
 
     @property
