@@ -12,10 +12,18 @@ updates:
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
     groups: { all: { patterns: ["*"], update-types: [minor, patch] } }
+    # Next.js and the linter do not support TypeScript 7 yet. The types have to match the Node.js in use.
+    ignore:
+      - { dependency-name: typescript, update-types: ["version-update:semver-major"] }
+      - { dependency-name: "@types/node", update-types: ["version-update:semver-major"] }
   - package-ecosystem: docker
     directory: /deploy
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
+    # Both are chosen on purpose: Python 3.12, and a Node.js version with long-term support.
+    ignore:
+      - { dependency-name: python, update-types: ["version-update:semver-major", "version-update:semver-minor"] }
+      - { dependency-name: node, update-types: ["version-update:semver-major"] }
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
