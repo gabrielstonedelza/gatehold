@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronsUpDown, KeyRound, LogOut, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { BookOpen, ChevronsUpDown, Compass, KeyRound, LogOut, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 
@@ -14,6 +14,7 @@ import { useMe } from "@/lib/me";
 import { useStored } from "@/lib/stored";
 
 import { Logo } from "../logo";
+import { useTour } from "../tour";
 import { PAGES } from "./nav";
 
 export function Sidebar() {
@@ -22,6 +23,7 @@ export function Sidebar() {
   const me = useMe();
   const toast = useToast();
   const [state, setState] = useStored("sidebar", "open");
+  const { start: startTour } = useTour();
   const narrow = state === "closed";
   const logout = async () => {
     try {
@@ -37,12 +39,12 @@ export function Sidebar() {
   return (
     <aside
       className={cn(
-        "no-print sticky top-0 flex h-dvh shrink-0 flex-col border-r border-subtle bg-surface max-md:w-16",
+        "no-print sticky top-0 flex h-dvh shrink-0 flex-col border-r border-subtle bg-surface transition-[width] duration-200 max-md:w-16",
         narrow ? "w-16" : "w-60",
       )}
     >
       <Link href="/" className="flex h-14 items-center gap-3 px-5 text-base font-semibold text-primary">
-        <Logo />
+        <Logo alive />
         <span className={cn("max-md:sr-only", narrow && "sr-only")}>Gatehold</span>
       </Link>
       <nav aria-label="Main" className="flex-1 space-y-1 overflow-y-auto px-3 py-2">
@@ -52,13 +54,15 @@ export function Sidebar() {
             <Link
               key={href}
               href={href}
+              data-tour={href}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "flex h-9 items-center gap-3 rounded-control px-2.5 font-medium transition-colors",
-                active ? "bg-accent-subtle text-primary" : "text-secondary hover:bg-hover hover:text-primary",
+                "group relative flex h-9 items-center gap-3 rounded-control px-2.5 font-medium transition-colors",
+                "before:absolute before:inset-y-2 before:-left-3 before:w-0.5 before:rounded-full before:bg-accent before:transition-transform before:duration-200",
+                active ? "bg-accent-subtle text-primary before:scale-y-100" : "text-secondary before:scale-y-0 hover:bg-hover hover:text-primary",
               )}
             >
-              <Icon size={18} strokeWidth={1.75} className={cn("shrink-0", active && "text-accent")} />
+              <Icon size={18} strokeWidth={1.75} className={cn("shrink-0 transition-transform group-hover:scale-110", active && "text-accent")} />
               <span className={cn("max-md:sr-only", narrow && "sr-only")}>{name}</span>
             </Link>
           );
@@ -94,6 +98,12 @@ export function Sidebar() {
         >
           <MenuItem onSelect={() => router.push("/settings?tab=account")}>
             <KeyRound size={16} strokeWidth={1.75} /> Password and passkeys
+          </MenuItem>
+          <MenuItem onSelect={startTour}>
+            <Compass size={16} strokeWidth={1.75} /> Take the tour
+          </MenuItem>
+          <MenuItem onSelect={() => router.push("/docs")}>
+            <BookOpen size={16} strokeWidth={1.75} /> Documentation
           </MenuItem>
           <MenuItem onSelect={() => void logout()}>
             <LogOut size={16} strokeWidth={1.75} /> Log out

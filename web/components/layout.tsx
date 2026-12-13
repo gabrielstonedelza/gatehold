@@ -89,7 +89,7 @@ export function Loading({ rows = 3 }: { rows?: number }) {
   return (
     <div role="status" aria-label="Loading" className="space-y-3 p-4">
       {Array.from({ length: rows }, (_, row) => (
-        <div key={row} className="h-4 animate-pulse rounded-control bg-hover" />
+        <div key={row} className="shimmer h-4 rounded-control" />
       ))}
     </div>
   );
@@ -116,7 +116,7 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
         setTimeout(() => setCopied(false), 2000);
       }}
     >
-      {copied ? <Check size={14} /> : <Copy size={14} strokeWidth={1.75} />}
+      {copied ? <Check size={14} className="check" /> : <Copy size={14} strokeWidth={1.75} />}
       {copied ? "Copied" : label}
     </Button>
   );

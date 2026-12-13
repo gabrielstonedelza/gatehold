@@ -6,7 +6,9 @@ import type { ReactNode } from "react";
 
 import { SeverityChip } from "@/components/chips";
 import { Connect } from "@/components/connect";
+import { GettingStarted } from "@/components/getting-started";
 import { Age, Card, Empty, Loaded, Page } from "@/components/layout";
+import { CountUp } from "@/components/motion";
 import { SeverityChart } from "@/components/severity-chart";
 import { useApi } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -19,6 +21,7 @@ export default function OverviewPage() {
   const unused = agents?.length === 0;
   return (
     <Page title="Overview">
+      <GettingStarted />
       {unused ? (
         <Card className="mx-auto max-w-3xl">
           <Empty title="Wrap your first MCP server">
@@ -35,15 +38,15 @@ export default function OverviewPage() {
 
 function Number({ name, value, about, href }: { name: string; value: number; about?: ReactNode; href: string }) {
   return (
-    <Link href={href} className="block rounded-card border border-subtle bg-surface p-5 transition-colors hover:bg-hover">
+    <Link href={href} className="lift block rounded-card border border-subtle bg-surface p-5 hover:bg-hover">
       <span className="block">{name}</span>
-      <span className="mt-2 block text-2xl font-semibold text-primary">{count(value)}</span>
+      <span className="mt-2 block text-2xl font-semibold text-primary"><CountUp value={value} /></span>
       <span className="mt-1 block text-xs text-muted">{about}</span>
     </Link>
   );
 }
 
-const ROW = "-mx-2 flex min-h-10 items-center gap-3 rounded-control px-2 py-1.5 hover:bg-hover";
+const ROW = "-mx-2 flex min-h-10 items-center gap-3 rounded-control px-2 py-1.5 transition-colors hover:bg-hover";
 
 function Content({ data }: { data: Overview }) {
   const { critical, high } = data.open_detections;
@@ -51,7 +54,7 @@ function Content({ data }: { data: Overview }) {
   const most = Math.max(...data.agents.map((agent) => agent.calls), 1);
   return (
     <>
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div data-tour="numbers" className="stagger grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Number
           name="Open critical and high detections"
           value={critical + high}
@@ -67,7 +70,7 @@ function Content({ data }: { data: Overview }) {
           href={`/activity?decision=block&${recent}`}
         />
       </div>
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <div className="stagger grid grid-cols-1 gap-4 lg:grid-cols-3">
         <SeverityChart days={data.days} />
         <Card title="Busiest agents, last 24 hours">
           {data.agents.length === 0 && <Empty title="No calls in the last 24 hours" />}
@@ -82,7 +85,7 @@ function Content({ data }: { data: Overview }) {
                     </span>
                   </span>
                   <span className="mt-1.5 block h-1.5 rounded-full bg-accent-subtle">
-                    <span className="block h-full rounded-full bg-accent" style={{ width: `${(agent.calls / most) * 100}%` }} />
+                    <span className="grow-x block h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${(agent.calls / most) * 100}%` }} />
                   </span>
                 </Link>
               </li>

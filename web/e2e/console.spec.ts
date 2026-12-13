@@ -32,18 +32,12 @@ function agentsWork() {
 
 async function accessible(one: Page, name: string) {
   // What is still fading in has less contrast for a moment.
-  await one.evaluate(() =>
-    Promise.allSettled(
-      document
-        .getAnimations()
-        .filter((animation) => animation.effect?.getTiming().iterations !== Infinity)
-        .map((animation) => animation.finished),
-    ),
-  );
+  await one.emulateMedia({ reducedMotion: "reduce" });
   const { violations } = await new AxeBuilder({ page: one }).analyze();
   expect.soft(violations.map(({ id, nodes }) => `${id}: ${nodes.map((node) => node.html).join(" ")}`), name).toEqual([]);
   mkdirSync(join(DIRECTORY, "screens"), { recursive: true });
   await one.screenshot({ path: join(DIRECTORY, "screens", `${name}.png`) });
+  await one.emulateMedia({ reducedMotion: null });
 }
 
 /** What was sent out of Gatehold, and what is answered to it. */
@@ -69,7 +63,8 @@ function startOutside(): Promise<void> {
   return new Promise((done) => server.listen(Number(new URL(OUTSIDE).port), "localhost", done));
 }
 
-const drawer = () => page.getByRole("dialog");
+/** Not one that is still closing. */
+const drawer = () => page.getByRole("dialog").and(page.locator(":not([data-state=closed])"));
 
 test.beforeAll(async ({ browser }) => {
   await startOutside();
@@ -102,7 +97,10 @@ test.afterAll(async () => {
 });
 
 test("first run: from an empty server to the first call", async () => {
+  // Whoever is new here first reads what this is.
   await page.goto("/");
+  await expect(page).toHaveURL(/\/welcome$/);
+  await page.getByRole("link", { name: "Set up Gatehold" }).first().click();
   await expect(page).toHaveURL(/\/setup$/);
   await accessible(page, "setup");
 
@@ -144,6 +142,33 @@ test("overview answers what is wrong, what happens and what needs attention", as
   await accessible(page, "overview-table");
   await page.getByRole("link", { name: /Open critical and high/ }).click();
   await expect(page).toHaveURL(/severity=critical&severity=high/);
+});
+
+test("the tour leads through every page, and the checklist knows what is done", async () => {
+  await page.goto("/");
+  const started = page.getByRole("region", { name: "Getting started" });
+  await expect(started).toContainText("2 of 5 done");
+  await started.getByRole("button", { name: /Take the tour/ }).click();
+  const tour = page.getByRole("dialog", { name: "Tour" });
+  await expect(tour).toBeFocused();
+  await tour.getByRole("button", { name: "Show me" }).click();
+  await expect(tour).toContainText("Overview: is anything wrong?");
+  await accessible(page, "tour");
+  for (const [path, title] of [["activity", "Live activity"], ["detections", "Detections"], ["cases", "Cases"], ["inventory", "Inventory"], ["policies", "Policies"], ["integrations", "Integrations"]] as const) {
+    await page.keyboard.press("ArrowRight");
+    await expect(page).toHaveURL(new RegExp(`/${path}$`));
+    await expect(tour).toContainText(title);
+  }
+  // It goes on after a reload.
+  await page.reload();
+  await expect(tour).toContainText("8 of 11");
+  await tour.getByRole("button", { name: "Back" }).click();
+  await expect(page).toHaveURL(/\/policies$/);
+  await tour.press("Escape");
+  await expect(tour).toBeHidden();
+  await page.goto("/");
+  await expect(started).toContainText("3 of 5 done");
+  await expect(started.getByRole("link", { name: /Approve a server/ })).toBeVisible();
 });
 
 test("activity: filters, details and new calls", async () => {
@@ -227,6 +252,8 @@ test("cases: work on one until it is resolved", async () => {
     page.getByRole("menuitem", { name: "Markdown" }).click(),
   ]);
   expect(readFileSync(await download.path(), "utf8")).toContain("The bot had write access.");
+
+  await expect(page.getByRole("menu")).toBeHidden();
 
   // Printing leaves out everything but the case, and is dark on white.
   await page.emulateMedia({ media: "print" });

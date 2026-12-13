@@ -8,6 +8,7 @@
     "dev": "next dev --hostname 127.0.0.1 --port 7471",
     "build": "next build",
     "start": "next start --hostname 127.0.0.1 --port 7471",
+    "docs": "node scripts/docs.mjs",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "playwright test"
@@ -40,6 +41,7 @@
     "@types/react-dom": "^19.3.0",
     "eslint": "^9.39.5",
     "eslint-config-next": "^16.5.1",
+    "marked": "^18.4.1",
     "tailwindcss": "^4.3.5",
     "typescript": "5.9"
   }

@@ -9,6 +9,7 @@ import { query } from "@/lib/api";
 import { day, words } from "@/lib/format";
 import { type Overview, SEVERITIES, type Severity } from "@/lib/types";
 
+import { useStill } from "./motion";
 import { SeverityChip } from "./chips";
 import { Card, Empty } from "./layout";
 import { Button } from "./ui/button";
@@ -57,6 +58,7 @@ function Tip({ active, label, byDay }: TipProps) {
 export function SeverityChart({ days }: { days: Days }) {
   const router = useRouter();
   const [asTable, setAsTable] = useState(false);
+  const still = useStill();
   const total = days.reduce((sum, one) => sum + SEVERITIES.reduce((n, s) => n + one.severities[s], 0), 0);
   const byDay = new Map(days.map((one) => [one.day, one]));
   return (
@@ -111,7 +113,8 @@ export function SeverityChart({ days }: { days: Days }) {
                     maxBarSize={24}
                     fill={`var(--severity-${severity})`}
                     shape={Segment}
-                    isAnimationActive={false}
+                    isAnimationActive={!still}
+                    animationDuration={700}
                   />
                 ))}
               </BarChart>

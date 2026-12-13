@@ -3,12 +3,14 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, CircleCheck } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
 
 import { Connect } from "@/components/connect";
 import { EntryForm } from "@/components/credentials";
 import { Card, Empty, Loaded, Snippet } from "@/components/layout";
 import { PasskeyForm } from "@/components/passkey-form";
+import { useTour } from "@/components/tour";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
 import { call, useAction, useApi } from "@/lib/api";
@@ -46,8 +48,8 @@ function Progress({ current }: { current: number }) {
     <ol aria-label="Steps" className="flex flex-wrap gap-x-5 gap-y-2 text-xs">
       {STEPS.map((name, step) => (
         <li key={name} aria-current={step === current ? "step" : undefined} className={cn("flex items-center gap-2", step === current ? "font-medium text-primary" : "text-muted")}>
-          <span className={cn("flex size-5 items-center justify-center rounded-full border", step === current ? "border-accent text-primary" : "border-strong")}>
-            {step < current ? <Check size={12} strokeWidth={2.5} className="text-success" aria-label="Done" /> : step + 1}
+          <span className={cn("flex size-5 items-center justify-center rounded-full border transition-colors duration-300", step === current ? "border-accent bg-accent-subtle text-primary" : "border-strong")}>
+            {step < current ? <Check size={12} strokeWidth={2.5} className="check text-success" aria-label="Done" /> : step + 1}
           </span>
           {name}
         </li>
@@ -64,7 +66,7 @@ function LoggedIn({ children }: { children: ReactNode }) {
 
 function Step({ title, about, children }: { title: string; about: ReactNode; children: ReactNode }) {
   return (
-    <Card>
+    <Card key={title} className="rise">
       <h1 className="mb-1 text-base font-semibold text-primary">{title}</h1>
       <div className="mb-5">{about}</div>
       {children}
@@ -90,6 +92,7 @@ function Administrator() {
         action="Create administrator"
         onSubmit={async (values) => {
           await call<Me>("auth/setup", { method: "POST", json: { ...values, token: values.token?.trim() } });
+          localStorage.setItem("gatehold.known", "yes");
           await client.invalidateQueries();
         }}
       >
@@ -196,24 +199,27 @@ function ConnectStep({ next }: { next: () => void }) {
 }
 
 function FirstCall({ back }: { back: () => void }) {
+  const router = useRouter();
+  const { start } = useTour();
   const first = useApi<Call[]>("calls?limit=1", { refresh: 2000 }).data?.[0];
   return (
     <Step title="See the first call" about="Ask your agent to do something that needs the server, such as listing files.">
       <div role="status" className="mb-5 rounded-control border border-subtle bg-base p-4">
         {first ? (
           <p className="flex items-center gap-3 text-primary">
-            <CircleCheck size={18} strokeWidth={1.75} className="shrink-0 text-success" />
+            <CircleCheck size={18} strokeWidth={1.75} className="check shrink-0 text-success" />
             <span>Gatehold saw a call to <code className="font-mono">{first.tool_name}</code>.</span>
           </p>
         ) : (
           <p className="flex items-center gap-3">
-            <span className="size-2 animate-pulse rounded-full bg-accent" /> Waiting for a call
+            <span className="relative size-2 rounded-full bg-accent"><span className="ring-out absolute inset-0 rounded-full bg-accent" /></span> Waiting for a call
           </p>
         )}
       </div>
       <div className="flex gap-2">
         <Button asChild variant="primary"><Link href={first ? "/activity" : "/"}>{first ? "Open live activity" : "Finish later"}</Link></Button>
-        <Button onClick={back}>Back</Button>
+        <Button onClick={() => { start(); router.push("/"); }}>Take the tour</Button>
+        <Button variant="ghost" onClick={back}>Back</Button>
       </div>
     </Step>
   );

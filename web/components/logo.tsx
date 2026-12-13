@@ -1,4 +1,5 @@
-export function Logo({ size = 24 }: { size?: number }) {
+/** ``alive`` makes the dot look from side to side. */
+export function Logo({ size = 24, alive }: { size?: number; alive?: boolean }) {
   return (
     <svg
       width={size}
@@ -11,7 +12,7 @@ export function Logo({ size = 24 }: { size?: number }) {
       aria-hidden
     >
       <path d="M3 4.5h18M6 4.5V21M18 4.5V21" />
-      <circle cx="12" cy="13" r="2.25" className="fill-accent stroke-none" />
+      <circle cx="12" cy="13" r="2.25" className={alive ? "watch fill-accent stroke-none" : "fill-accent stroke-none"} />
     </svg>
   );
 }

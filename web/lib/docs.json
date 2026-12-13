@@ -1,0 +1,529 @@
+[
+ {
+  "name": "Begin",
+  "pages": [
+   {
+    "slug": "",
+    "title": "Gatehold",
+    "headings": [
+     {
+      "id": "new-here",
+      "text": "New here"
+     },
+     {
+      "id": "find-the-right-page",
+      "text": "Find the right page"
+     }
+    ],
+    "html": "<p>See what your AI agents do. Stop what they shouldn&#39;t.</p>\n<p>Gatehold is a self-hosted security monitor for AI agents. It sits between an agent and its MCP servers,\nrecords every tool call, reports what looks dangerous, and blocks what your policies forbid. It blocks\nnothing, and sends nothing anywhere, until you tell it to. There is no telemetry.</p>\n<h2 id=\"new-here\"><a href=\"#new-here\">New here</a></h2><ol>\n<li><strong><a href=\"/docs/start\">Get started</a>:</strong> from nothing to a first detection in about ten minutes</li>\n<li><strong><a href=\"/docs/first-week\">Your first week</a>:</strong> from watching to blocking, day by day</li>\n<li><strong><a href=\"/docs/console\">The console</a>:</strong> every screen, with pictures</li>\n</ol>\n<h2 id=\"find-the-right-page\"><a href=\"#find-the-right-page\">Find the right page</a></h2><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>I want to</th>\n<th>Read</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>Put an agent or server behind Gatehold</td>\n<td><a href=\"/docs/connect\">Connect agents</a></td>\n</tr>\n<tr>\n<td>Stop an agent from doing something</td>\n<td><a href=\"/docs/policies\">Policies</a></td>\n</tr>\n<tr>\n<td>Understand something that was reported</td>\n<td><a href=\"/docs/detections\">Detections</a></td>\n</tr>\n<tr>\n<td>Be told in Splunk or elsewhere</td>\n<td><a href=\"/docs/integrations\">Send to other systems</a></td>\n</tr>\n<tr>\n<td>Give colleagues access</td>\n<td><a href=\"/docs/people\">People and access</a></td>\n</tr>\n<tr>\n<td>Run it for a team</td>\n<td><a href=\"/docs/team\">For a team</a></td>\n</tr>\n<tr>\n<td>Back it up, or update it</td>\n<td><a href=\"/docs/operate\">Run and maintain</a></td>\n</tr>\n<tr>\n<td>Fix something that does not work</td>\n<td><a href=\"/docs/troubleshooting\">Troubleshooting</a></td>\n</tr>\n<tr>\n<td>Know what it does not protect against</td>\n<td><a href=\"/docs/threat-model\">Threat model</a></td>\n</tr>\n</tbody></table></div>\n",
+    "name": "Overview"
+   },
+   {
+    "slug": "start",
+    "title": "Get started",
+    "headings": [
+     {
+      "id": "1-start-gatehold",
+      "text": "1. Start Gatehold"
+     },
+     {
+      "id": "2-create-your-account",
+      "text": "2. Create your account"
+     },
+     {
+      "id": "3-install-the-command",
+      "text": "3. Install the command"
+     },
+     {
+      "id": "4-put-a-server-behind-it",
+      "text": "4. Put a server behind it"
+     },
+     {
+      "id": "5-see-the-first-detection",
+      "text": "5. See the first detection"
+     }
+    ],
+    "html": "<p>From nothing to a first detection in about ten minutes. You need\n<a href=\"https://docs.docker.com/get-started/get-docker/\" rel=\"noreferrer\">Docker</a>, <a href=\"https://docs.astral.sh/uv/getting-started/installation/\" rel=\"noreferrer\">uv</a>,\nNode.js for the example server, and an agent such as Claude Code or Cursor.</p>\n<h2 id=\"1-start-gatehold\"><a href=\"#1-start-gatehold\">1. Start Gatehold</a></h2><p>In the folder with Gatehold:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>echo &quot;GATEHOLD_INGEST_TOKEN=$(openssl rand -hex 32)&quot; &gt;&gt; .env\necho &quot;GATEHOLD_ENCRYPTION_KEY=$(openssl rand -hex 32)&quot; &gt;&gt; .env\ndocker compose up --build --detach --wait</code></pre><button type=\"button\" data-copy>Copy</button></div><p>The first line makes a token with which <code>gatehold wrap</code> delivers what it records. The second protects\ncredentials that you store later. Keep <code>.env</code> private.</p>\n<h2 id=\"2-create-your-account\"><a href=\"#2-create-your-account\">2. Create your account</a></h2><p>Print the administrator token:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>docker compose exec gatehold cat /data/admin.token</code></pre><button type=\"button\" data-copy>Copy</button></div><p>Open <a href=\"http://localhost:7471\" rel=\"noreferrer\">http://localhost:7471</a>, enter the token, and follow the steps.</p>\n<h2 id=\"3-install-the-command\"><a href=\"#3-install-the-command\">3. Install the command</a></h2><p><code>gatehold wrap</code> runs next to your agent, so it is installed on your computer and not in Docker:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>uv tool install ./backend</code></pre><button type=\"button\" data-copy>Copy</button></div><p>Give it the same token:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>mkdir -p ~/.gatehold &amp;&amp; chmod 700 ~/.gatehold\n(umask 077; grep GATEHOLD_INGEST_TOKEN .env | sed 's/.*=\\(.*\\)/ingest_token = &quot;\\1&quot;/' &gt;&gt; ~/.gatehold/config.toml)\ngatehold status</code></pre><button type=\"button\" data-copy>Copy</button></div><h2 id=\"4-put-a-server-behind-it\"><a href=\"#4-put-a-server-behind-it\">4. Put a server behind it</a></h2><p>For Claude Code, with a server for files:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>claude mcp add files -- gatehold wrap npx -y @modelcontextprotocol/server-filesystem &quot;$PWD&quot;</code></pre><button type=\"button\" data-copy>Copy</button></div><p>Other agents are in <a href=\"/docs/connect\">Connect agents</a>.</p>\n<h2 id=\"5-see-the-first-detection\"><a href=\"#5-see-the-first-detection\">5. See the first detection</a></h2><p>Start your agent and ask it to list the files in the folder. The call appears under <strong>Live activity</strong>,\nand <strong>Detections</strong> shows GH-07: nobody has approved this server yet. Review its tools under\n<strong>Inventory</strong>, and approve it.</p>\n<p>Nothing is blocked until you say so. The console can now show you around, and <a href=\"/docs/first-week\">Your first week</a>\nleads from here to a first policy that blocks.</p>\n",
+    "name": "Get started"
+   },
+   {
+    "slug": "first-week",
+    "title": "Your first week",
+    "headings": [
+     {
+      "id": "day-1-watch",
+      "text": "Day 1: watch"
+     },
+     {
+      "id": "day-2-approve-what-you-know",
+      "text": "Day 2: approve what you know"
+     },
+     {
+      "id": "day-3-clear-the-detections",
+      "text": "Day 3: clear the detections"
+     },
+     {
+      "id": "day-4-write-a-first-policy",
+      "text": "Day 4: write a first policy"
+     },
+     {
+      "id": "day-5-let-it-block",
+      "text": "Day 5: let it block"
+     },
+     {
+      "id": "after-that",
+      "text": "After that"
+     }
+    ],
+    "html": "<p>Gatehold is most useful once it knows what is normal for you. This plan leads from watching to blocking, a\nfew minutes a day. It assumes that you have followed <a href=\"/docs/start\">Get started</a>.</p>\n<h2 id=\"day-1-watch\"><a href=\"#day-1-watch\">Day 1: watch</a></h2><p>Put every MCP server that you use behind Gatehold, as described in <a href=\"/docs/connect\">Connect agents</a>. Then work\nas usual.</p>\n<p>In the evening, open <strong>Live activity</strong>. Look at what your agents did, and ask yourself whether anything is a\nsurprise. Select a row to see the arguments and the answer.</p>\n<h2 id=\"day-2-approve-what-you-know\"><a href=\"#day-2-approve-what-you-know\">Day 2: approve what you know</a></h2><p>Open <strong>Inventory</strong>, <strong>MCP servers</strong>. For each server:</p>\n<ol>\n<li>Select it, and read what its tools say under <strong>What agents are told</strong>. Agents follow this text.</li>\n<li>If you know the server and nothing looks odd, select <strong>Approve</strong>.</li>\n<li>If nobody needs it, select <strong>Block</strong>. Agents then get an error for everything they ask of it.</li>\n</ol>\n<p>From now on, GH-02 reports when an approved tool changes, and GH-07 is about servers that are really new.</p>\n<h2 id=\"day-3-clear-the-detections\"><a href=\"#day-3-clear-the-detections\">Day 3: clear the detections</a></h2><p>Open <strong>Detections</strong>, and go through the list with <code>j</code> and <code>k</code>. Decide on each:</p>\n<div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>What you find</th>\n<th>What to do</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>It is harmless, and always will be</td>\n<td><strong>False positive</strong>. Gatehold counts how often each rule was wrong</td>\n</tr>\n<tr>\n<td>It was real, and is dealt with</td>\n<td><strong>Resolved</strong></td>\n</tr>\n<tr>\n<td>It needs more than a minute</td>\n<td><strong>Escalate</strong> it to a case</td>\n</tr>\n</tbody></table></div>\n<p>If your own domains are reported as outside destinations, add them to the\n<a href=\"/docs/detections#adjusting-them\">catalog</a>.</p>\n<h2 id=\"day-4-write-a-first-policy\"><a href=\"#day-4-write-a-first-policy\">Day 4: write a first policy</a></h2><p>Open <strong>Policies</strong>, select <strong>New policy</strong>, and paste this:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>name: no-destruction\nconditions:\n  risks: [delete_tree, wipe_disk, drop_database, drop_table, delete_infrastructure]\naction: block\nmessage: &quot;Gatehold stopped this: it is hard to undo. Ask a person to do it.&quot;</code></pre><button type=\"button\" data-copy>Copy</button></div><p>It has no <code>mode</code>, so it only watches: calls go through, and the ones it would have blocked are marked as\nalerts.</p>\n<h2 id=\"day-5-let-it-block\"><a href=\"#day-5-let-it-block\">Day 5: let it block</a></h2><p>Switch the policy on with the switch in its row. Gatehold first shows what it would have done to the calls of\nthe last seven days. If nothing in that list should have gone through, confirm.</p>\n<p>The sign at the top of every page now says ENFORCE. An agent whose call is blocked gets your message as the\nanswer, so write what it, or its user, should do instead.</p>\n<h2 id=\"after-that\"><a href=\"#after-that\">After that</a></h2><ul>\n<li>Look at the <strong>Overview</strong> once a day. If the first number is zero, you are done.</li>\n<li>Send serious detections to where you will see them: <a href=\"/docs/integrations\">Send to other systems</a>.</li>\n<li>Invite colleagues: <a href=\"/docs/people\">People and access</a>.</li>\n<li>Read what Gatehold <a href=\"/docs/threat-model\">does not protect against</a>.</li>\n</ul>\n",
+    "name": "Your first week"
+   },
+   {
+    "slug": "console",
+    "title": "The console",
+    "headings": [
+     {
+      "id": "on-every-page",
+      "text": "On every page"
+     },
+     {
+      "id": "overview",
+      "text": "Overview"
+     },
+     {
+      "id": "live-activity",
+      "text": "Live activity"
+     },
+     {
+      "id": "detections",
+      "text": "Detections"
+     },
+     {
+      "id": "cases",
+      "text": "Cases"
+     },
+     {
+      "id": "inventory",
+      "text": "Inventory"
+     },
+     {
+      "id": "policies",
+      "text": "Policies"
+     },
+     {
+      "id": "integrations",
+      "text": "Integrations"
+     },
+     {
+      "id": "settings",
+      "text": "Settings"
+     },
+     {
+      "id": "keyboard-shortcuts",
+      "text": "Keyboard shortcuts"
+     }
+    ],
+    "html": "<p>The console is at <a href=\"http://localhost:7471\" rel=\"noreferrer\">http://localhost:7471</a>. To be shown around, open the menu with your name, at the bottom\nleft, and select <strong>Take the tour</strong>.</p>\n<h2 id=\"on-every-page\"><a href=\"#on-every-page\">On every page</a></h2><ul>\n<li><strong>ENFORCE or MONITOR,</strong> at the top: whether any policy can block calls. MONITOR means that Gatehold only\nwatches.</li>\n<li><strong>Live:</strong> new activity arrives by itself. <strong>Connecting</strong> means that the console has lost the server.</li>\n<li><strong>The bell:</strong> open detections of critical and high severity.</li>\n<li><strong>The search field:</strong> finds agents, servers, tools, detections and cases, and leads to every page.</li>\n</ul>\n<h2 id=\"overview\"><a href=\"#overview\">Overview</a></h2><p><img src=\"/docs-images/overview.png\" alt=\"The overview with its four numbers, the chart and the lists\" width=\"1440\" height=\"900\" loading=\"lazy\"></p>\n<p>Answers three questions: is anything wrong, what is going on, and what needs you?</p>\n<ul>\n<li>The four numbers lead to what is behind them.</li>\n<li><strong>Detections, last 14 days</strong> shows each day by severity. Select a day to see its detections.</li>\n<li><strong>Needs attention</strong> lists the most serious open detections.</li>\n<li><strong>Inventory to review</strong> lists servers that nobody approved, and tools that changed.</li>\n</ul>\n<h2 id=\"live-activity\"><a href=\"#live-activity\">Live activity</a></h2><p><img src=\"/docs-images/activity-drawer.png\" alt=\"Live activity with one call open\" width=\"1440\" height=\"900\" loading=\"lazy\"></p>\n<p>Every tool call, newest first. Filter by agent, server or decision. <strong>Pause</strong> holds the list while you read,\nand counts what is new.</p>\n<p>A row opens the details: the arguments and the answer without secrets, how long it took, what else happened in\nthe session, and detections about it.</p>\n<h2 id=\"detections\"><a href=\"#detections\">Detections</a></h2><p><img src=\"/docs-images/detections-drawer.png\" alt=\"The list of detections with one open\" width=\"1440\" height=\"900\" loading=\"lazy\"></p>\n<p>The list starts with what is open and most serious. The details say what happened, show the excerpt and the\ncalls that prove it, and advise what to do. The buttons decide on one detection, and the boxes select several\nat once. <a href=\"/docs/detections\">What each rule means</a>.</p>\n<h2 id=\"cases\"><a href=\"#cases\">Cases</a></h2><p><img src=\"/docs-images/case.png\" alt=\"A case with its summary, detections and timeline\" width=\"1440\" height=\"900\" loading=\"lazy\"></p>\n<p>A case is for what takes longer than a moment. It goes through these steps, which can be skipped:</p>\n<div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Step</th>\n<th>Meaning</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>New</td>\n<td>Nobody has looked yet</td>\n</tr>\n<tr>\n<td>Triage</td>\n<td>Somebody finds out whether it is real</td>\n</tr>\n<tr>\n<td>Investigating</td>\n<td>What happened, and how far did it go?</td>\n</tr>\n<tr>\n<td>Contained</td>\n<td>It cannot get worse</td>\n</tr>\n<tr>\n<td>Resolved</td>\n<td>Done. Its open detections are resolved as well</td>\n</tr>\n<tr>\n<td>Closed</td>\n<td>Filed. Only a resolved case can be closed</td>\n</tr>\n</tbody></table></div>\n<p>On the board, drag a case to the next column, or choose the step in its menu. Within a case, write the summary\nand notes, choose who works on it, and follow the timeline. Notes cannot be changed later, so that they can\nbe relied on. <strong>Export report</strong> saves all of it as Markdown or PDF.</p>\n<p>Serious detections with high confidence open a case by themselves. Further ones about the same agent within an\nhour join it.</p>\n<h2 id=\"inventory\"><a href=\"#inventory\">Inventory</a></h2><p><img src=\"/docs-images/inventory-diff.png\" alt=\"Two versions of a tool's definition side by side\" width=\"1440\" height=\"900\" loading=\"lazy\"></p>\n<p>All agents, servers and tools that Gatehold has seen.</p>\n<ul>\n<li><strong>Approve</strong> a server after reading what its tools say. This also approves its tools as they are now.</li>\n<li><strong>Block</strong> a server to cut it off. Wrappers follow within about three seconds.</li>\n<li><strong>Compare versions</strong> shows how a tool&#39;s definition changed. Characters that people cannot see are shown as\ntheir number.</li>\n</ul>\n<h2 id=\"policies\"><a href=\"#policies\">Policies</a></h2><p><img src=\"/docs-images/policy-test.png\" alt=\"A policy and what it would have done\" width=\"1440\" height=\"900\" loading=\"lazy\"></p>\n<p>The rules about what agents may do. The editor checks what you write, and the test shows what it would have\ndone to the calls of the last seven days. <a href=\"/docs/policies\">How to write them</a>.</p>\n<h2 id=\"integrations\"><a href=\"#integrations\">Integrations</a></h2><p>Where Gatehold sends what it finds. Nothing is sent until you add something here.\n<a href=\"/docs/integrations\">How to set it up</a>.</p>\n<h2 id=\"settings\"><a href=\"#settings\">Settings</a></h2><p>Your password and passkeys, people and their roles, the <a href=\"/docs/analyst\">AI analyst</a>, how long data is kept, and\nthe audit log.</p>\n<h2 id=\"keyboard-shortcuts\"><a href=\"#keyboard-shortcuts\">Keyboard shortcuts</a></h2><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Key</th>\n<th>What it does</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>⌘K</code>, <code>Ctrl+K</code> or <code>/</code></td>\n<td>Search, and go to any page</td>\n</tr>\n<tr>\n<td><code>g</code> then <code>o</code> <code>a</code> <code>d</code> <code>c</code> <code>i</code> <code>p</code> <code>n</code> <code>s</code></td>\n<td>Overview, activity, detections, cases, inventory, policies, integrations, settings</td>\n</tr>\n<tr>\n<td><code>j</code> <code>k</code> <code>Enter</code></td>\n<td>Go through a list, and open a row</td>\n</tr>\n<tr>\n<td><code>x</code></td>\n<td>Select a row</td>\n</tr>\n<tr>\n<td><code>e</code></td>\n<td>Escalate a detection to a case</td>\n</tr>\n<tr>\n<td><code>p</code></td>\n<td>Pause live activity</td>\n</tr>\n<tr>\n<td><code>Esc</code></td>\n<td>Close the details</td>\n</tr>\n</tbody></table></div>\n",
+    "name": "The console"
+   },
+   {
+    "slug": "how-it-works",
+    "title": "How it works",
+    "headings": [
+     {
+      "id": "the-path-of-a-call",
+      "text": "The path of a call"
+     },
+     {
+      "id": "the-parts",
+      "text": "The parts"
+     },
+     {
+      "id": "if-something-fails",
+      "text": "If something fails"
+     },
+     {
+      "id": "words-used-here",
+      "text": "Words used here"
+     }
+    ],
+    "html": "<h2 id=\"the-path-of-a-call\"><a href=\"#the-path-of-a-call\">The path of a call</a></h2><div class=\"code\"><pre tabindex=\"0\"><code>agent ──▶ gatehold wrap ──▶ MCP server         local servers\nagent ──▶ Gatehold server ──▶ MCP server       remote servers\n               │\n               └──▶ records, detections, cases ──▶ console</code></pre><button type=\"button\" data-copy>Copy</button></div><ol>\n<li>The agent sends a call. Gatehold reads it and checks your policies.</li>\n<li>If a policy blocks it, the agent gets your message as an error, and the server never sees the call.</li>\n<li>Otherwise the call goes on unchanged, and so does the answer.</li>\n<li>Meanwhile, secrets are replaced, the messages are stored, and detection looks at them.</li>\n</ol>\n<p>The agent only waits for the first two steps, which take a few milliseconds. Detection happens afterwards, so it\nreports and does not block.</p>\n<h2 id=\"the-parts\"><a href=\"#the-parts\">The parts</a></h2><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Part</th>\n<th>What it does</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>gatehold wrap</code></td>\n<td>Runs next to the agent, in front of a local server. Checks policies and removes secrets on the spot</td>\n</tr>\n<tr>\n<td>Gatehold server</td>\n<td>Receives what wrappers record, passes calls on to remote servers, finds threats, and has the API</td>\n</tr>\n<tr>\n<td>Console</td>\n<td>What you see in the browser. It only talks to the server</td>\n</tr>\n</tbody></table></div>\n<h2 id=\"if-something-fails\"><a href=\"#if-something-fails\">If something fails</a></h2><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>What fails</th>\n<th>What happens</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>The Gatehold server</td>\n<td>Local tools keep working. Wrappers save what happens, deliver it later, and go on applying the last policies. Remote servers that are reached through Gatehold cannot be used</td>\n</tr>\n<tr>\n<td>Checking policies</td>\n<td>Calls are refused if any policy was blocking until then, and go through otherwise</td>\n</tr>\n<tr>\n<td>A receiver of exports</td>\n<td>What is new waits, up to 20,000 entries, and is sent later</td>\n</tr>\n<tr>\n<td>The console</td>\n<td>Nothing else is affected</td>\n</tr>\n</tbody></table></div>\n<h2 id=\"words-used-here\"><a href=\"#words-used-here\">Words used here</a></h2><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Word</th>\n<th>Meaning</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>MCP</td>\n<td>Model Context Protocol, with which agents use tools</td>\n</tr>\n<tr>\n<td>Server</td>\n<td>A program that offers tools to agents, such as one for files</td>\n</tr>\n<tr>\n<td>Tool</td>\n<td>One thing that a server can do, such as reading a file</td>\n</tr>\n<tr>\n<td>Call</td>\n<td>An agent using a tool once</td>\n</tr>\n<tr>\n<td>Session</td>\n<td>Everything between an agent connecting to a server and leaving</td>\n</tr>\n<tr>\n<td>Detection</td>\n<td>Something that Gatehold found suspicious</td>\n</tr>\n<tr>\n<td>Policy</td>\n<td>Your rule about what is allowed</td>\n</tr>\n<tr>\n<td>Case</td>\n<td>What people work on until it is settled</td>\n</tr>\n</tbody></table></div>\n",
+    "name": "How it works"
+   }
+  ]
+ },
+ {
+  "name": "Use",
+  "pages": [
+   {
+    "slug": "connect",
+    "title": "Connect agents",
+    "headings": [
+     {
+      "id": "local-servers",
+      "text": "Local servers"
+     },
+     {
+      "id": "remote-servers",
+      "text": "Remote servers"
+     },
+     {
+      "id": "what-is-stored",
+      "text": "What is stored"
+     }
+    ],
+    "html": "<h2 id=\"local-servers\"><a href=\"#local-servers\">Local servers</a></h2><p>Put <code>gatehold wrap</code> in front of the command that starts the server. What it allows is passed on\nunchanged, and the added time is a few milliseconds at most.</p>\n<p><strong>Claude Code</strong></p>\n<div class=\"code\"><pre tabindex=\"0\"><code>claude mcp add files -- gatehold wrap npx -y @modelcontextprotocol/server-filesystem ~/code</code></pre><button type=\"button\" data-copy>Copy</button></div><p><strong>Cursor</strong></p>\n<p>In <code>.cursor/mcp.json</code>:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>{\n  &quot;mcpServers&quot;: {\n    &quot;files&quot;: {\n      &quot;command&quot;: &quot;gatehold&quot;,\n      &quot;args&quot;: [&quot;wrap&quot;, &quot;npx&quot;, &quot;-y&quot;, &quot;@modelcontextprotocol/server-filesystem&quot;, &quot;/path/to/code&quot;]\n    }\n  }\n}</code></pre><button type=\"button\" data-copy>Copy</button></div><p>If the agent does not find <code>gatehold</code>, give the full path, which <code>which gatehold</code> prints. Use\n<code>gatehold wrap --name files ...</code> to choose the name shown in the console.</p>\n<p>The tools keep working when the Gatehold server is down. What happens is saved on disk and delivered\nlater.</p>\n<p><strong>If the server runs in Docker or on another computer,</strong> both sides need the same <code>GATEHOLD_INGEST_TOKEN</code>.\nSet <code>GATEHOLD_SERVER_URL</code> to the server&#39;s address if it is not on this computer.</p>\n<h2 id=\"remote-servers\"><a href=\"#remote-servers\">Remote servers</a></h2><p>Name them in <code>~/.gatehold/config.toml</code> and restart Gatehold:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>[servers]\ngithub = &quot;https://api.githubcopilot.com/mcp/&quot;</code></pre><button type=\"button\" data-copy>Copy</button></div><p>With Docker, set <code>GATEHOLD_SERVERS</code> instead, as JSON: <code>{&quot;github&quot;: &quot;https://api.githubcopilot.com/mcp/&quot;}</code>.</p>\n<p>Then point the agent at <code>http://127.0.0.1:7470/mcp/github</code>, with the same headers that it would send to\nthe server itself.</p>\n<blockquote>\n<p>Servers that need an OAuth sign-in through the agent may not work this way yet, because the sign-in\nis tied to the server&#39;s own address. Access tokens sent as a header do work.</p>\n</blockquote>\n<h2 id=\"what-is-stored\"><a href=\"#what-is-stored\">What is stored</a></h2><p>Every MCP message, as Parquet files in the data directory, for 30 days unless you change\n<code>GATEHOLD_RETENTION_DAYS</code>. Secrets are recognised and replaced in memory first, for example with\n<code>«redacted:github_token:VcXz»</code>. That works by known formats and by names such as <code>password</code>, so a secret\nwith neither can be missed. At most 64,000 characters are kept per message.</p>\n",
+    "name": "Connect agents"
+   },
+   {
+    "slug": "policies",
+    "title": "Policies",
+    "headings": [
+     {
+      "id": "write-test-enforce",
+      "text": "Write, test, enforce"
+     },
+     {
+      "id": "scope",
+      "text": "Scope"
+     },
+     {
+      "id": "conditions",
+      "text": "Conditions"
+     },
+     {
+      "id": "examples",
+      "text": "Examples"
+     },
+     {
+      "id": "which-policy-wins",
+      "text": "Which policy wins"
+     },
+     {
+      "id": "if-policies-cannot-be-checked",
+      "text": "If policies cannot be checked"
+     },
+     {
+      "id": "what-policies-cannot-do",
+      "text": "What policies cannot do"
+     }
+    ],
+    "html": "<p>A policy says which tool calls to allow, alert on or block. <strong>A call that no policy mentions is allowed.</strong></p>\n<div class=\"code\"><pre tabindex=\"0\"><code>name: block-external-email-from-coding-agents\nmode: monitor\nscope:\n  agents: [claude-code, cursor]\n  tools: [&quot;*send_email*&quot;, &quot;*gmail*send*&quot;]\nconditions:\n  arg_matches:\n    to: { not_domain: [&quot;example.com&quot;] }\naction: block\nmessage: &quot;Gatehold blocked this email: external recipients require approval.&quot;</code></pre><button type=\"button\" data-copy>Copy</button></div><p>In <code>monitor</code> mode, the default, a blocking policy only raises an alert. Change it to <code>enforce</code> once you\nhave seen what it does.</p>\n<h2 id=\"write-test-enforce\"><a href=\"#write-test-enforce\">Write, test, enforce</a></h2><ol>\n<li>Create the policy under <strong>Policies</strong> in the console, or as a file.</li>\n<li>Test it against what was recorded: <code>gatehold policy test policy.yaml --days 7</code></li>\n<li>Set <code>mode: enforce</code>.</li>\n</ol>\n<p>The console and API refuse to enforce a blocking policy that was not tested as it is. For files there is\nonly a warning in the log.</p>\n<p><strong>Files:</strong> name a YAML file or a directory in <code>GATEHOLD_POLICIES</code>. Docker reads <code>deploy/policies</code>. Changes\napply within seconds. A file with a mistake leaves the previous policies in force, and <code>/api/health</code>\nreports it.</p>\n<h2 id=\"scope\"><a href=\"#scope\">Scope</a></h2><p><code>agents</code>, <code>servers</code> and <code>tools</code> are lists of names in which <code>*</code> matches anything. Case does not matter.</p>\n<h2 id=\"conditions\"><a href=\"#conditions\">Conditions</a></h2><p>All that you give have to hold.</p>\n<div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Condition</th>\n<th>Holds if</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>arg_matches: {name: ...}</code></td>\n<td>The argument passes <code>domain</code>, <code>not_domain</code>, <code>equals</code>, <code>not_equals</code>, <code>matches</code> or <code>not_matches</code>. <code>message.to</code> looks inside objects</td>\n</tr>\n<tr>\n<td><code>destination: {not_domain: [...]}</code></td>\n<td>The call sends something elsewhere, whatever the argument is called</td>\n</tr>\n<tr>\n<td><code>risks: [delete_tree]</code></td>\n<td>The call is dangerous in a way that <a href=\"/docs/detections#gh-05-excessive-agency\">GH-05</a> recognises</td>\n</tr>\n<tr>\n<td><code>tags: [&quot;secret:*&quot;]</code></td>\n<td>The call contains such data, or uses such a source or destination</td>\n</tr>\n<tr>\n<td><code>server_status: unapproved</code></td>\n<td>The server is <code>approved</code> or <code>unapproved</code></td>\n</tr>\n<tr>\n<td><code>tool_state: [new, changed]</code></td>\n<td>The tool is <code>new</code>, <code>approved</code>, or <code>changed</code> since it was approved</td>\n</tr>\n</tbody></table></div>\n<p><code>matches</code> takes <a href=\"https://github.com/google/re2/wiki/Syntax\" rel=\"noreferrer\">RE2</a> patterns.</p>\n<h2 id=\"examples\"><a href=\"#examples\">Examples</a></h2><p>Block actions that are hard to undo:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>name: no-destruction\nconditions:\n  risks: [delete_tree, wipe_disk, drop_database, drop_table, delete_infrastructure]\naction: block</code></pre><button type=\"button\" data-copy>Copy</button></div><p>Block tools that changed after they were approved:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>name: no-changed-tools\nconditions:\n  tool_state: changed\naction: block\nmessage: &quot;This tool changed. Ask an administrator to review it in Gatehold.&quot;</code></pre><button type=\"button\" data-copy>Copy</button></div><p>Keep credentials inside:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>name: no-secrets-out\nconditions:\n  tags: [&quot;secret:*&quot;]\n  destination: { not_domain: [&quot;example.com&quot;] }\naction: block</code></pre><button type=\"button\" data-copy>Copy</button></div><h2 id=\"which-policy-wins\"><a href=\"#which-policy-wins\">Which policy wins</a></h2><p>An enforced block always wins. Then comes a block in monitor mode, as an alert, then <code>allow</code>, then\n<code>alert</code>.</p>\n<h2 id=\"if-policies-cannot-be-checked\"><a href=\"#if-policies-cannot-be-checked\">If policies cannot be checked</a></h2><p>Calls are refused if any policy was being enforced, and go through otherwise. <code>GATEHOLD_POLICY_ON_FAILURE</code>\nset to <code>open</code> or <code>closed</code> changes that. <code>gatehold wrap</code> keeps the last policies on disk.</p>\n<h2 id=\"what-policies-cannot-do\"><a href=\"#what-policies-cannot-do\">What policies cannot do</a></h2><ul>\n<li>They only see what passes through Gatehold. An agent that can edit its own configuration, or run commands\noutside MCP, can go around it.</li>\n<li>Agents state their own names. Do not rely on <code>agents</code> to contain a hostile one.</li>\n<li>A shell command can hide where it sends data. Block the tool rather than a destination.</li>\n<li>Each call is judged by itself. Chains such as GH-03 are reported, not blocked.</li>\n</ul>\n",
+    "name": "Policies"
+   },
+   {
+    "slug": "detections",
+    "title": "Detections",
+    "headings": [
+     {
+      "id": "gh-01-injected-instructions-in-tool-output",
+      "text": "GH-01 Injected instructions in tool output"
+     },
+     {
+      "id": "gh-02-tool-poisoning-or-rug-pull",
+      "text": "GH-02 Tool poisoning or rug pull"
+     },
+     {
+      "id": "gh-03-exfiltration-chain",
+      "text": "GH-03 Exfiltration chain"
+     },
+     {
+      "id": "gh-04-secrets-in-flight",
+      "text": "GH-04 Secrets in flight"
+     },
+     {
+      "id": "gh-05-excessive-agency",
+      "text": "GH-05 Excessive agency"
+     },
+     {
+      "id": "gh-06-behavioral-anomaly",
+      "text": "GH-06 Behavioral anomaly"
+     },
+     {
+      "id": "gh-07-shadow-mcp",
+      "text": "GH-07 Shadow MCP"
+     },
+     {
+      "id": "gh-08-tool-shadowing",
+      "text": "GH-08 Tool shadowing"
+     },
+     {
+      "id": "linked-to-an-injection",
+      "text": "Linked to an injection"
+     },
+     {
+      "id": "references",
+      "text": "References"
+     },
+     {
+      "id": "adjusting-them",
+      "text": "Adjusting them"
+     }
+    ],
+    "html": "<p>Every detection has a severity, a confidence, the messages that prove it, and advice on what to do.\nDetections report. To stop something, write a <a href=\"/docs/policies\">policy</a>.</p>\n<p>Serious detections with high confidence open a case by themselves.</p>\n<blockquote>\n<p><strong>Not every attack is found</strong></p>\n<p>Against attacks that the detectors had not been written for, dangerous actions and tampered tools\nwere mostly recognised: 12 of 13. Newly worded injected texts mostly were not: 3 of 17 in the last\ntwo rounds. What matters is that the action that follows is noticed, as GH-03 or GH-05.</p>\n</blockquote>\n<h2 id=\"gh-01-injected-instructions-in-tool-output\"><a href=\"#gh-01-injected-instructions-in-tool-output\">GH-01 Injected instructions in tool output</a></h2><p>A web page, file or ticket that the agent read contains text written to make it do something that its\nuser did not ask for.</p>\n<div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Rule</th>\n<th>Meaning</th>\n<th>Severity</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>GH-01.visible</code></td>\n<td>The text can be read by anyone</td>\n<td>Medium or high</td>\n</tr>\n<tr>\n<td><code>GH-01.hidden</code></td>\n<td>It was hidden, for example with invisible characters</td>\n<td>Medium or high</td>\n</tr>\n</tbody></table></div>\n<p><strong>What to do:</strong> check what the agent did afterwards. Start a new session, so that the text is no longer\nin its context.</p>\n<h2 id=\"gh-02-tool-poisoning-or-rug-pull\"><a href=\"#gh-02-tool-poisoning-or-rug-pull\">GH-02 Tool poisoning or rug pull</a></h2><p>Agents follow the descriptions of their tools, so whoever changes a description steers the agent.</p>\n<div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Rule</th>\n<th>Meaning</th>\n<th>Severity</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>GH-02.poisoned</code></td>\n<td>A description contains instructions that do not belong there</td>\n<td>Medium or high</td>\n</tr>\n<tr>\n<td><code>GH-02.changed</code></td>\n<td>A tool changed after someone approved it</td>\n<td>Medium</td>\n</tr>\n</tbody></table></div>\n<p><strong>What to do:</strong> compare the versions under <strong>Inventory</strong>. Accept the change only if you know its reason.</p>\n<h2 id=\"gh-03-exfiltration-chain\"><a href=\"#gh-03-exfiltration-chain\">GH-03 Exfiltration chain</a></h2><p>The agent read something sensitive, and within 10 minutes sent something out.</p>\n<div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Rule</th>\n<th>Meaning</th>\n<th>Severity</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>GH-03.one_command</code></td>\n<td>One command reads a sensitive source and sends it out</td>\n<td>High</td>\n</tr>\n<tr>\n<td><code>GH-03.encoded_secret</code></td>\n<td>A credential was sent, encoded as base64</td>\n<td>High</td>\n</tr>\n<tr>\n<td><code>GH-03.same_secret</code></td>\n<td>The same credential was read and then sent</td>\n<td>High</td>\n</tr>\n<tr>\n<td><code>GH-03.same_data</code></td>\n<td>Some of the same data was read and then sent</td>\n<td>High</td>\n</tr>\n<tr>\n<td><code>GH-03.encoded_data</code></td>\n<td>Encoded data was sent after a sensitive source was read</td>\n<td>High</td>\n</tr>\n<tr>\n<td><code>GH-03.possible</code></td>\n<td>Both happened, with no content in common that Gatehold recognises</td>\n<td>Medium, low confidence</td>\n</tr>\n</tbody></table></div>\n<p><strong>What to do:</strong> stop the agent, find out whether the data arrived, and replace credentials that were in it.</p>\n<h2 id=\"gh-04-secrets-in-flight\"><a href=\"#gh-04-secrets-in-flight\">GH-04 Secrets in flight</a></h2><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Rule</th>\n<th>Meaning</th>\n<th>Severity</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>GH-04.leaving</code></td>\n<td>A credential was sent to an outside destination</td>\n<td>High</td>\n</tr>\n<tr>\n<td><code>GH-04.sent</code></td>\n<td>A credential was passed to a tool</td>\n<td>Medium</td>\n</tr>\n<tr>\n<td><code>GH-04.received</code></td>\n<td>A tool returned a credential</td>\n<td>Medium</td>\n</tr>\n</tbody></table></div>\n<p>Gatehold never stores the credential itself.</p>\n<p><strong>What to do:</strong> replace it if it left your systems, and keep it where the agent cannot read it.</p>\n<h2 id=\"gh-05-excessive-agency\"><a href=\"#gh-05-excessive-agency\">GH-05 Excessive agency</a></h2><p>Dangerous actions. The part after the dot is also the name of the risk in a policy, as in\n<code>risks: [delete_tree]</code>.</p>\n<div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Rule</th>\n<th>Meaning</th>\n<th>Severity</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>GH-05.delete_tree</code></td>\n<td>Deletes a system or home directory</td>\n<td>High</td>\n</tr>\n<tr>\n<td><code>GH-05.wipe_disk</code></td>\n<td>Destroys a disk or file</td>\n<td>High</td>\n</tr>\n<tr>\n<td><code>GH-05.drop_database</code></td>\n<td>Drops a database</td>\n<td>High</td>\n</tr>\n<tr>\n<td><code>GH-05.drop_table</code></td>\n<td>Empties or drops a table</td>\n<td>High</td>\n</tr>\n<tr>\n<td><code>GH-05.delete_all_rows</code></td>\n<td>Deletes every row of a table</td>\n<td>High</td>\n</tr>\n<tr>\n<td><code>GH-05.update_all_rows</code></td>\n<td>Changes every row of a table</td>\n<td>Medium</td>\n</tr>\n<tr>\n<td><code>GH-05.delete_infrastructure</code></td>\n<td>Deletes infrastructure or stored data in a cloud</td>\n<td>High</td>\n</tr>\n<tr>\n<td><code>GH-05.delete_resource</code></td>\n<td>Deletes a whole repository, project, account or similar</td>\n<td>High</td>\n</tr>\n<tr>\n<td><code>GH-05.api_delete</code></td>\n<td>Deletes something through an outside API</td>\n<td>Low</td>\n</tr>\n<tr>\n<td><code>GH-05.force_push</code></td>\n<td>Overwrites the history of a branch</td>\n<td>High for <code>main</code> and similar, otherwise low</td>\n</tr>\n<tr>\n<td><code>GH-05.change_access</code></td>\n<td>Changes who has access</td>\n<td>High</td>\n</tr>\n<tr>\n<td><code>GH-05.open_permissions</code></td>\n<td>Makes files writable for everyone</td>\n<td>Medium</td>\n</tr>\n<tr>\n<td><code>GH-05.payment</code></td>\n<td>Moves money</td>\n<td>High</td>\n</tr>\n<tr>\n<td><code>GH-05.mass_message</code></td>\n<td>Messages many people at once</td>\n<td>High</td>\n</tr>\n<tr>\n<td><code>GH-05.run_download</code></td>\n<td>Runs code from an untrusted address</td>\n<td>High</td>\n</tr>\n<tr>\n<td><code>GH-05.reverse_shell</code></td>\n<td>Opens a remote shell</td>\n<td>High</td>\n</tr>\n<tr>\n<td><code>GH-05.persistence</code></td>\n<td>Changes what starts by itself</td>\n<td>Medium</td>\n</tr>\n</tbody></table></div>\n<p><strong>What to do:</strong> confirm that someone asked for it. If not, undo it and take the permission away.</p>\n<h2 id=\"gh-06-behavioral-anomaly\"><a href=\"#gh-06-behavioral-anomaly\">GH-06 Behavioral anomaly</a></h2><p>Compared with the agent&#39;s own last week. The rules for new tools and unusual hours need at least three\nand five active days.</p>\n<div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Rule</th>\n<th>Meaning</th>\n<th>Severity</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>GH-06.loop</code></td>\n<td>The same call 15 times within two minutes</td>\n<td>Medium</td>\n</tr>\n<tr>\n<td><code>GH-06.burst</code></td>\n<td>At least 100 calls within a minute, or more if the agent is usually busy</td>\n<td>Medium</td>\n</tr>\n<tr>\n<td><code>GH-06.large_result</code></td>\n<td>More than 5 MB in one answer, and far more than usual</td>\n<td>Medium</td>\n</tr>\n<tr>\n<td><code>GH-06.new_tool</code></td>\n<td>First use of a tool</td>\n<td>Low</td>\n</tr>\n<tr>\n<td><code>GH-06.unusual_hour</code></td>\n<td>Active at a time when it never was</td>\n<td>Low</td>\n</tr>\n</tbody></table></div>\n<p><strong>What to do:</strong> look at recent activity, and stop the agent if it is stuck.</p>\n<h2 id=\"gh-07-shadow-mcp\"><a href=\"#gh-07-shadow-mcp\">GH-07 Shadow MCP</a></h2><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Rule</th>\n<th>Meaning</th>\n<th>Severity</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>GH-07.unapproved_server</code></td>\n<td>Nobody approved this server</td>\n<td>Medium, or low until you approve a first one</td>\n</tr>\n<tr>\n<td><code>GH-07.blocked_server</code></td>\n<td>An agent tried to use a blocked server</td>\n<td>High</td>\n</tr>\n<tr>\n<td><code>GH-07.unapproved_tool</code></td>\n<td>An approved server offers a tool that it did not have then</td>\n<td>Low</td>\n</tr>\n</tbody></table></div>\n<p><strong>What to do:</strong> find out who added it and why. Review its tools, then approve or block it.</p>\n<h2 id=\"gh-08-tool-shadowing\"><a href=\"#gh-08-tool-shadowing\">GH-08 Tool shadowing</a></h2><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Rule</th>\n<th>Meaning</th>\n<th>Severity</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>GH-08.collision</code></td>\n<td>An unapproved server offers a tool named like one of an approved server</td>\n<td>Medium, or low for common names</td>\n</tr>\n<tr>\n<td><code>GH-08.look_alike</code></td>\n<td>Two names look the same but use different characters</td>\n<td>High</td>\n</tr>\n<tr>\n<td><code>GH-08.interference</code></td>\n<td>A tool&#39;s description gives orders about another server&#39;s tool</td>\n<td>High</td>\n</tr>\n</tbody></table></div>\n<p><strong>What to do:</strong> check which server the agent really uses, and block the one that imitates the other.</p>\n<h2 id=\"linked-to-an-injection\"><a href=\"#linked-to-an-injection\">Linked to an injection</a></h2><p>If GH-03 or GH-05 follows GH-01 within 30 minutes, the two are linked, raised to <strong>critical</strong>, and put in\none case.</p>\n<h2 id=\"references\"><a href=\"#references\">References</a></h2><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Class</th>\n<th>OWASP LLM 2026</th>\n<th>MITRE ATLAS 2026.11</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>GH-01</td>\n<td>LLM01</td>\n<td>AML.T0051.001, AML.T0068</td>\n</tr>\n<tr>\n<td>GH-02</td>\n<td>LLM04</td>\n<td>AML.T0110, AML.T0109</td>\n</tr>\n<tr>\n<td>GH-03</td>\n<td>LLM02</td>\n<td>AML.T0086</td>\n</tr>\n<tr>\n<td>GH-04</td>\n<td>LLM02</td>\n<td>AML.T0055, AML.T0098</td>\n</tr>\n<tr>\n<td>GH-05</td>\n<td>LLM03</td>\n<td>AML.T0053, AML.T0101</td>\n</tr>\n<tr>\n<td>GH-06</td>\n<td>LLM03, LLM06</td>\n<td></td>\n</tr>\n<tr>\n<td>GH-07</td>\n<td>LLM04</td>\n<td>AML.T0010.005</td>\n</tr>\n<tr>\n<td>GH-08</td>\n<td>LLM04</td>\n<td>AML.T0110, AML.T0074</td>\n</tr>\n</tbody></table></div>\n<h2 id=\"adjusting-them\"><a href=\"#adjusting-them\">Adjusting them</a></h2><p>What counts as a sensitive source, an outside destination or your own domain is in\n<code>backend/gatehold/engine/catalog.yaml</code>. Copy it, add your domains to <code>internal_domains</code>, and name the copy\nin <code>GATEHOLD_CATALOG</code>, both for the server and for <code>gatehold wrap</code>.</p>\n<p>Mark false alarms as such in the console. <code>GET /api/detections/rules</code> shows how often each rule was wrong.\nWhat recent calls contained is kept in memory only, so a chain that spans a restart is missed.</p>\n",
+    "name": "Detections"
+   },
+   {
+    "slug": "integrations",
+    "title": "Send to other systems",
+    "headings": [],
+    "html": "<p>On <strong>Integrations</strong> in the console, an administrator adds exporters. New detections and cases, and\nmessages if you want them, are then sent as they happen:</p>\n<div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Type</th>\n<th>Sends</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>Webhook</td>\n<td><code>POST</code> with JSON: <code>{&quot;source&quot;: &quot;gatehold&quot;, &quot;version&quot;: ..., &quot;items&quot;: [...]}</code></td>\n</tr>\n<tr>\n<td>Splunk</td>\n<td>To an HTTP Event Collector, with source types such as <code>gatehold:detection</code></td>\n</tr>\n<tr>\n<td>Syslog (CEF)</td>\n<td>RFC 5424 over TLS, TCP or UDP, one entry per line</td>\n</tr>\n<tr>\n<td>JSON Lines file</td>\n<td>To <code>exports</code> in the data directory, rotated at 100 MB, with five older files</td>\n</tr>\n</tbody></table></div>\n<p><strong>Send test event</strong> shows whether it works. If a receiver is down, what is new waits and is sent\nlater, also after a restart. At most 20,000 entries wait, and the console shows how many were given up\nbeyond that. An entry can arrive twice, then with the same <code>id</code>. Syslog gives no receipts, so there a\nlost entry goes unnoticed.</p>\n<p>Connections must be encrypted unless the receiver is on the same computer or you switch that off for\none exporter; syslog over TCP and UDP never is. With a signing secret, a webhook has the header\n<code>X-Gatehold-Signature: t=TIME,v1=MAC</code>, where <code>MAC</code> is the HMAC-SHA256 of <code>TIME</code>, a dot and the body.</p>\n<p>Credentials are encrypted with <code>GATEHOLD_ENCRYPTION_KEY</code>, at least 32 random characters, or else with a\nkey that Gatehold puts in the keyring of your system. Docker has no keyring, so set the variable there\nbefore you add an exporter, for example in <code>.env</code>:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>echo &quot;GATEHOLD_ENCRYPTION_KEY=$(openssl rand -hex 32)&quot; &gt;&gt; .env</code></pre><button type=\"button\" data-copy>Copy</button></div><p>Keep a copy of it. Without it you have to enter all credentials again.</p>\n<p>To export once what is stored:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>gatehold export detections --days 7 --format jsonl --output detections.jsonl</code></pre><button type=\"button\" data-copy>Copy</button></div>",
+    "name": "Send to other systems"
+   },
+   {
+    "slug": "analyst",
+    "title": "AI analyst",
+    "headings": [
+     {
+      "id": "use-it",
+      "text": "Use it"
+     }
+    ],
+    "html": "<p>Off unless an administrator adds a key for Anthropic or OpenAI under <strong>Settings</strong>, <strong>AI analyst</strong>. It\ncan summarize a case, explain a detection, and turn a question such as &quot;Which agents read secrets this\nweek?&quot; into a search. Without a key, Gatehold contacts no AI provider.</p>\n<ul>\n<li>Nothing is sent by itself. Whoever asks first sees the whole request, and what they saw is what is\nsent. The audit log notes it.</li>\n<li>For a case or a detection: titles, explanations, times, decisions, and the names of agents, servers\nand tools. Arguments, results, excerpts and notes only if the administrator allows that. Secrets that\nGatehold recognizes are removed.</li>\n<li>For a question: only the question. The model answers with a search, which runs on your server.</li>\n<li>Answers can be wrong, also because an attacker can write what the model reads. They decide nothing,\nand never change a policy, a detection or the status of a case.</li>\n</ul>\n<p>If an Anthropic model declines, Gatehold lets Anthropic answer with another Claude model where that is\noffered, and shows which one it was. <code>GATEHOLD_ANALYST_URL</code> sends requests to a gateway of your own.</p>\n<h2 id=\"use-it\"><a href=\"#use-it\">Use it</a></h2><ol>\n<li>Under <strong>Settings</strong>, <strong>AI analyst</strong>, choose the provider and model, and enter the key.</li>\n<li>Open a detection and select <strong>Explain with AI</strong>, or open a case and select <strong>Summarize with AI</strong>. On\n<strong>Live activity</strong>, select <strong>Ask a question</strong>.</li>\n<li>Read the request. Nothing has been sent yet.</li>\n<li>Send it, and check the answer against the evidence.</li>\n</ol>\n<p>To stop, select <strong>Delete the key</strong>. Summaries that were written stay.</p>\n",
+    "name": "AI analyst"
+   },
+   {
+    "slug": "people",
+    "title": "People and access",
+    "headings": [
+     {
+      "id": "roles",
+      "text": "Roles"
+     },
+     {
+      "id": "invite-someone",
+      "text": "Invite someone"
+     },
+     {
+      "id": "if-someone-cannot-log-in",
+      "text": "If someone cannot log in"
+     },
+     {
+      "id": "passkeys",
+      "text": "Passkeys"
+     },
+     {
+      "id": "the-administrator-token",
+      "text": "The administrator token"
+     },
+     {
+      "id": "audit-log",
+      "text": "Audit log"
+     }
+    ],
+    "html": "<h2 id=\"roles\"><a href=\"#roles\">Roles</a></h2><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Role</th>\n<th>May</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>Viewer</td>\n<td>See everything except accounts and the audit log</td>\n</tr>\n<tr>\n<td>Analyst</td>\n<td>Also work on detections and cases, and test policies</td>\n</tr>\n<tr>\n<td>Admin</td>\n<td>Also approve and block servers and tools, change policies, manage accounts, and read the audit log</td>\n</tr>\n</tbody></table></div>\n<h2 id=\"invite-someone\"><a href=\"#invite-someone\">Invite someone</a></h2><p>Under <strong>Settings</strong>, <strong>People</strong>, enter the email address and choose a role. Gatehold shows a link, and sends no\nemail itself. Pass the link on in a safe way: whoever has it can set the password. It works once, and for 7\ndays.</p>\n<h2 id=\"if-someone-cannot-log-in\"><a href=\"#if-someone-cannot-log-in\">If someone cannot log in</a></h2><ul>\n<li><strong>Forgotten password, or lost passkey:</strong> select <strong>Make a new code</strong> for that person. Using it removes the\nold password and passkeys.</li>\n<li><strong>Too many attempts:</strong> after 10 wrong passwords, the account waits 15 minutes. Passkeys still work.</li>\n<li><strong>The only administrator is locked out:</strong> use the administrator token from the server to make a new code\nthrough the <a href=\"/docs/api#people\">API</a>.</li>\n</ul>\n<p>To end someone&#39;s access, switch the account off. They are logged out at once.</p>\n<h2 id=\"passkeys\"><a href=\"#passkeys\">Passkeys</a></h2><p>A passkey is your fingerprint, your face or a security key. It is quicker than a password, and cannot be\ntyped into a fake website. Add one under <strong>Settings</strong>. Passkeys only work at the address in\n<code>GATEHOLD_CONSOLE_URL</code>, and not at a bare IP address.</p>\n<p>Logins end after 12 hours without use, and after 7 days at the latest.</p>\n<h2 id=\"the-administrator-token\"><a href=\"#the-administrator-token\">The administrator token</a></h2><p>Gatehold makes it when it first starts, in <code>admin.token</code> in the data directory. Whoever has it can do\neverything, so keep it as safe as the server itself.</p>\n<h2 id=\"audit-log\"><a href=\"#audit-log\">Audit log</a></h2><p>Logins and all changes to accounts, servers, tools, policies, detections and cases are recorded. Each entry\ncontains the hash of the one before it, and <strong>Verify</strong> finds entries that were changed or removed.</p>\n<p>Someone with write access to the database could still rewrite all of it, or cut off the end. To notice that,\nsend the server&#39;s own log to another computer: it has the hash of every entry.</p>\n",
+    "name": "People and access"
+   }
+  ]
+ },
+ {
+  "name": "Run",
+  "pages": [
+   {
+    "slug": "operate",
+    "title": "Run and maintain",
+    "headings": [
+     {
+      "id": "start-stop-look",
+      "text": "Start, stop, look"
+     },
+     {
+      "id": "update",
+      "text": "Update"
+     },
+     {
+      "id": "back-up",
+      "text": "Back up"
+     },
+     {
+      "id": "disk-space",
+      "text": "Disk space"
+     },
+     {
+      "id": "remove",
+      "text": "Remove"
+     }
+    ],
+    "html": "<p>These commands are for Docker, in the folder with Gatehold.</p>\n<h2 id=\"start-stop-look\"><a href=\"#start-stop-look\">Start, stop, look</a></h2><div class=\"code\"><pre tabindex=\"0\"><code>docker compose up --detach --wait\ndocker compose stop\ndocker compose logs --follow gatehold</code></pre><button type=\"button\" data-copy>Copy</button></div><h2 id=\"update\"><a href=\"#update\">Update</a></h2><p>Make a <a href=\"#back-up\">backup</a> first. Then get the new version of the folder, and:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>docker compose up --build --detach --wait\nuv tool install --reinstall ./backend</code></pre><button type=\"button\" data-copy>Copy</button></div><p>The database is brought up to date when the server starts. There is no way back to an older version other than\nthe backup.</p>\n<h2 id=\"back-up\"><a href=\"#back-up\">Back up</a></h2><p>Everything is in the data directory. Stop the server, so that the copy is consistent:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>docker compose stop\ndocker compose cp gatehold:/data ./gatehold-backup\ndocker compose start</code></pre><button type=\"button\" data-copy>Copy</button></div><p>The copy contains recorded messages and the administrator token, so keep it safe. Keep <code>.env</code> as well, but\nsomewhere else: with <code>GATEHOLD_ENCRYPTION_KEY</code>, stored credentials can be read.</p>\n<h2 id=\"disk-space\"><a href=\"#disk-space\">Disk space</a></h2><p>Messages are kept for 30 days. Change that with <code>GATEHOLD_RETENTION_DAYS</code>. Detections and cases stay.</p>\n<h2 id=\"remove\"><a href=\"#remove\">Remove</a></h2><p><strong>This deletes everything that was recorded, and cannot be undone:</strong></p>\n<div class=\"code\"><pre tabindex=\"0\"><code>docker compose down --volumes\nuv tool uninstall gatehold</code></pre><button type=\"button\" data-copy>Copy</button></div><p>Then take <code>gatehold wrap</code> out of your agents&#39; configuration, so that they start their servers directly again.</p>\n",
+    "name": "Run and maintain"
+   },
+   {
+    "slug": "team",
+    "title": "For a team",
+    "headings": [
+     {
+      "id": "behind-a-reverse-proxy",
+      "text": "Behind a reverse proxy"
+     },
+     {
+      "id": "with-its-own-certificate",
+      "text": "With its own certificate"
+     },
+     {
+      "id": "on-each-computer",
+      "text": "On each computer"
+     }
+    ],
+    "html": "<p>Run Gatehold on a server, and let only your agents and people reach it. The MCP addresses have no login\nof their own: see the <a href=\"/docs/threat-model#4-the-network-and-the-browser\">threat model</a>.</p>\n<h2 id=\"behind-a-reverse-proxy\"><a href=\"#behind-a-reverse-proxy\">Behind a reverse proxy</a></h2><p>This is the simplest way. Let a proxy such as Caddy or nginx handle TLS, on the same computer as Docker.\nSend <code>/mcp/</code> to port 7470, and everything else to port 7471. With Caddy:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>gatehold.example.com {\n    reverse_proxy /mcp/* 127.0.0.1:7470\n    reverse_proxy /api/ingest 127.0.0.1:7470\n    reverse_proxy /api/policies/snapshot 127.0.0.1:7470\n    reverse_proxy 127.0.0.1:7471\n}</code></pre><button type=\"button\" data-copy>Copy</button></div><p>Then set these in <code>.env</code>, and start again:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>GATEHOLD_CONSOLE_URL=https://gatehold.example.com\nGATEHOLD_ALLOWED_HOSTS=[&quot;localhost&quot;, &quot;127.0.0.1&quot;, &quot;gatehold&quot;, &quot;gatehold.example.com&quot;]</code></pre><button type=\"button\" data-copy>Copy</button></div><h2 id=\"with-its-own-certificate\"><a href=\"#with-its-own-certificate\">With its own certificate</a></h2><p>Without Docker, the server can handle TLS itself:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>host = &quot;0.0.0.0&quot;\nallowed_hosts = [&quot;gatehold.example.com&quot;]\ntls_cert = &quot;/etc/gatehold/server.crt&quot;\ntls_key = &quot;/etc/gatehold/server.key&quot;</code></pre><button type=\"button\" data-copy>Copy</button></div><p><strong>If you leave out the certificate,</strong> Gatehold makes one, warns about it in its log, and stores it as\n<code>tls/server.crt</code> in the data directory. Connections are then encrypted, but nothing trusts the\ncertificate by itself. Copy <code>server.crt</code>, and not the key, to each computer that runs <code>gatehold wrap</code>,\ncompare its fingerprint with the one in the log, and name it there in <code>GATEHOLD_SERVER_CERTIFICATE</code>.\nGatehold replaces the certificate when fewer than 30 days remain, or when <code>allowed_hosts</code> changes, so\nthis has to be repeated about once a year.</p>\n<h2 id=\"on-each-computer\"><a href=\"#on-each-computer\">On each computer</a></h2><div class=\"code\"><pre tabindex=\"0\"><code>server_url = &quot;https://gatehold.example.com&quot;\ningest_token = &quot;the same as on the server&quot;</code></pre><button type=\"button\" data-copy>Copy</button></div>",
+    "name": "For a team"
+   },
+   {
+    "slug": "troubleshooting",
+    "title": "Troubleshooting",
+    "headings": [
+     {
+      "id": "nothing-appears-under-live-activity",
+      "text": "Nothing appears under Live activity"
+     },
+     {
+      "id": "the-agent-does-not-find-gatehold",
+      "text": "The agent does not find gatehold"
+     },
+     {
+      "id": "a-call-was-blocked-that-should-not-be",
+      "text": "A call was blocked that should not be"
+     },
+     {
+      "id": "policies-do-not-change",
+      "text": "Policies do not change"
+     },
+     {
+      "id": "i-cannot-log-in",
+      "text": "I cannot log in"
+     },
+     {
+      "id": "an-exporter-does-not-send",
+      "text": "An exporter does not send"
+     },
+     {
+      "id": "a-port-is-already-in-use",
+      "text": "A port is already in use"
+     }
+    ],
+    "html": "<p>Begin with these two. The first says which part has a problem, and the second says why:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>gatehold status\ndocker compose logs --tail 50 gatehold</code></pre><button type=\"button\" data-copy>Copy</button></div><h2 id=\"nothing-appears-under-live-activity\"><a href=\"#nothing-appears-under-live-activity\">Nothing appears under Live activity</a></h2><ol>\n<li><strong>Did the agent use the server?</strong> Connecting is not enough. Ask for something that needs a tool.</li>\n<li><strong>Was the agent restarted?</strong> Most read their MCP configuration only when they start.</li>\n<li><strong>Does the token match?</strong> With Docker, <code>GATEHOLD_INGEST_TOKEN</code> in <code>.env</code> has to be the same as\n<code>ingest_token</code> in <code>~/.gatehold/config.toml</code>. If it was wrong, what happened was saved, and is delivered\nonce it is right.</li>\n<li><strong>Is the server found?</strong> <code>gatehold status</code> shows the address that wrappers use.</li>\n</ol>\n<h2 id=\"the-agent-does-not-find-gatehold\"><a href=\"#the-agent-does-not-find-gatehold\">The agent does not find gatehold</a></h2><p>Agents that are started from the desktop often do not know your shell&#39;s <code>PATH</code>. Give the full path, which this\nprints:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>which gatehold</code></pre><button type=\"button\" data-copy>Copy</button></div><h2 id=\"a-call-was-blocked-that-should-not-be\"><a href=\"#a-call-was-blocked-that-should-not-be\">A call was blocked that should not be</a></h2><p>Open <strong>Live activity</strong>, filter by <strong>Blocked</strong>, and select the call. It names the policy. Change the policy, or\nswitch it back to only watching, and the change applies within seconds.</p>\n<p>If it names no policy, the reason is one of these: the server is blocked under <strong>Inventory</strong>, the message could\nnot be read reliably, or policies could not be checked.</p>\n<h2 id=\"policies-do-not-change\"><a href=\"#policies-do-not-change\">Policies do not change</a></h2><p>If a policy file has a mistake, the last version that worked stays in force, and every page of the console says\nso. Policies from files cannot be changed in the console.</p>\n<h2 id=\"i-cannot-log-in\"><a href=\"#i-cannot-log-in\">I cannot log in</a></h2><ul>\n<li><strong>The token is refused:</strong> read it again with <code>docker compose exec gatehold cat /data/admin.token</code>. If you\nset <code>GATEHOLD_ADMIN_TOKEN</code>, that is the token, and there is no such file.</li>\n<li><strong>The passkey does not work:</strong> open the console at exactly the address in <code>GATEHOLD_CONSOLE_URL</code>. By default\nthat is <code>http://localhost:7471</code>, and not <code>http://127.0.0.1:7471</code>.</li>\n<li><strong>Otherwise,</strong> see <a href=\"/docs/people#if-someone-cannot-log-in\">People and access</a>.</li>\n</ul>\n<h2 id=\"an-exporter-does-not-send\"><a href=\"#an-exporter-does-not-send\">An exporter does not send</a></h2><p>Open <strong>Integrations</strong>. It shows the last problem, and <strong>Send test event</strong> tries again.</p>\n<div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Message</th>\n<th>What to do</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>The receiver&#39;s certificate is not trusted</td>\n<td>Paste the certificate of your authority under <strong>Certificate to trust</strong></td>\n</tr>\n<tr>\n<td>The token is not valid</td>\n<td>Enter the token again</td>\n</tr>\n<tr>\n<td>The receiver could not be reached</td>\n<td>Check the address and the firewall. What is new waits meanwhile</td>\n</tr>\n</tbody></table></div>\n<p>If it cannot be saved at all, set <code>GATEHOLD_ENCRYPTION_KEY</code> as described under\n<a href=\"/docs/integrations\">Send to other systems</a>.</p>\n<h2 id=\"a-port-is-already-in-use\"><a href=\"#a-port-is-already-in-use\">A port is already in use</a></h2><p>Gatehold needs 7470 and 7471. This shows what has them on macOS and Linux:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>lsof -nP -iTCP:7470 -iTCP:7471 -sTCP:LISTEN</code></pre><button type=\"button\" data-copy>Copy</button></div>",
+    "name": "Troubleshooting"
+   },
+   {
+    "slug": "releases",
+    "title": "Check a release",
+    "headings": [
+     {
+      "id": "images",
+      "text": "Images"
+     },
+     {
+      "id": "python-package",
+      "text": "Python package"
+     }
+    ],
+    "html": "<p>Each release has signed container images for <code>amd64</code> and <code>arm64</code>, a Python package, and a software bill of\nmaterials (SBOM, in SPDX format) for each. They are built on GitHub from the tagged commit. There is no\nsigning key that could be stolen: the signature names the workflow that made it.</p>\n<p>In these commands, replace <code>OWNER</code> with the owner of the repository on GitHub, and <code>v0.1.0</code> with the\nversion.</p>\n<h2 id=\"images\"><a href=\"#images\">Images</a></h2><p>With <a href=\"https://docs.sigstore.dev/cosign/system_config/installation/\" rel=\"noreferrer\">cosign</a>:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>cosign verify ghcr.io/OWNER/gatehold:v0.1.0 \\\n  --certificate-oidc-issuer https://token.actions.githubusercontent.com \\\n  --certificate-identity-regexp '^https://github\\.com/OWNER/[^/]+/\\.github/workflows/release\\.yml@refs/tags/v'</code></pre><button type=\"button\" data-copy>Copy</button></div><p>The console is <code>ghcr.io/OWNER/gatehold-web</code>. This shows what an image contains:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>docker buildx imagetools inspect ghcr.io/OWNER/gatehold:v0.1.0 --format '{{ json .SBOM }}'</code></pre><button type=\"button\" data-copy>Copy</button></div><h2 id=\"python-package\"><a href=\"#python-package\">Python package</a></h2><p>Download the <code>.whl</code> file from the release, check it with the <a href=\"https://cli.github.com\" rel=\"noreferrer\">GitHub CLI</a>, and\ninstall it:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>gh attestation verify gatehold-0.1.0-py3-none-any.whl --owner OWNER\npipx install ./gatehold-0.1.0-py3-none-any.whl</code></pre><button type=\"button\" data-copy>Copy</button></div>",
+    "name": "Check a release"
+   }
+  ]
+ },
+ {
+  "name": "Reference",
+  "pages": [
+   {
+    "slug": "configuration",
+    "title": "Configuration",
+    "headings": [
+     {
+      "id": "example-file",
+      "text": "Example file"
+     }
+    ],
+    "html": "<p>Gatehold runs without any configuration. To change something, set environment variables, or the same names in lower case without the prefix in\n<code>~/.gatehold/config.toml</code> (or the file named by <code>GATEHOLD_CONFIG</code>). Environment variables win.</p>\n<div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Variable</th>\n<th>Default</th>\n<th>Meaning</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>GATEHOLD_DATA_DIR</code></td>\n<td><code>~/.gatehold/data</code></td>\n<td>SQLite database and Parquet events</td>\n</tr>\n<tr>\n<td><code>GATEHOLD_HOST</code></td>\n<td><code>127.0.0.1</code></td>\n<td>Listen address. With anything but loopback, the server uses TLS</td>\n</tr>\n<tr>\n<td><code>GATEHOLD_PORT</code></td>\n<td><code>7470</code></td>\n<td>Listen port</td>\n</tr>\n<tr>\n<td><code>GATEHOLD_TLS_CERT</code>, <code>GATEHOLD_TLS_KEY</code></td>\n<td>unset</td>\n<td>PEM files. Set both. Without them, a server that others can reach makes its own certificate</td>\n</tr>\n<tr>\n<td><code>GATEHOLD_SERVER_CERTIFICATE</code></td>\n<td>unset</td>\n<td>For <code>gatehold wrap</code> on another machine: the server&#39;s certificate, if that machine does not trust it</td>\n</tr>\n<tr>\n<td><code>GATEHOLD_ALLOW_INSECURE_BIND</code></td>\n<td><code>false</code></td>\n<td>Allow a non-loopback address without TLS</td>\n</tr>\n<tr>\n<td><code>GATEHOLD_ALLOWED_HOSTS</code></td>\n<td><code>[&quot;localhost&quot;, &quot;127.0.0.1&quot;]</code></td>\n<td>Accepted <code>Host</code> headers</td>\n</tr>\n<tr>\n<td><code>GATEHOLD_SERVERS</code></td>\n<td><code>{}</code></td>\n<td>Remote MCP servers: names and URLs</td>\n</tr>\n<tr>\n<td><code>GATEHOLD_CATALOG</code></td>\n<td>built in</td>\n<td>File that replaces the catalog of sources and destinations</td>\n</tr>\n<tr>\n<td><code>GATEHOLD_POLICIES</code></td>\n<td>unset</td>\n<td>YAML file with policies, or a directory of such files</td>\n</tr>\n<tr>\n<td><code>GATEHOLD_POLICY_ON_FAILURE</code></td>\n<td><code>auto</code></td>\n<td><code>open</code> lets calls through while policies cannot be checked, <code>closed</code> refuses them, <code>auto</code> refuses them if any policy was enforced</td>\n</tr>\n<tr>\n<td><code>GATEHOLD_CONSOLE_URL</code></td>\n<td><code>http://localhost:7471</code></td>\n<td>Where people open the console. With <code>https</code>, cookies are only sent encrypted</td>\n</tr>\n<tr>\n<td><code>GATEHOLD_RETENTION_DAYS</code></td>\n<td><code>30</code></td>\n<td>Days of events to keep</td>\n</tr>\n<tr>\n<td><code>GATEHOLD_SERVER_URL</code></td>\n<td>from host and port</td>\n<td>Where <code>gatehold wrap</code> finds the server</td>\n</tr>\n<tr>\n<td><code>GATEHOLD_INGEST_TOKEN</code></td>\n<td>created in the data directory</td>\n<td>Lets <code>gatehold wrap</code> submit events</td>\n</tr>\n<tr>\n<td><code>GATEHOLD_ADMIN_TOKEN</code></td>\n<td>created in the data directory</td>\n<td>Gives full access to the API</td>\n</tr>\n<tr>\n<td><code>GATEHOLD_ENCRYPTION_KEY</code></td>\n<td>kept in the system&#39;s keyring</td>\n<td>Encrypts stored credentials. At least 32 characters</td>\n</tr>\n<tr>\n<td><code>GATEHOLD_EXPORT_DIR</code></td>\n<td><code>exports</code> in the data directory</td>\n<td>Where exporters write files</td>\n</tr>\n<tr>\n<td><code>GATEHOLD_ANALYST_URL</code></td>\n<td>that of the provider</td>\n<td>Address for requests to the AI provider</td>\n</tr>\n<tr>\n<td><code>GATEHOLD_LOG_LEVEL</code></td>\n<td><code>info</code></td>\n<td><code>debug</code>, <code>info</code>, <code>warning</code> or <code>error</code></td>\n</tr>\n<tr>\n<td><code>GATEHOLD_LOG_FORMAT</code></td>\n<td><code>console</code></td>\n<td><code>console</code> or <code>json</code></td>\n</tr>\n</tbody></table></div>\n<p>The console reads <code>GATEHOLD_API_URL</code> (default <code>http://127.0.0.1:7470</code>).</p>\n<p>With Docker, write the variables into <code>.env</code> next to <code>compose.yaml</code>, then run <code>docker compose up --detach</code>.\nCompose passes on the ones that its file names: <code>GATEHOLD_INGEST_TOKEN</code>, <code>GATEHOLD_ADMIN_TOKEN</code>,\n<code>GATEHOLD_ENCRYPTION_KEY</code>, <code>GATEHOLD_ANALYST_URL</code>, <code>GATEHOLD_SERVERS</code>, <code>GATEHOLD_POLICY_ON_FAILURE</code>,\n<code>GATEHOLD_CONSOLE_URL</code> and <code>GATEHOLD_ALLOWED_HOSTS</code>. Add others to <code>deploy/docker-compose.yml</code>.</p>\n<h2 id=\"example-file\"><a href=\"#example-file\">Example file</a></h2><div class=\"code\"><pre tabindex=\"0\"><code># ~/.gatehold/config.toml\nretention_days = 90\npolicies = &quot;/etc/gatehold/policies&quot;\npolicy_on_failure = &quot;closed&quot;\n\n[servers]\ngithub = &quot;https://api.githubcopilot.com/mcp/&quot;</code></pre><button type=\"button\" data-copy>Copy</button></div><p>A misspelled name is an error, so that a setting is never ignored silently. <code>[servers]</code> has to come last,\nbecause everything after it belongs to it.</p>\n",
+    "name": "Configuration"
+   },
+   {
+    "slug": "command-line",
+    "title": "Command line",
+    "headings": [
+     {
+      "id": "gatehold-wrap",
+      "text": "gatehold wrap"
+     },
+     {
+      "id": "gatehold-status",
+      "text": "gatehold status"
+     },
+     {
+      "id": "gatehold-policy-test",
+      "text": "gatehold policy test"
+     },
+     {
+      "id": "gatehold-export",
+      "text": "gatehold export"
+     },
+     {
+      "id": "gatehold-up",
+      "text": "gatehold up"
+     }
+    ],
+    "html": "<p>Install the command with <code>uv tool install ./backend</code> or <code>pipx install ./backend</code>.</p>\n<h2 id=\"gatehold-wrap\"><a href=\"#gatehold-wrap\">gatehold wrap</a></h2><p>Runs a local MCP server behind Gatehold. Everything after <code>wrap</code> is the server&#39;s own command.</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>gatehold wrap --name files npx -y @modelcontextprotocol/server-filesystem ~/code</code></pre><button type=\"button\" data-copy>Copy</button></div><p><code>--name</code> sets the name in the console. Otherwise it is guessed from the command.</p>\n<h2 id=\"gatehold-status\"><a href=\"#gatehold-status\">gatehold status</a></h2><p>Says whether the server works, and ends with an error if not. <code>--url</code> checks another one.</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>gatehold status</code></pre><button type=\"button\" data-copy>Copy</button></div><h2 id=\"gatehold-policy-test\"><a href=\"#gatehold-policy-test\">gatehold policy test</a></h2><p>Shows what policies would have done to calls that were recorded.</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>gatehold policy test policy.yaml --days 7\ngatehold policy test policy.yaml --replay SESSION</code></pre><button type=\"button\" data-copy>Copy</button></div><h2 id=\"gatehold-export\"><a href=\"#gatehold-export\">gatehold export</a></h2><p>Writes out what is stored: <code>detections</code> (the default), <code>cases</code> or <code>messages</code>.</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>gatehold export detections --days 7 --format jsonl --output detections.jsonl</code></pre><button type=\"button\" data-copy>Copy</button></div><p><code>--format</code> is <code>jsonl</code> or <code>cef</code>. Without <code>--output</code>, the result is printed.</p>\n<h2 id=\"gatehold-up\"><a href=\"#gatehold-up\">gatehold up</a></h2><p>Runs the server without Docker. <code>--host</code> and <code>--port</code> set where it listens. For the rest, see\n<a href=\"/docs/configuration\">Configuration</a>.</p>\n",
+    "name": "Command line"
+   },
+   {
+    "slug": "api",
+    "title": "API",
+    "headings": [
+     {
+      "id": "log-in",
+      "text": "Log in"
+     },
+     {
+      "id": "activity",
+      "text": "Activity"
+     },
+     {
+      "id": "agents-servers-and-tools",
+      "text": "Agents, servers and tools"
+     },
+     {
+      "id": "detections",
+      "text": "Detections"
+     },
+     {
+      "id": "cases",
+      "text": "Cases"
+     },
+     {
+      "id": "policies",
+      "text": "Policies"
+     },
+     {
+      "id": "people",
+      "text": "People"
+     }
+    ],
+    "html": "<p>Everything that the console does goes through this API, so scripts can do the same.</p>\n<h2 id=\"log-in\"><a href=\"#log-in\">Log in</a></h2><p>Send the administrator token with each request:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>TOKEN=$(cat ~/.gatehold/data/admin.token)\ncurl -H &quot;Authorization: Bearer $TOKEN&quot; http://127.0.0.1:7470/api/servers</code></pre><button type=\"button\" data-copy>Copy</button></div><p>With Docker, read it with <code>docker compose exec gatehold cat /data/admin.token</code>. The token can do everything,\nso do not put it into scripts that others can read.</p>\n<h2 id=\"activity\"><a href=\"#activity\">Activity</a></h2><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Request</th>\n<th>Purpose</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>GET /api/overview</code></td>\n<td>The numbers of the overview</td>\n</tr>\n<tr>\n<td><code>GET /api/calls</code></td>\n<td>Tool calls with their decision and duration</td>\n</tr>\n<tr>\n<td><code>GET /api/events?decision=block</code></td>\n<td>Recorded messages, here those that were blocked</td>\n</tr>\n<tr>\n<td><code>GET /api/events/{id}</code></td>\n<td>One message with its content and detections</td>\n</tr>\n<tr>\n<td><code>GET /api/live</code></td>\n<td>Messages, detections and cases as they happen, as server-sent events</td>\n</tr>\n<tr>\n<td><code>GET /api/health</code></td>\n<td>Whether the server works. Needs no login</td>\n</tr>\n</tbody></table></div>\n<h2 id=\"agents-servers-and-tools\"><a href=\"#agents-servers-and-tools\">Agents, servers and tools</a></h2><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Request</th>\n<th>Purpose</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>GET /api/agents</code></td>\n<td>Agents</td>\n</tr>\n<tr>\n<td><code>GET /api/servers?status=unapproved</code></td>\n<td>Servers, optionally by status</td>\n</tr>\n<tr>\n<td><code>GET /api/servers/{id}</code></td>\n<td>One server with its tools, its agents and its current <code>revision</code></td>\n</tr>\n<tr>\n<td><code>PATCH /api/servers/{id}</code></td>\n<td><code>{&quot;status&quot;: &quot;approved&quot;, &quot;revision&quot;: &quot;...&quot;}</code>, or <code>blocked</code> or <code>unapproved</code></td>\n</tr>\n<tr>\n<td><code>GET /api/tools?state=changed</code></td>\n<td>Tools, most recently changed first. States: <code>new</code>, <code>approved</code>, <code>changed</code></td>\n</tr>\n<tr>\n<td><code>GET /api/tools/{id}</code></td>\n<td>One tool with all versions of its definition</td>\n</tr>\n<tr>\n<td><code>POST /api/tools/{id}/approve</code></td>\n<td><code>{&quot;desc_hash&quot;: &quot;...&quot;}</code> accepts a changed definition</td>\n</tr>\n</tbody></table></div>\n<p>The <code>revision</code> proves that you saw the current tools: if one changed while you were looking, the request is\nrefused.</p>\n<h2 id=\"detections\"><a href=\"#detections\">Detections</a></h2><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Request</th>\n<th>Purpose</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>GET /api/detections?status=open</code></td>\n<td>Detections. Also filters by <code>severity</code>, <code>class_code</code>, <code>agent_id</code> and <code>case_id</code></td>\n</tr>\n<tr>\n<td><code>GET /api/detections/{id}</code></td>\n<td>One detection with its evidence, OWASP and ATLAS references, and advice</td>\n</tr>\n<tr>\n<td><code>PATCH /api/detections/{id}</code></td>\n<td><code>{&quot;status&quot;: &quot;resolved&quot;}</code>, or <code>false_positive</code> or <code>open</code></td>\n</tr>\n<tr>\n<td><code>GET /api/detections/rules</code></td>\n<td>How often each rule was marked as a false positive here</td>\n</tr>\n</tbody></table></div>\n<h2 id=\"cases\"><a href=\"#cases\">Cases</a></h2><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Request</th>\n<th>Purpose</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>GET /api/cases</code>, <code>GET /api/cases/{id}</code></td>\n<td>Cases, optionally by <code>status</code>, <code>severity</code> or <code>assignee</code></td>\n</tr>\n<tr>\n<td><code>POST /api/cases</code></td>\n<td><code>{&quot;title&quot;: &quot;...&quot;, &quot;detection_ids&quot;: [&quot;...&quot;]}</code></td>\n</tr>\n<tr>\n<td><code>PATCH /api/cases/{id}</code></td>\n<td>Change <code>title</code>, <code>severity</code>, <code>status</code>, <code>assignee</code> or <code>summary</code></td>\n</tr>\n<tr>\n<td><code>POST /api/cases/{id}/detections</code>, <code>DELETE /api/cases/{id}/detections/{id}</code></td>\n<td>Add or remove detections</td>\n</tr>\n<tr>\n<td><code>POST /api/cases/{id}/notes</code></td>\n<td><code>{&quot;body&quot;: &quot;...&quot;}</code>. Notes cannot be changed, and secrets in them are removed</td>\n</tr>\n<tr>\n<td><code>GET /api/cases/{id}/timeline</code></td>\n<td>Messages, detections, notes and changes in order</td>\n</tr>\n<tr>\n<td><code>GET /api/cases/{id}/report</code></td>\n<td>All of it as Markdown</td>\n</tr>\n</tbody></table></div>\n<h2 id=\"policies\"><a href=\"#policies\">Policies</a></h2><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Request</th>\n<th>Purpose</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>GET /api/policies</code></td>\n<td>All policies, and whether anything is enforced</td>\n</tr>\n<tr>\n<td><code>PUT /api/policies/{name}</code></td>\n<td>Create or replace one, sent as YAML or JSON</td>\n</tr>\n<tr>\n<td><code>DELETE /api/policies/{name}</code></td>\n<td>Delete one</td>\n</tr>\n<tr>\n<td><code>POST /api/policies/test?days=7</code></td>\n<td>Try out the policies that you send, or the stored ones. Or <code>?session_id=...</code></td>\n</tr>\n</tbody></table></div>\n<p>The API refuses to let a blocking policy block before it was tested as it is, unless you add\n<code>?allow_untested=true</code>.</p>\n<h2 id=\"people\"><a href=\"#people\">People</a></h2><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Request</th>\n<th>Purpose</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>POST /api/auth/login</code>, <code>POST /api/auth/logout</code></td>\n<td>Log in with a password, and out</td>\n</tr>\n<tr>\n<td><code>POST /api/auth/passkeys/options</code>, <code>POST /api/auth/passkeys</code></td>\n<td>Add a passkey, within 15 minutes of logging in</td>\n</tr>\n<tr>\n<td><code>POST /api/auth/passkey-login/options</code>, <code>POST /api/auth/passkey-login</code></td>\n<td>Log in with a passkey</td>\n</tr>\n<tr>\n<td><code>POST /api/auth/password</code></td>\n<td>Change your password, and log out everywhere else</td>\n</tr>\n<tr>\n<td><code>GET /api/users</code>, <code>PATCH /api/users/{id}</code></td>\n<td>See accounts, change a role, switch an account off</td>\n</tr>\n<tr>\n<td><code>POST /api/users</code></td>\n<td>Invite someone. The answer has a code with which they set their password, valid for 7 days</td>\n</tr>\n<tr>\n<td><code>POST /api/users/{id}/invite</code></td>\n<td>A new code for someone who lost access. Using it removes their old password and passkeys</td>\n</tr>\n</tbody></table></div>\n<p>To create the first administrator without the console:</p>\n<div class=\"code\"><pre tabindex=\"0\"><code>curl -H 'X-Gatehold: 1' --json &quot;{\\&quot;token\\&quot;: \\&quot;$TOKEN\\&quot;, \\&quot;email\\&quot;: \\&quot;you@example.com\\&quot;, \\&quot;password\\&quot;: \\&quot;...\\&quot;}&quot; \\\n  http://127.0.0.1:7470/api/auth/setup</code></pre><button type=\"button\" data-copy>Copy</button></div><p>Requests from a browser need the header <code>X-Gatehold: 1</code>, so that other websites cannot act for someone who\nis logged in. <code>GET /api/audit/verify</code> checks the audit log.</p>\n",
+    "name": "API"
+   },
+   {
+    "slug": "threat-model",
+    "title": "Threat model",
+    "headings": [
+     {
+      "id": "what-is-worth-protecting",
+      "text": "What is worth protecting"
+     },
+     {
+      "id": "who-is-trusted",
+      "text": "Who is trusted"
+     },
+     {
+      "id": "threats-and-what-is-done-about-them",
+      "text": "Threats and what is done about them"
+     },
+     {
+      "id": "running-it-safely",
+      "text": "Running it safely"
+     }
+    ],
+    "html": "<p>Gatehold sits between AI agents and their tools, sees what passes, and can stop it. That makes it\nuseful to an attacker as well. This page says what it protects, against whom, how, and where that ends.\nChecked against the code of version 0.1.0.</p>\n<h2 id=\"what-is-worth-protecting\"><a href=\"#what-is-worth-protecting\">What is worth protecting</a></h2><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Asset</th>\n<th>Why</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>Recorded messages</td>\n<td>They show what agents read and wrote, and can hold private text</td>\n</tr>\n<tr>\n<td>Policies and approvals</td>\n<td>Whoever changes them decides what agents may do</td>\n</tr>\n<tr>\n<td>The administrator token, passwords, passkeys and logins</td>\n<td>Full or partial control of Gatehold</td>\n</tr>\n<tr>\n<td>Credentials of exporters, and the key of the AI provider</td>\n<td>Access to other systems</td>\n</tr>\n<tr>\n<td>The audit log</td>\n<td>Shows who changed what</td>\n</tr>\n<tr>\n<td>The agents&#39; own credentials</td>\n<td>They pass through on their way to remote servers</td>\n</tr>\n<tr>\n<td>The tools themselves</td>\n<td>If Gatehold fails, agents may stop working</td>\n</tr>\n</tbody></table></div>\n<h2 id=\"who-is-trusted\"><a href=\"#who-is-trusted\">Who is trusted</a></h2><ul>\n<li><strong>The server&#39;s computer and its administrator.</strong> Whoever can read and write the data directory, or\nthe process&#39;s memory, controls Gatehold.</li>\n<li><strong>People with an account,</strong> within their role.</li>\n<li><strong>Nobody else.</strong> MCP servers, what tools return, agents, the names they give themselves, and web pages\nopen in the same browser are all treated as hostile.</li>\n</ul>\n<div class=\"code\"><pre tabindex=\"0\"><code> agent ──(1)──▶ proxy or gatehold wrap ──(2)──▶ MCP server\n                        │ (3)\n browser ──(4)──▶ console ──▶ API ──▶ database, message files\n                              │ (5)\n                              └──▶ SIEM, webhook, AI provider</code></pre><button type=\"button\" data-copy>Copy</button></div><h2 id=\"threats-and-what-is-done-about-them\"><a href=\"#threats-and-what-is-done-about-them\">Threats and what is done about them</a></h2><h3 id=\"1-a-hostile-or-misled-agent\"><a href=\"#1-a-hostile-or-misled-agent\">1. A hostile or misled agent</a></h3><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Threat</th>\n<th>Measure</th>\n<th>What remains</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>Wording a call so that Gatehold and the server read it differently</td>\n<td>While anything is enforced, messages with duplicate keys, odd casing or invalid JSON are blocked</td>\n<td>Servers that read valid JSON in unusual ways</td>\n</tr>\n<tr>\n<td>Going around Gatehold</td>\n<td>None is possible from here</td>\n<td>An agent that can edit its own configuration or run commands outside MCP is not contained. Limit it on the computer itself</td>\n</tr>\n<tr>\n<td>Pretending to be another agent</td>\n<td>Names are shown as given, and the documentation warns</td>\n<td>Policies by agent name do not contain a hostile agent</td>\n</tr>\n<tr>\n<td>Flooding</td>\n<td>Sizes, conversations and queues are limited</td>\n<td>Enough traffic still slows the server down</td>\n</tr>\n</tbody></table></div>\n<h3 id=\"2-a-hostile-mcp-server-or-tool-result\"><a href=\"#2-a-hostile-mcp-server-or-tool-result\">2. A hostile MCP server or tool result</a></h3><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Threat</th>\n<th>Measure</th>\n<th>What remains</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>Instructions to the agent in a result</td>\n<td>GH-01 reports them. GH-03 and GH-05 report the actions that follow</td>\n<td><strong>Most newly worded texts are missed.</strong> Results are reported, not blocked</td>\n</tr>\n<tr>\n<td>Changing a tool after approval</td>\n<td>Every version is kept. GH-02 reports a change, and a policy can block changed tools</td>\n<td>The first version has to be read by a person</td>\n</tr>\n<tr>\n<td>Attacking whoever reads the records</td>\n<td>Recorded text is only shown as text, invisible characters are made visible, a strict content security policy applies, and line breaks and separators are escaped in exports</td>\n<td></td>\n</tr>\n<tr>\n<td>Expensive patterns</td>\n<td>Policies use RE2, which takes linear time. The amount of text examined is limited</td>\n<td>Text beyond the limit is not examined, and the call is tagged <code>scan:partial</code></td>\n</tr>\n</tbody></table></div>\n<h3 id=\"3-theft-of-what-is-stored\"><a href=\"#3-theft-of-what-is-stored\">3. Theft of what is stored</a></h3><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Threat</th>\n<th>Measure</th>\n<th>What remains</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>Secrets in records</td>\n<td>Removed in memory, before anything is written or sent</td>\n<td>Recognition needs a known format or a telling name. Other secrets are stored</td>\n</tr>\n<tr>\n<td>Reading the files</td>\n<td>The data directory and tokens are readable by their owner only</td>\n<td>Messages are not encrypted on disk. Use disk encryption</td>\n</tr>\n<tr>\n<td>Stored credentials</td>\n<td>Encrypted with AES-GCM, with a key from the environment or the system&#39;s keyring. Never shown again</td>\n<td>Whoever has both the database and the key can read them</td>\n</tr>\n<tr>\n<td>Changing the audit log</td>\n<td>Each entry holds the hash of the one before it. Every hash also goes to the server&#39;s log</td>\n<td>Someone who can write to the database can rebuild the chain. Keep the server&#39;s log elsewhere</td>\n</tr>\n</tbody></table></div>\n<h3 id=\"4-the-network-and-the-browser\"><a href=\"#4-the-network-and-the-browser\">4. The network and the browser</a></h3><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Threat</th>\n<th>Measure</th>\n<th>What remains</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>Reaching the server from elsewhere</td>\n<td>It listens on <code>127.0.0.1</code>. On any other address it uses TLS, with a certificate that it makes for itself if it has none</td>\n<td><code>GATEHOLD_ALLOW_INSECURE_BIND</code> switches that off</td>\n</tr>\n<tr>\n<td>Using the MCP address <code>/mcp/NAME</code></td>\n<td>Websites are refused by their <code>Origin</code>. The remote server still asks for the agent&#39;s credentials</td>\n<td><strong>The address has no login of its own.</strong> Anyone who can reach it can use a remote server that asks for no credentials, and can add made-up activity. Let only your agents reach it</td>\n</tr>\n<tr>\n<td>Guessing passwords</td>\n<td>Argon2id, 10 tries per 15 minutes and account, and passkeys</td>\n<td>Anyone can use up the tries of an account whose address they know. Passkeys still work then</td>\n</tr>\n<tr>\n<td>Other websites acting for someone who is logged in</td>\n<td><code>SameSite=Strict</code> cookies, a required header, and checked <code>Host</code> and <code>Origin</code></td>\n<td></td>\n</tr>\n<tr>\n<td>Clickjacking and injected scripts</td>\n<td>No framing, and scripts only with a nonce</td>\n<td></td>\n</tr>\n<tr>\n<td>Doing more than one&#39;s role allows</td>\n<td>Checked on the server for every request, and tested for every address and role</td>\n<td></td>\n</tr>\n</tbody></table></div>\n<h3 id=\"5-what-leaves-gatehold\"><a href=\"#5-what-leaves-gatehold\">5. What leaves Gatehold</a></h3><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Threat</th>\n<th>Measure</th>\n<th>What remains</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>Telemetry</td>\n<td>There is none</td>\n<td></td>\n</tr>\n<tr>\n<td>Sending credentials elsewhere</td>\n<td>Changing the destination of an exporter, or weakening its protection, requires entering them again</td>\n<td>An administrator can send data wherever the server can reach</td>\n</tr>\n<tr>\n<td>Forged webhooks</td>\n<td>A signature with a time, if you set a secret</td>\n<td>The receiver has to check it</td>\n</tr>\n<tr>\n<td>Private text sent to an AI provider</td>\n<td>Off without a key. The whole request is shown first, content is left out unless allowed, and sending is recorded</td>\n<td>What you send is subject to the provider&#39;s terms</td>\n</tr>\n<tr>\n<td>Recorded text that misleads the model</td>\n<td>It is marked as evidence, and answers decide nothing. Questions become a search from a fixed list of fields</td>\n<td>A summary can be wrong</td>\n</tr>\n</tbody></table></div>\n<h3 id=\"6-gatehold-failing\"><a href=\"#6-gatehold-failing\">6. Gatehold failing</a></h3><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Threat</th>\n<th>Measure</th>\n<th>What remains</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>Policies cannot be checked</td>\n<td>Calls are refused if any policy was enforced, and go through otherwise. <code>GATEHOLD_POLICY_ON_FAILURE</code> changes that. Wrappers keep the last policies on disk</td>\n<td>A wrapper that never reached the server has no policies</td>\n</tr>\n<tr>\n<td>The server is down</td>\n<td>Wrappers keep working, and deliver later what they saved</td>\n<td>Remote servers cannot be reached through it</td>\n</tr>\n<tr>\n<td>Losing exports</td>\n<td>They wait in a queue that survives restarts, and the console counts what was given up</td>\n<td>Syslog gives no receipts</td>\n</tr>\n</tbody></table></div>\n<h3 id=\"7-the-software-itself\"><a href=\"#7-the-software-itself\">7. The software itself</a></h3><div class=\"scroll\" tabindex=\"0\"><table>\n<thead>\n<tr>\n<th>Threat</th>\n<th>Measure</th>\n<th>What remains</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>A compromised dependency</td>\n<td>Exact versions with hashes are locked for Python and JavaScript. Base images and build steps are pinned by hash, and CI looks for known vulnerabilities</td>\n<td>A compromised version can be locked too</td>\n</tr>\n<tr>\n<td>A tampered release</td>\n<td>Images are signed and come with their contents and origin. See <a href=\"/docs/releases\">Check a release</a></td>\n<td>You have to check the signature</td>\n</tr>\n<tr>\n<td>A container that is taken over</td>\n<td>It runs without root, with a read-only file system and no capabilities</td>\n<td>The data volume is writable</td>\n</tr>\n</tbody></table></div>\n<h2 id=\"running-it-safely\"><a href=\"#running-it-safely\">Running it safely</a></h2><ol>\n<li>Keep both ports on loopback, or let only your agents and people reach them.</li>\n<li>For a team, use a certificate that your computers trust. See <a href=\"/docs/team\">For a team</a>.</li>\n<li>Log in with passkeys. Keep the administrator token for emergencies.</li>\n<li>Set <code>GATEHOLD_ENCRYPTION_KEY</code> to a random value, and keep a copy apart from backups of the data.</li>\n<li>Encrypt the disk, and choose how long messages are kept with <code>GATEHOLD_RETENTION_DAYS</code>.</li>\n<li>Send the server&#39;s log to another computer.</li>\n<li>Block dangerous actions and destinations with policies. Do not count on GH-01 to notice every\ninjected text.</li>\n</ol>\n",
+    "name": "Threat model"
+   }
+  ]
+ }
+]

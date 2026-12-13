@@ -32,6 +32,7 @@ export default function Login() {
 
   const enter = () => {
     client.clear();
+    localStorage.setItem("gatehold.known", "yes");
     router.replace(safe(next));
   };
   const passkey = useAction<void, Me>(passkeyLogin, { done: enter });

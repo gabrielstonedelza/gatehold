@@ -26,7 +26,7 @@ export default defineConfig({
       stderr: "ignore",
     },
     {
-      command: "rm -rf .next/standalone/.next/static && cp -R .next/static .next/standalone/.next/static && node .next/standalone/server.js",
+      command: "rm -rf .next/standalone/.next/static .next/standalone/public && cp -R .next/static .next/standalone/.next/static && cp -R public .next/standalone/public && node .next/standalone/server.js",
       url: `${CONSOLE}/login`,
       env: { PORT: "7571", HOSTNAME: "127.0.0.1", GATEHOLD_API_URL: API },
     },

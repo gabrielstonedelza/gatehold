@@ -36,7 +36,7 @@ export function Button({
     <Element
       type={asChild ? undefined : type}
       className={cn(
-        "inline-flex shrink-0 items-center justify-center rounded-control whitespace-nowrap transition-colors",
+        "inline-flex shrink-0 items-center justify-center rounded-control whitespace-nowrap transition active:scale-[0.97]",
         "disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:shrink-0",
         VARIANTS[variant],
         SIZES[size],

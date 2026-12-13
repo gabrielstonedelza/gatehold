@@ -28,11 +28,26 @@ markdown_extensions:
 validation:
   links: { anchors: warn, not_found: warn }
 nav:
-  - Overview: index.md
-  - Get started: start.md
-  - Connect agents: connect.md
-  - Policies: policies.md
-  - Detections: detections.md
-  - For a team: team.md
-  - Threat model: threat-model.md
-  - Check a release: releases.md
+  - Begin:
+      - Overview: index.md
+      - Get started: start.md
+      - Your first week: first-week.md
+      - The console: console.md
+      - How it works: how-it-works.md
+  - Use:
+      - Connect agents: connect.md
+      - Policies: policies.md
+      - Detections: detections.md
+      - Send to other systems: integrations.md
+      - AI analyst: analyst.md
+      - People and access: people.md
+  - Run:
+      - Run and maintain: operate.md
+      - For a team: team.md
+      - Troubleshooting: troubleshooting.md
+      - Check a release: releases.md
+  - Reference:
+      - Configuration: configuration.md
+      - Command line: command-line.md
+      - API: api.md
+      - Threat model: threat-model.md
