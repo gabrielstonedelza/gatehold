@@ -1,0 +1,23 @@
+import {
+  Activity,
+  Boxes,
+  FolderKanban,
+  LayoutDashboard,
+  type LucideIcon,
+  Plug,
+  ScrollText,
+  Settings,
+  ShieldAlert,
+} from "lucide-react";
+
+/** ``key`` is pressed after g. */
+export const PAGES: { href: string; name: string; icon: LucideIcon; key: string }[] = [
+  { href: "/", name: "Overview", icon: LayoutDashboard, key: "o" },
+  { href: "/activity", name: "Live activity", icon: Activity, key: "a" },
+  { href: "/detections", name: "Detections", icon: ShieldAlert, key: "d" },
+  { href: "/cases", name: "Cases", icon: FolderKanban, key: "c" },
+  { href: "/inventory", name: "Inventory", icon: Boxes, key: "i" },
+  { href: "/policies", name: "Policies", icon: ScrollText, key: "p" },
+  { href: "/integrations", name: "Integrations", icon: Plug, key: "n" },
+  { href: "/settings", name: "Settings", icon: Settings, key: "s" },
+];

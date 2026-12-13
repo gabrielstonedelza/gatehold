@@ -20,6 +20,7 @@ from gatehold.api import (
     ingest,
     inventory,
     live,
+    overview,
     policies,
 )
 from gatehold.api.limits import ApiLimits
@@ -106,6 +107,8 @@ def create_app(settings: Settings) -> FastAPI:
         cases.router,
         policies.router,
         events.router,
+        events.calls,
+        overview.router,
         live.router,
     ):
         app.include_router(router, prefix="/api")

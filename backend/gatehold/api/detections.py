@@ -1,9 +1,10 @@
 """Detection endpoints."""
 
 from datetime import datetime, timedelta
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Request, status
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, HTTPException, Query, Request, status
+from pydantic import AwareDatetime, BaseModel, ConfigDict
 from sqlmodel import case, col, func, select
 
 from gatehold.api.auth import Analyst, Viewer
@@ -79,10 +80,13 @@ def list_detections(
     _: Viewer,
     db: Db,
     status: DetectionStatus | None = None,
-    severity: Severity | None = None,
+    severity: Annotated[list[Severity] | None, Query()] = None,
     class_code: str | None = None,
     agent_id: str | None = None,
     case_id: str | None = None,
+    rule: str | None = None,
+    since: AwareDatetime | None = None,
+    until: AwareDatetime | None = None,
     limit: Limit = 100,
     offset: Offset = 0,
 ) -> list[DetectionView]:
@@ -90,13 +94,19 @@ def list_detections(
     query = select(Detection).order_by(col(Detection.updated_at).desc(), Detection.id)
     for column, wanted in (
         (Detection.status, status),
-        (Detection.severity, severity),
         (Detection.class_code, class_code),
         (Detection.agent_id, agent_id),
         (Detection.case_id, case_id),
+        (Detection.rule, rule),
     ):
         if wanted is not None:
             query = query.where(col(column) == wanted)
+    if since:
+        query = query.where(col(Detection.ts) >= since)
+    if until:
+        query = query.where(col(Detection.ts) < until)
+    if severity:
+        query = query.where(col(Detection.severity).in_(severity))
     return [DetectionView.model_validate(row) for row in db.exec(query.limit(limit).offset(offset))]
 
 

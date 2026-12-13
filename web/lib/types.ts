@@ -1,0 +1,230 @@
+/** What the server's API sends. Times are ISO 8601. */
+
+export const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
+export type Severity = (typeof SEVERITIES)[number];
+export type Confidence = "high" | "medium" | "low";
+export type Decision = "allow" | "alert" | "block";
+export type Mode = "monitor" | "enforce";
+export type Role = "viewer" | "analyst" | "admin";
+export type ServerStatus = "approved" | "unapproved" | "blocked";
+export type ToolState = "new" | "approved" | "changed";
+export type DetectionStatus = "open" | "false_positive" | "resolved";
+export const CASE_STATUSES = [
+  "new",
+  "triage",
+  "investigating",
+  "contained",
+  "resolved",
+  "closed",
+] as const;
+export type CaseStatus = (typeof CASE_STATUSES)[number];
+
+export type AuthState = { setup_needed: boolean; passkeys_possible: boolean };
+export type Me = { id: string | null; email: string | null; role: Role; has_password: boolean };
+export type Passkey = { id: string; name: string; created_at: string; used_at: string | null };
+export type User = {
+  id: string;
+  email: string;
+  role: Role;
+  active: boolean;
+  created_at: string;
+  invite_expires: string | null;
+};
+export type Invited = { user: User; invite_code: string };
+
+export type Agent = {
+  id: string;
+  name: string;
+  client_type: string;
+  host: string;
+  first_seen: string;
+  last_seen: string;
+};
+export type Server = {
+  id: string;
+  name: string;
+  transport: "stdio" | "http";
+  command_or_url: string;
+  status: ServerStatus;
+  first_seen: string;
+  last_seen: string;
+};
+export type Tool = {
+  id: string;
+  server_id: string;
+  name: string;
+  description: string;
+  desc_hash: string;
+  version: number;
+  state: ToolState;
+  first_seen: string;
+  changed_at: string;
+  last_seen: string;
+};
+export type ToolVersion = {
+  version: number;
+  desc_hash: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  other: Record<string, unknown>;
+  seen_at: string;
+};
+export type ServerDetail = Server & { revision: string; agents: Agent[]; tools: Tool[] };
+export type ToolDetail = Tool & {
+  approved_hash: string | null;
+  agents: Agent[];
+  versions: ToolVersion[];
+};
+
+export type McpEvent = {
+  id: string;
+  ts: string;
+  session_id: string;
+  agent_id: string;
+  server_id: string;
+  tool_name: string | null;
+  direction: "request" | "response";
+  method: string;
+  bytes_in: number;
+  bytes_out: number;
+  latency_ms: number | null;
+  policy_decision: Decision;
+  sensitivity_tags: string[];
+};
+export type FullEvent = McpEvent & { args_redacted: string | null; result_redacted: string | null };
+export type Call = McpEvent & {
+  answer: Pick<McpEvent, "ts" | "latency_ms" | "bytes_in" | "sensitivity_tags"> | null;
+  /** Set here, not by the server: it arrived while the page was open. */
+  arrived?: boolean;
+};
+export type EventDetail = { event: FullEvent; answer: FullEvent | null; detections: Detection[] };
+
+export type Detection = {
+  id: string;
+  ts: string;
+  updated_at: string;
+  occurrences: number;
+  class_code: string;
+  rule: string;
+  severity: Severity;
+  confidence: Confidence;
+  title: string;
+  status: DetectionStatus;
+  agent_id: string | null;
+  server_id: string | null;
+  session_id: string | null;
+  tool_name: string | null;
+  case_id: string | null;
+};
+export type DetectionDetail = Detection & {
+  class_name: string;
+  explanation: string;
+  excerpt: string;
+  atlas_ids: string[];
+  owasp_ids: string[];
+  recommended_action: string;
+  evidence_event_ids: string[];
+  evidence: FullEvent[];
+};
+
+export type Person = { id: string; email: string };
+export type Case = {
+  id: string;
+  title: string;
+  severity: Severity;
+  status: CaseStatus;
+  assignee: Person | null;
+  created_at: string;
+  updated_at: string;
+  detections: number;
+};
+export type Note = { id: string; author: string; body: string; created_at: string };
+export type CaseDetail = Case & {
+  summary: string;
+  ai_summary: string | null;
+  detection_list: Detection[];
+  notes: Note[];
+};
+export type Moment = {
+  ts: string;
+  kind: "opened" | "detection" | "event" | "note" | "change";
+  actor: string | null;
+  data: Record<string, unknown>;
+};
+
+export type Policy = {
+  name: string;
+  enabled: boolean;
+  mode: Mode;
+  scope: Record<string, unknown>;
+  conditions: Record<string, unknown>;
+  action: Decision;
+  message: string;
+};
+export type PolicyView = { policy: Policy; from_file: boolean; tested: boolean };
+export type PolicyList = { mode: Mode; problem?: string; policies: PolicyView[] };
+export type TestResult = {
+  calls: number;
+  blocked: number;
+  alerted: number;
+  not_checked: number;
+  truncated: boolean;
+  policies: { policy: string; decided: number }[];
+  samples: {
+    event_id: string;
+    ts: string;
+    agent: string;
+    server: string;
+    tool: string;
+    arguments: string;
+    policy: string;
+  }[];
+};
+
+export type Overview = {
+  since: string;
+  mode: Mode;
+  open_detections: Record<Severity, number>;
+  active_agents: number;
+  calls: number;
+  blocked: number;
+  days: { day: string; severities: Record<Severity, number> }[];
+  attention: Detection[];
+  agents: { id: string; name: string; calls: number; blocked: number }[];
+  changes: {
+    kind: "tool_changed" | "server_unapproved";
+    id: string;
+    name: string;
+    server: string;
+    ts: string;
+  }[];
+};
+export type Found = {
+  kind: "agent" | "server" | "tool" | "detection" | "case";
+  id: string;
+  title: string;
+  about: string;
+};
+export type ServerSettings = {
+  version: string;
+  retention_days: number;
+  policies_path: string | null;
+  policy_on_failure: string;
+  console_url: string;
+  remote_servers: string[];
+};
+export type AuditEntry = {
+  id: number;
+  ts: string;
+  actor: string;
+  action: string;
+  target: string;
+  detail: Record<string, unknown>;
+  hash: string;
+};
+export type Verification = {
+  ok: boolean;
+  entries: number;
+  broken_at: number | null;
+  last_hash: string;
+};

@@ -38,7 +38,8 @@ class ApiLimits:
         async def marked(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
-                headers["Cache-Control"] = "no-store"
+                # Compressing a stream on the way would hold it back.
+                headers["Cache-Control"] = "no-store, no-transform"
                 headers["X-Content-Type-Options"] = "nosniff"
             await send(message)
 

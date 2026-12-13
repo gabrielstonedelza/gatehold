@@ -13,6 +13,11 @@ def new_id() -> str:
     return uuid4().hex
 
 
+def answer_id(event_id: str) -> str:
+    """The id of the event with the answer to a request. It is how the two are found together."""
+    return f"{event_id}.r"
+
+
 class Direction(StrEnum):
     """Whether the message asks something (requests and notifications) or answers a request.
     Either side can ask: a server may, for example, send ``sampling/createMessage``."""

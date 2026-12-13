@@ -5,10 +5,9 @@ See what your AI agents do. Stop what they shouldn't.
 Gatehold is a self-hosted security monitor for AI agent tool activity (MCP servers and tool
 calls). [GATEHOLD_SPEC.md](GATEHOLD_SPEC.md) is the full specification and build plan.
 
-**Status:** Phase 6 (Cases & API). Gatehold relays and records MCP traffic, keeps an inventory of
-agents, servers and tools, reports threats, blocks what your policies forbid, and lets people work on
-cases through its API. It blocks nothing until you tell it to. The console does not yet show any of
-this.
+**Status:** Phase 7 (Web console). Gatehold relays and records MCP traffic, keeps an inventory of
+agents, servers and tools, reports threats, blocks what your policies forbid, and has a console in which
+people work on cases. It blocks nothing until you tell it to.
 
 ## Run
 
@@ -16,11 +15,33 @@ this.
 docker compose up --build
 ```
 
-- API health: http://127.0.0.1:7470/api/health
-- Console: http://localhost:7471
+Then open the console at http://localhost:7471. It leads you through creating the first administrator,
+adding a passkey, and connecting your first MCP server. For that it asks for the administrator token:
+
+```bash
+docker compose exec gatehold cat /data/admin.token
+```
+
+That file is missing if you set `GATEHOLD_ADMIN_TOKEN`, because then that is the token.
+
+The API is at http://127.0.0.1:7470, for example `/api/health`.
 
 Both ports are published on loopback only. To let others in, put TLS in front, and set
 `GATEHOLD_CONSOLE_URL` and `GATEHOLD_ALLOWED_HOSTS` to match.
+
+## Console
+
+| Key | |
+|---|---|
+| `⌘K`, `Ctrl+K` or `/` | Search, and run commands |
+| `g` then `o` `a` `d` `c` `i` `p` `n` `s` | Overview, activity, detections, cases, inventory, policies, integrations, settings |
+| `j` `k` `Enter` | Go through a list, and open a row |
+| `x` | Select a row |
+| `e` | Escalate a detection to a case |
+| `p` | Pause live activity |
+
+The console only passes requests on to the API, and what the API refuses, the console cannot do either.
+Open it at the address in `GATEHOLD_CONSOLE_URL`, because passkeys work nowhere else.
 
 ## Put an agent behind Gatehold
 
@@ -266,9 +287,13 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pyt
 ```bash
 cd web
 npm ci
-npm run dev              # console on 127.0.0.1:7471
+npm run dev              # console on http://localhost:7471
 npm run lint && npm run typecheck && npm run build
+npm test                 # in a browser, against a server of its own. Needs Chrome, and the build
 ```
+
+To fill a running server with made-up activity, run `uv run python -m tests.demo` in `backend`. It uses
+the same settings as `gatehold wrap`.
 
 ## Configure
 

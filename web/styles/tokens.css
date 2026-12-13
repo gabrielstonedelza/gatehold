@@ -8,7 +8,8 @@
   --border-strong: #2b3646;
   --text-primary: #e6ebf2;
   --text-secondary: #a3aebd;
-  --text-muted: #6b7686;
+  /* The spec has #6b7686, which at 3.4 to 4.2:1 misses the contrast that it also asks for. */
+  --text-muted: #8793a5;
   --accent: #7b7cff;
   --accent-hover: #9394ff;
   --accent-subtle: rgba(123, 124, 255, 0.12);
@@ -21,4 +22,16 @@
   --severity-medium: #e8c25a;
   --severity-low: #6fa8dc;
   --severity-info: #8c97a8;
+  /* The spec has 0.14, with which critical and info miss 4.5:1 on a row under the mouse. */
+  --severity-critical-chip: rgba(255, 92, 108, 0.1);
+  --severity-high-chip: rgba(255, 148, 71, 0.1);
+  --severity-medium-chip: rgba(232, 194, 90, 0.1);
+  --severity-low-chip: rgba(111, 168, 220, 0.1);
+  --severity-info-chip: rgba(140, 151, 168, 0.1);
+
+  --decision-allow: #3dbe8b;
+  --decision-alert: #e8c25a;
+  --decision-block: #ff5c6c;
+
+  --shadow-overlay: 0 8px 32px rgba(0, 0, 0, 0.45);
 }

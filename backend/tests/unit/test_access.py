@@ -69,6 +69,11 @@ ACCESS: dict[str, str] = {
     "GET /api/events": VIEWER,
     "GET /api/events/{event_id}": VIEWER,
     "GET /api/live": VIEWER,
+    "GET /api/calls": VIEWER,
+    "GET /api/overview": VIEWER,
+    "GET /api/search": VIEWER,
+    "GET /api/settings": ADMIN,
+    "POST /api/policies/validate": VIEWER,
 }
 ENDLESS = "GET /api/live"  # only tried by those who are refused. Others: see the integration tests
 
@@ -170,5 +175,5 @@ def test_large_bodies_are_refused_before_they_are_read(client: TestClient) -> No
 
 def test_answers_are_not_cached(client: TestClient) -> None:
     response = client.get("/api/agents")
-    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["cache-control"] == "no-store, no-transform"
     assert response.headers["x-content-type-options"] == "nosniff"

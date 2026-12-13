@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import duckdb
 
-from gatehold.events import Decision, Direction, Event, new_id
+from gatehold.events import Decision, Direction, Event, answer_id, new_id
 
 _COLUMNS = {
     "id": "VARCHAR",
@@ -177,6 +177,44 @@ class EventStore:
                         [files, *(v for _, values in tests for v in values), limit - len(found)],
                     ).fetchall()
                     found += [(i, ts.replace(tzinfo=UTC), agent) for i, ts, agent in rows]
+        return found
+
+    def count_calls(self, since: datetime) -> dict[tuple[str, Decision], int]:
+        """Tool calls by agent and by what was decided about them."""
+        counts: dict[tuple[str, Decision], int] = {}
+        first = since.astimezone(UTC)
+        with self._lock, _connect() as db:
+            files = [
+                str(path)
+                for day in self._root.glob("date=*")
+                if day.name.removeprefix("date=") >= first.date().isoformat()
+                for path in day.glob("agent=*/*.parquet")
+            ]
+            if not files:
+                return counts
+            rows = db.execute(
+                "SELECT agent_id, policy_decision, count(DISTINCT id) "
+                "FROM read_parquet(?, hive_partitioning = false) "
+                "WHERE ts >= ? AND method = 'tools/call' AND direction = 'request' "
+                "GROUP BY ALL",
+                [files, first.replace(tzinfo=None)],
+            ).fetchall()
+        for agent_id, decision, number in rows:
+            counts[agent_id, Decision(decision)] = number
+        return counts
+
+    def answers(self, requests: Sequence[Event]) -> dict[str, Event]:
+        """The answers to requests, as far as there are any, by the id of the request."""
+        by_agent: dict[str, list[Event]] = {}
+        for request in requests:
+            by_agent.setdefault(request.agent_id, []).append(request)
+        found: dict[str, Event] = {}
+        for agent_id, mine in by_agent.items():
+            wanted = {answer_id(request.id): request.id for request in mine}
+            first = min(request.ts for request in mine)
+            last = max(request.ts for request in mine) + timedelta(hours=1)
+            for event in self.find(list(wanted), agent_id, first, last):
+                found[wanted[event.id]] = event
         return found
 
     def load(self, found: Sequence[tuple[str, datetime, str]]) -> list[Event]:

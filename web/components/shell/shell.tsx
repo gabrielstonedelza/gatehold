@@ -1,0 +1,101 @@
+"use client";
+
+import { CircleAlert } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+
+import { Loading, Problem } from "@/components/layout";
+import { ApiError, useApi } from "@/lib/api";
+import { useKeys } from "@/lib/keys";
+import { LiveProvider } from "@/lib/live";
+import { MeProvider } from "@/lib/me";
+import type { Me, PolicyList } from "@/lib/types";
+
+import { PAGES } from "./nav";
+import { Palette } from "./palette";
+import { Sidebar } from "./sidebar";
+import { Topbar } from "./topbar";
+
+const CHORD_MS = 1500;
+
+/** Everything around the pages for people who are logged in. */
+export function Shell({ children }: { children: ReactNode }) {
+  const me = useApi<Me>("auth/me");
+  if (!me.data) {
+    // Without a login, the query has already led to the login page.
+    const waiting = !me.error || (me.error instanceof ApiError && me.error.status === 401);
+    return (
+      <main className="mx-auto max-w-md pt-40">
+        {waiting ? <Loading /> : <Problem error={me.error} retry={() => void me.refetch()} />}
+      </main>
+    );
+  }
+  return (
+    <MeProvider me={me.data}>
+      <LiveProvider>
+        <Frame>{children}</Frame>
+      </LiveProvider>
+    </MeProvider>
+  );
+}
+
+function Frame({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const [searching, setSearching] = useState(false);
+  const chord = useRef(0);
+
+  useEffect(() => {
+    const listen = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        setSearching((open) => !open);
+      }
+    };
+    document.addEventListener("keydown", listen);
+    return () => document.removeEventListener("keydown", listen);
+  }, []);
+
+  useKeys((key) => {
+    if (Date.now() - chord.current < CHORD_MS) {
+      chord.current = 0;
+      const page = PAGES.find((one) => one.key === key);
+      if (page) router.push(page.href);
+      return page !== undefined;
+    }
+    if (key === "g") chord.current = Date.now();
+    if (key === "/") setSearching(true);
+    return key === "/" || key === "g";
+  });
+
+  return (
+    <div className="flex min-h-dvh">
+      <a
+        href="#content"
+        className="sr-only z-60 rounded-control bg-accent px-3 py-2 text-base-bg focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
+      >
+        Skip to content
+      </a>
+      <Sidebar />
+      <div className="min-w-0 flex-1">
+        <Topbar onSearch={() => setSearching(true)} />
+        <PolicyProblem />
+        <main id="content" tabIndex={-1} className="outline-none">{children}</main>
+      </div>
+      <Palette open={searching} onClose={() => setSearching(false)} />
+    </div>
+  );
+}
+
+/** Loud on purpose: what the policy files say is not what is in force. */
+function PolicyProblem() {
+  const problem = useApi<PolicyList>("policies", { refresh: 30_000 }).data?.problem;
+  if (!problem) return null;
+  return (
+    <div role="alert" className="flex items-start gap-3 border-b border-strong bg-elevated px-6 py-3 text-primary">
+      <CircleAlert size={18} strokeWidth={1.75} className="mt-px shrink-0 text-info" />
+      <p className="min-w-0 break-words">
+        The policy files have a problem, so the last version that worked is still in force. {problem}
+      </p>
+    </div>
+  );
+}

@@ -1,0 +1,127 @@
+import {
+  Ban,
+  Bell,
+  CircleAlert,
+  CircleCheck,
+  CircleDashed,
+  CircleDot,
+  CircleHelp,
+  CircleX,
+  Info,
+  type LucideIcon,
+  OctagonAlert,
+  RefreshCw,
+  ShieldCheck,
+  Siren,
+  TriangleAlert,
+} from "lucide-react";
+import type { ReactNode } from "react";
+
+import { cn } from "@/lib/cn";
+import { words } from "@/lib/format";
+import type {
+  CaseStatus,
+  Decision,
+  DetectionStatus,
+  Mode,
+  ServerStatus,
+  Severity,
+  ToolState,
+} from "@/lib/types";
+
+const CHIP =
+  "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap";
+const PLAIN = "border border-strong text-secondary";
+
+function Chip({ icon: Icon, className, children }: { icon: LucideIcon; className: string; children: ReactNode }) {
+  return (
+    <span className={cn(CHIP, className)}>
+      <Icon size={14} strokeWidth={1.75} aria-hidden />
+      {children}
+    </span>
+  );
+}
+
+const SEVERITY: Record<Severity, [LucideIcon, string]> = {
+  critical: [Siren, "bg-severity-critical-chip text-severity-critical"],
+  high: [OctagonAlert, "bg-severity-high-chip text-severity-high"],
+  medium: [TriangleAlert, "bg-severity-medium-chip text-severity-medium"],
+  low: [CircleAlert, "bg-severity-low-chip text-severity-low"],
+  info: [Info, "bg-severity-info-chip text-severity-info"],
+};
+
+export function SeverityChip({ severity }: { severity: Severity }) {
+  const [icon, className] = SEVERITY[severity];
+  return <Chip icon={icon} className={className}>{words(severity)}</Chip>;
+}
+
+const DECISION: Record<Decision, [LucideIcon, string, string]> = {
+  allow: [CircleCheck, "text-decision-allow", "Allowed"],
+  alert: [Bell, "text-decision-alert", "Alert"],
+  block: [Ban, "text-decision-block", "Blocked"],
+};
+
+export function DecisionChip({ decision }: { decision: Decision }) {
+  const [icon, className, text] = DECISION[decision];
+  return <Chip icon={icon} className={cn("border border-strong", className)}>{text}</Chip>;
+}
+
+type Status = DetectionStatus | CaseStatus | ServerStatus | ToolState;
+const STATUS: Record<Status, [LucideIcon, string?]> = {
+  open: [CircleDot],
+  false_positive: [CircleX],
+  resolved: [CircleCheck, "text-success"],
+  new: [CircleDashed],
+  triage: [CircleHelp],
+  investigating: [CircleDot],
+  contained: [ShieldCheck],
+  closed: [CircleCheck],
+  approved: [ShieldCheck, "text-success"],
+  unapproved: [CircleHelp],
+  blocked: [Ban, "text-decision-block"],
+  changed: [RefreshCw],
+};
+
+export function StatusChip({ status }: { status: Status }) {
+  const [icon, className] = STATUS[status];
+  return <Chip icon={icon} className={cn(PLAIN, className)}>{words(status)}</Chip>;
+}
+
+export function ModeChip({ mode }: { mode: Mode }) {
+  return (
+    <span
+      className={cn(
+        CHIP,
+        "font-mono tracking-wide",
+        mode === "enforce" ? "bg-accent text-base-bg" : "border border-strong text-secondary",
+      )}
+    >
+      {mode.toUpperCase()}
+    </span>
+  );
+}
+
+/** Framework ids, sensitivity tags and the like. */
+export function Tag({ children }: { children: ReactNode }) {
+  return (
+    <span className="inline-block max-w-full truncate rounded-control border border-subtle bg-base px-1.5 py-0.5 align-middle font-mono text-xs text-secondary">
+      {children}
+    </span>
+  );
+}
+
+export function Tags({ tags, most }: { tags: string[]; most?: number }) {
+  const shown = tags.slice(0, most);
+  return (
+    <span className="flex min-w-0 flex-wrap gap-1">
+      {shown.map((tag) => (
+        <Tag key={tag}>{tag}</Tag>
+      ))}
+      {tags.length > shown.length && (
+        <span className="text-xs text-muted" title={tags.slice(most).join(", ")}>
+          +{tags.length - shown.length}
+        </span>
+      )}
+    </span>
+  );
+}

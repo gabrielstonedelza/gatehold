@@ -87,6 +87,12 @@ def list_policies(_: Viewer, policies: Stored) -> PolicyList:
     )
 
 
+@router.post("/validate", response_model_exclude_none=True)
+def validate(_: Viewer, given: Given) -> list[Policy]:
+    """Check policies without storing or testing them."""
+    return given
+
+
 @router.post("/test")
 async def try_policies(
     principal: Analyst,

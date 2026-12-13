@@ -28,6 +28,7 @@ from gatehold.events import (
     ToolDefinition,
     ToolList,
     Transport,
+    answer_id,
     new_id,
 )
 from gatehold.proxy.redact import Redactor, to_text
@@ -84,6 +85,7 @@ class Message:
 
 @dataclass
 class _Pending:
+    event_id: str
     method: str
     tool_name: str | None
     clock: float
@@ -198,7 +200,7 @@ class Conversation:
             if "id" in item and ruling.decision is not Decision.BLOCK:
                 sources = [tag for tag in analysis.tags if tag.startswith("source:")]
                 self._pending[self._key(message.from_agent, item)] = _Pending(
-                    method, tool, message.clock, sources
+                    event_id, method, tool, message.clock, sources
                 )
                 if len(self._pending) > _MAX_PENDING:
                     self._pending.popitem(last=False)
@@ -216,6 +218,8 @@ class Conversation:
         if "result" not in item and "error" not in item:
             raise TypeError("not a JSON-RPC message")
         request = self._pending.pop(self._key(not message.from_agent, item), None)
+        if request:
+            event_id = answer_id(request.event_id)
         body = {key: item[key] for key in ("result", "error") if key in item}
         if request and request.method == "tools/list" and not message.from_agent:
             tools = _tools(item.get("result"))
