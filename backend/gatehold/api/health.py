@@ -1,0 +1,50 @@
+"""Health endpoint. Unauthenticated, so it reports states only and never error details."""
+
+from collections.abc import Callable
+from typing import Literal
+
+import structlog
+from fastapi import APIRouter, Request, Response, status
+from pydantic import BaseModel
+from sqlalchemy import text
+
+from gatehold import __version__
+from gatehold.store.store import Store
+
+router = APIRouter()
+log = structlog.get_logger(__name__)
+
+State = Literal["ok", "error"]
+
+
+class Health(BaseModel):
+    status: State
+    version: str
+    components: dict[str, State]
+
+
+def _probe(name: str, check: Callable[[], object]) -> State:
+    try:
+        check()
+    except Exception:
+        log.exception("health_check_failed", component=name)
+        return "error"
+    return "ok"
+
+
+@router.get("/health", responses={503: {"model": Health}})
+def health(request: Request, response: Response) -> Health:
+    store: Store = request.app.state.store
+
+    def database() -> None:
+        with store.database.connect() as connection:
+            connection.execute(text("SELECT 1 FROM alembic_version"))
+
+    components = {
+        "database": _probe("database", database),
+        "events": _probe("events", store.events.check),
+    }
+    healthy = all(state == "ok" for state in components.values())
+    if not healthy:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    return Health(status="ok" if healthy else "error", version=__version__, components=components)

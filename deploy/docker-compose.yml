@@ -1,0 +1,38 @@
+name: gatehold
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: [/tmp]
+
+services:
+  gatehold:
+    <<: *hardening
+    build:
+      context: ../backend
+      dockerfile: ../deploy/backend.Dockerfile
+    environment:
+      # Inside the container Gatehold has to listen on all interfaces. Access is limited by
+      # publishing the port on loopback only, below.
+      GATEHOLD_HOST: 0.0.0.0
+      GATEHOLD_ALLOW_INSECURE_BIND: "true"
+      GATEHOLD_ALLOWED_HOSTS: '["localhost", "127.0.0.1", "gatehold"]'
+    ports: ["127.0.0.1:7470:7470"]
+    volumes: ["data:/data"]
+
+  web:
+    <<: *hardening
+    build:
+      context: ../web
+      dockerfile: ../deploy/web.Dockerfile
+    environment:
+      GATEHOLD_API_URL: http://gatehold:7470
+    ports: ["127.0.0.1:7471:7471"]
+    depends_on:
+      gatehold:
+        condition: service_healthy
+
+volumes:
+  data:

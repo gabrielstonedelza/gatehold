@@ -1,0 +1,24 @@
+/* "Nightwatch" colour tokens, spec section 12.2. The console uses these and no other colours. */
+:root {
+  --bg-base: #0a0d12;
+  --bg-surface: #10151c;
+  --bg-elevated: #161d27;
+  --bg-hover: #1c2431;
+  --border-subtle: #1f2835;
+  --border-strong: #2b3646;
+  --text-primary: #e6ebf2;
+  --text-secondary: #a3aebd;
+  --text-muted: #6b7686;
+  --accent: #7b7cff;
+  --accent-hover: #9394ff;
+  --accent-subtle: rgba(123, 124, 255, 0.12);
+  --success: #3dbe8b;
+  --info: #5aa7e8;
+
+  /* Severity colours are only for severity. */
+  --severity-critical: #ff5c6c;
+  --severity-high: #ff9447;
+  --severity-medium: #e8c25a;
+  --severity-low: #6fa8dc;
+  --severity-info: #8c97a8;
+}

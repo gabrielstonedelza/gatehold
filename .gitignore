@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+
+# Node
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+
+# Local data and secrets. Spec files under tests/corpus may need fake ones: force-add those.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.gatehold/
+
+.DS_Store

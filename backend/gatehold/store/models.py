@@ -1,0 +1,249 @@
+"""Relational models (spec section 6). Events live in Parquet, see ``events.py``."""
+
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any
+from uuid import uuid4
+
+from sqlalchemy import JSON, DateTime, Dialect, String, UniqueConstraint
+from sqlalchemy.types import TypeDecorator
+from sqlmodel import Field, SQLModel
+
+
+class UTCDateTime(TypeDecorator[datetime]):
+    """SQLite drops time zones, so store UTC and restore the zone on load."""
+
+    impl = DateTime
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            raise ValueError("naive datetimes are not allowed")
+        return value.astimezone(UTC).replace(tzinfo=None)
+
+    def process_result_value(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        return None if value is None else value.replace(tzinfo=UTC)
+
+
+class StrEnumType(TypeDecorator[StrEnum]):
+    """Store a StrEnum by value, and reject values outside the enum in both directions."""
+
+    impl = String
+    cache_ok = True
+
+    def __init__(self, enum: type[StrEnum]) -> None:
+        super().__init__()
+        self.enum = enum
+
+    def process_bind_param(self, value: StrEnum | None, dialect: Dialect) -> str | None:
+        return None if value is None else self.enum(value).value
+
+    def process_result_value(self, value: str | None, dialect: Dialect) -> StrEnum | None:
+        return None if value is None else self.enum(value)
+
+
+def new_id() -> str:
+    return uuid4().hex
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+class ClientType(StrEnum):
+    CLAUDE_CODE = "claude-code"
+    CURSOR = "cursor"
+    CUSTOM = "custom"
+    UNKNOWN = "unknown"
+
+
+class Transport(StrEnum):
+    STDIO = "stdio"
+    HTTP = "http"
+
+
+class ServerStatus(StrEnum):
+    APPROVED = "approved"
+    UNAPPROVED = "unapproved"
+    BLOCKED = "blocked"
+
+
+class Severity(StrEnum):
+    CRITICAL = "critical"
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+    INFO = "info"
+
+
+class Confidence(StrEnum):
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+
+
+class DetectionStatus(StrEnum):
+    OPEN = "open"
+    FALSE_POSITIVE = "false_positive"
+    RESOLVED = "resolved"
+
+
+class CaseStatus(StrEnum):
+    """NIST SP 800-61 lifecycle."""
+
+    NEW = "new"
+    TRIAGE = "triage"
+    INVESTIGATING = "investigating"
+    CONTAINED = "contained"
+    RESOLVED = "resolved"
+    CLOSED = "closed"
+
+
+class PolicyMode(StrEnum):
+    MONITOR = "monitor"
+    ENFORCE = "enforce"
+
+
+class Decision(StrEnum):
+    ALLOW = "allow"
+    ALERT = "alert"
+    BLOCK = "block"
+
+
+class ExporterType(StrEnum):
+    WEBHOOK = "webhook"
+    CEF = "cef"
+    HEC = "hec"
+    JSONL = "jsonl"
+
+
+class Role(StrEnum):
+    ADMIN = "admin"
+    ANALYST = "analyst"
+    VIEWER = "viewer"
+
+
+class Agent(SQLModel, table=True):
+    id: str = Field(default_factory=new_id, primary_key=True)
+    name: str
+    client_type: ClientType = Field(default=ClientType.UNKNOWN, sa_type=StrEnumType(ClientType))
+    host: str
+    first_seen: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    last_seen: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+
+
+class Session(SQLModel, table=True):
+    id: str = Field(default_factory=new_id, primary_key=True)
+    agent_id: str = Field(foreign_key="agent.id", index=True)
+    started_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    ended_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    transport: Transport = Field(sa_type=StrEnumType(Transport))
+
+
+class McpServer(SQLModel, table=True):
+    id: str = Field(default_factory=new_id, primary_key=True)
+    name: str
+    transport: Transport = Field(sa_type=StrEnumType(Transport))
+    command_or_url: str
+    status: ServerStatus = Field(default=ServerStatus.UNAPPROVED, sa_type=StrEnumType(ServerStatus))
+    first_seen: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+
+
+class Tool(SQLModel, table=True):
+    __table_args__ = (UniqueConstraint("server_id", "name"),)
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    server_id: str = Field(foreign_key="mcpserver.id", index=True)
+    name: str
+    description: str = ""
+    input_schema: dict[str, Any] = Field(default_factory=dict, sa_type=JSON)
+    desc_hash: str
+    version: int = 1
+    first_seen: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    changed_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+
+
+class ToolVersion(SQLModel, table=True):
+    id: str = Field(default_factory=new_id, primary_key=True)
+    tool_id: str = Field(foreign_key="tool.id", index=True)
+    desc_hash: str
+    description: str = ""
+    input_schema: dict[str, Any] = Field(default_factory=dict, sa_type=JSON)
+    seen_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+
+
+class Case(SQLModel, table=True):
+    id: str = Field(default_factory=new_id, primary_key=True)
+    title: str
+    severity: Severity = Field(sa_type=StrEnumType(Severity))
+    status: CaseStatus = Field(default=CaseStatus.NEW, sa_type=StrEnumType(CaseStatus))
+    assignee: str | None = Field(default=None, foreign_key="user.id")
+    created_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    updated_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    summary: str = ""
+    ai_summary: str | None = None
+
+
+class Detection(SQLModel, table=True):
+    id: str = Field(default_factory=new_id, primary_key=True)
+    ts: datetime = Field(default_factory=now, sa_type=UTCDateTime, index=True)
+    class_code: str = Field(index=True)
+    severity: Severity = Field(sa_type=StrEnumType(Severity))
+    confidence: Confidence = Field(sa_type=StrEnumType(Confidence))
+    title: str
+    explanation: str
+    evidence_event_ids: list[str] = Field(default_factory=list, sa_type=JSON)
+    atlas_ids: list[str] = Field(default_factory=list, sa_type=JSON)
+    owasp_ids: list[str] = Field(default_factory=list, sa_type=JSON)
+    status: DetectionStatus = Field(
+        default=DetectionStatus.OPEN, sa_type=StrEnumType(DetectionStatus)
+    )
+    case_id: str | None = Field(default=None, foreign_key="case.id", index=True)
+
+
+class CaseNote(SQLModel, table=True):
+    id: str = Field(default_factory=new_id, primary_key=True)
+    case_id: str = Field(foreign_key="case.id", index=True)
+    author: str = Field(foreign_key="user.id")
+    body: str
+    created_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+
+
+class Policy(SQLModel, table=True):
+    id: str = Field(default_factory=new_id, primary_key=True)
+    name: str = Field(unique=True)
+    mode: PolicyMode = Field(default=PolicyMode.MONITOR, sa_type=StrEnumType(PolicyMode))
+    scope: dict[str, Any] = Field(default_factory=dict, sa_type=JSON)
+    conditions: dict[str, Any] = Field(default_factory=dict, sa_type=JSON)
+    action: Decision = Field(sa_type=StrEnumType(Decision))
+    message: str = ""
+    enabled: bool = True
+
+
+class Exporter(SQLModel, table=True):
+    id: str = Field(default_factory=new_id, primary_key=True)
+    type: ExporterType = Field(sa_type=StrEnumType(ExporterType))
+    config_encrypted: bytes
+    enabled: bool = True
+
+
+class User(SQLModel, table=True):
+    """Credentials (passkeys, password hash) arrive with auth in Phase 6."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    email: str = Field(unique=True)
+    role: Role = Field(default=Role.VIEWER, sa_type=StrEnumType(Role))
+
+
+class AuditLog(SQLModel, table=True):
+    """Hash chain, so rows are ordered by an integer id rather than a random one."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    ts: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    actor: str
+    action: str
+    target: str
+    hash_prev: str
+    hash: str
