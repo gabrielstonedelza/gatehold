@@ -16,6 +16,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
+from gatehold.engine.analyze import Analysis, Analyzer, default_analyzer
 from gatehold.events import (
     Direction,
     Event,
@@ -26,7 +27,7 @@ from gatehold.events import (
     Transport,
     new_id,
 )
-from gatehold.proxy.redact import Redactor
+from gatehold.proxy.redact import Redactor, to_text
 
 _CLIENT_INFO_META = "io.modelcontextprotocol/clientInfo"
 _MAX_PENDING = 10_000
@@ -80,6 +81,8 @@ class _Pending:
     method: str
     tool_name: str | None
     clock: float
+    sources: list[str]
+    """Tags of the sensitive sources that the answer will come from."""
 
 
 @dataclass
@@ -97,6 +100,9 @@ class Conversation:
     fallback_name: str = "unknown"
     """Used for as long as the client has not given its name."""
     session_id: str = field(default_factory=new_id)
+    client: str | None = None
+    """Identifies the running agent process, where known."""
+    analyzer: Analyzer = field(default_factory=default_analyzer)
     ended_at: datetime | None = None
     parent: "Conversation | None" = None
     _pending: OrderedDict[tuple[bool, str], _Pending] = field(default_factory=OrderedDict)
@@ -121,6 +127,7 @@ class Conversation:
             server_name=self.server_name,
             transport=self.transport,
             target=self.target,
+            client=self.client,
             ended_at=self.ended_at,
         )
 
@@ -136,15 +143,17 @@ class Conversation:
             decoded = json.loads(message.raw)
             items = decoded if isinstance(decoded, list) else [decoded]
             size = len(message.raw) // max(len(items), 1)
-            batch.events = [self._event(item, message, size, batch.tool_lists) for item in items]
+            batch.events = [self._event(item, message, size, batch) for item in items]
         except (ValueError, TypeError, RecursionError):
-            batch.events = [self._build(message, len(message.raw), Direction.REQUEST, UNREADABLE)]
+            event = self._build(new_id(), message, len(message.raw), Direction.REQUEST, UNREADABLE)
+            batch = EventBatch(events=[event])
         batch.sessions = [self.info]
         return batch
 
-    def _event(self, item: Any, message: Message, size: int, tool_lists: list[ToolList]) -> Event:
+    def _event(self, item: Any, message: Message, size: int, batch: EventBatch) -> Event:
         if not isinstance(item, dict):
             raise TypeError("not a JSON-RPC message")
+        event_id = new_id()
         redactor = Redactor()
         method = item.get("method")
         if isinstance(method, str):
@@ -156,15 +165,29 @@ class Conversation:
             )
             tool = redactor.text(tool)[:_MAX_NAME] if isinstance(tool, str) else None
             method = redactor.text(method)[:_MAX_NAME]
+            safe = redactor.value(params)
+            analysis = Analysis()
+            if tool is not None:
+                arguments = safe.get("arguments") if isinstance(safe, dict) else None
+                analysis = self.analyzer.request(event_id, tool, arguments, redactor)
+                batch.signals += analysis.signals
+            args = to_text(safe) if params is not None else None
             if "id" in item:
+                sources = [tag for tag in analysis.tags if tag.startswith("source:")]
                 self._pending[self._key(message.from_agent, item)] = _Pending(
-                    method, tool, message.clock
+                    method, tool, message.clock, sources
                 )
                 if len(self._pending) > _MAX_PENDING:
                     self._pending.popitem(last=False)
-            args = redactor.json(params) if params is not None else None
             return self._build(
-                message, size, Direction.REQUEST, method, tool, args=args, tags=redactor.tags
+                event_id,
+                message,
+                size,
+                Direction.REQUEST,
+                method,
+                tool,
+                args=args,
+                tags=[*redactor.tags, *analysis.tags],
             )
         if "result" not in item and "error" not in item:
             raise TypeError("not a JSON-RPC message")
@@ -173,15 +196,28 @@ class Conversation:
         if request and request.method == "tools/list" and not message.from_agent:
             tools = _tools(item.get("result"))
             if tools:
-                tool_lists.append(ToolList(ts=message.ts, server_id=self.server_id, tools=tools))
+                batch.tool_lists.append(
+                    ToolList(ts=message.ts, server_id=self.server_id, tools=tools)
+                )
+        safe = redactor.value(body.get("result", body))
+        tool_name = request.tool_name if request else None
+        analysis = Analysis()
+        # Tool definitions are examined by the engine, which knows what they were before.
+        if not message.from_agent and not (request and request.method == "tools/list"):
+            analysis = self.analyzer.result(event_id, tool_name, safe, redactor)
+            batch.signals += analysis.signals
+            failed = "error" in item or (isinstance(safe, dict) and safe.get("isError") is True)
+            if request and not failed:
+                analysis.tags += request.sources
         return self._build(
+            event_id,
             message,
             size,
             Direction.RESPONSE,
             request.method if request else "unknown",
-            request.tool_name if request else None,
-            result=redactor.json(body.get("result", body)),
-            tags=redactor.tags,
+            tool_name,
+            result=to_text(safe),
+            tags=[*redactor.tags, *analysis.tags],
             latency_ms=(message.clock - request.clock) * 1000 if request else None,
         )
 
@@ -204,6 +240,7 @@ class Conversation:
 
     def _build(
         self,
+        event_id: str,
         message: Message,
         size: int,
         direction: Direction,
@@ -216,6 +253,7 @@ class Conversation:
         latency_ms: float | None = None,
     ) -> Event:
         return Event(
+            id=event_id,
             ts=message.ts,
             session_id=self.session_id,
             agent_id=self.agent_id,

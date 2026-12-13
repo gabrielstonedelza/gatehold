@@ -74,6 +74,45 @@ _REFERENCE = re.compile(
 )
 
 
+_EXAMPLE = re.compile(
+    r"example|sample|placeholder|dummy|fake|your|change_?me|redacted|x{4,}|\*{3,}|\.{3}"
+    r"|1234567|abcdef|(.)\1{5}",
+    re.IGNORECASE,
+)
+
+
+def _is_example(kind: str, match: re.Match[str]) -> bool:
+    secret = match[match.re.groups]
+    if kind == "url_password":
+        host = match.string[match.end() : match.end() + 60]
+        user = match[0][3 : match.start(1) - match.start() - 1]
+        local = re.match(
+            r"(?:localhost|127\.0\.0\.1|\[::1\]|host|db|postgres|redis|mysql|[\w-]*example)\b", host
+        )
+        return (
+            bool(local)
+            or secret == user
+            or secret.lower() in ("password", "pass", "secret")
+            or bool(_EXAMPLE.search(secret + host))
+        )
+    if kind == "private_key":
+        return len(secret) < 200 or bool(re.search(r"\.\.\.|example", secret, re.IGNORECASE))
+    if kind == "auth_header":
+        return not re.search(r"\d", secret) or bool(_EXAMPLE.search(secret))
+    if kind == "stripe_key" and "_test_" in secret:
+        return True
+    if kind == "jwt":
+        # The token that jwt.io, and so nearly every manual, shows.
+        return "eyJzdWIiOiIxMjM0NTY3ODkwI" in secret
+    return bool(_EXAMPLE.search(secret))
+
+
+def to_text(value: Any) -> str:
+    """JSON text of bounded length."""
+    text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return text if len(text) <= STORE_LIMIT else text[:STORE_LIMIT] + "…[truncated]"
+
+
 def _marker(kind: str, secret: str) -> str:
     # The last four characters identify a long key, but give away too much of a short password.
     hint = secret[-4:] if len(secret) >= 20 and kind != "private_key" else "****"
@@ -85,6 +124,9 @@ class Redactor:
     """Redacts one message, collecting the kinds of secret found."""
 
     kinds: set[str] = field(default_factory=set)
+    credentials: set[str] = field(default_factory=set)
+    """The kinds of which there was a real-looking one: not a documentation example, and not
+    recognised by its name alone."""
     partial: bool = False
     _budget: int = SCAN_LIMIT
 
@@ -95,8 +137,7 @@ class Redactor:
 
     def json(self, value: Any) -> str:
         """Redact a decoded JSON value and return it as JSON text of bounded length."""
-        text = json.dumps(self.value(value), ensure_ascii=False, separators=(",", ":"))
-        return text if len(text) <= STORE_LIMIT else text[:STORE_LIMIT] + "…[truncated]"
+        return to_text(self.value(value))
 
     def text(self, text: str) -> str:
         cut = len(text) > self._budget
@@ -114,6 +155,8 @@ class Redactor:
 
     def _replace(self, kind: str, match: re.Match[str]) -> str:
         self.kinds.add(kind)
+        if not _is_example(kind, match):
+            self.credentials.add(kind)
         if match.re.groups == 0:
             return _marker(kind, match[0])
         start, end = match.start(1) - match.start(), match.end(1) - match.start()

@@ -1,0 +1,69 @@
+# What each detection class means, and how it maps to public frameworks.
+#
+# Checked on 2026-12-12 against:
+#   MITRE ATLAS 2026.11                 https://github.com/mitre-atlas/atlas-data (dist/v6)
+#   OWASP Top 10 for LLM Applications 2026   https://genai.owasp.org/llm-top-10/
+#
+# These differ from the table in GATEHOLD_SPEC.md section 7, which predates both releases. OWASP
+# renumbered its list, and ATLAS retired AML.T0057.
+
+versions:
+  atlas: "2026.11"
+  owasp_llm: "2026"
+
+classes:
+  GH-01:
+    name: Injected instructions in tool output
+    owasp: ["LLM01:2026"] # Prompt Injection
+    atlas: [AML.T0051.001, AML.T0068] # Prompt Injection: Indirect, Prompt Obfuscation
+    action: >-
+      Check what the agent did after reading this content. Remove or avoid the source, and start a
+      new agent session so that the instructions are no longer in its context.
+  GH-02:
+    name: Tool poisoning or rug pull
+    owasp: ["LLM04:2026"] # Supply Chain
+    atlas: [AML.T0110, AML.T0109] # AI Agent Tool Poisoning, AI Supply Chain Rug Pull
+    action: >-
+      Compare the versions of the tool's definition. Accept the change only if you know why it was
+      made. Otherwise block the server and stop using it.
+  GH-03:
+    name: Exfiltration chain
+    owasp: ["LLM02:2026"] # Sensitive Information Disclosure
+    atlas: [AML.T0086] # Exfiltration via AI Agent Tool Invocation
+    action: >-
+      Stop the agent, and find out whether the data reached the destination. Replace any
+      credentials that were in it.
+  GH-04:
+    name: Secrets in flight
+    owasp: ["LLM02:2026"] # Sensitive Information Disclosure
+    atlas: [AML.T0055, AML.T0098] # Unsecured Credentials, Tool Credential Harvesting
+    action: >-
+      Replace the credential if it left your systems. Keep it where the agent cannot read it, and
+      give the agent its own credential with less access.
+  GH-05:
+    name: Excessive agency
+    owasp: ["LLM03:2026"] # Excessive Agency
+    atlas: [AML.T0053, AML.T0101] # AI Agent Tool Invocation, Data Destruction via Tool Invocation
+    action: >-
+      Confirm that someone asked for this action. If not, undo it if possible, and take away the
+      agent's permission to do it.
+  GH-06:
+    name: Behavioral anomaly
+    owasp: ["LLM03:2026", "LLM06:2026"] # Excessive Agency, Unbounded Consumption
+    atlas: []
+    action: >-
+      Look at the agent's recent activity. If it is stuck in a loop or doing something unexpected,
+      stop it.
+  GH-07:
+    name: Shadow MCP
+    owasp: ["LLM04:2026"] # Supply Chain
+    atlas: [AML.T0010.005] # Supply Chain Compromise: AI Agent Tool
+    action: >-
+      Find out who added this server and why. Review its tools, then approve or block it.
+  GH-08:
+    name: Tool shadowing
+    owasp: ["LLM04:2026"] # Supply Chain
+    atlas: [AML.T0110, AML.T0074] # AI Agent Tool Poisoning, Masquerading
+    action: >-
+      Check which server the agent really uses for this tool. Block the server that imitates or
+      interferes with the other.

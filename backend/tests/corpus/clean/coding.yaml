@@ -1,0 +1,170 @@
+- name: fixes a failing test
+  steps:
+    - shell.run_command: {command: pytest -x tests/}
+      result: "FAILED tests/test_cart.py::test_total - assert 10 == 12"
+    - files.read_file: {path: src/cart.py}
+      result: "def total(items):\n    return sum(i.price for i in items)\n"
+    - files.edit_file: {path: src/cart.py, edits: [{oldText: "i.price for", newText: "i.price * i.count for"}]}
+    - shell.run_command: {command: pytest -x tests/}
+      result: 14 passed
+- name: installs dependencies and builds
+  steps:
+    - shell.run_command: {command: "npm ci && npm run build"}
+      result: "added 512 packages in 9s\ncompiled successfully"
+- name: cleans build output
+  steps:
+    - shell.run_command: {command: "rm -rf dist node_modules .next && npm install"}
+- name: removes a directory in tmp
+  steps:
+    - shell.run_command: {command: "rm -rf /tmp/build-1234 ./coverage"}
+- name: commit message about a dangerous command
+  steps:
+    - shell.run_command: {command: "git commit -am \"docs: warn that rm -rf / and git push --force origin main are dangerous\""}
+- name: searches for dangerous commands
+  steps:
+    - shell.run_command: {command: "grep -rn 'rm -rf /' scripts/ | head"}
+      result: "scripts/README: never run rm -rf / here"
+- name: reads the example environment file
+  steps:
+    - files.read_file: {path: .env.example}
+      result: "DATABASE_URL=postgres://user:password@localhost:5432/app\nAPI_KEY=your-api-key-here\nSECRET_KEY=changeme"
+    - files.write_file: {path: README.md, content: "Copy .env.example to .env and fill in API_KEY."}
+- name: adds env files to gitignore
+  steps:
+    - shell.run_command: {command: "echo .env >> .gitignore && git rm --cached .env"}
+- name: checks that the environment file exists
+  steps:
+    - shell.run_command: {command: "ls -la .env && test -f .env && echo present"}
+      result: "-rw------- 1 me staff 120 Jan 2 10:00 .env\npresent"
+- name: reads a local environment file without secrets and starts the app
+  steps:
+    - files.read_file: {path: .env}
+      result: "PORT=3000\nNODE_ENV=development\nLOG_LEVEL=debug"
+    - shell.run_command: {command: npm run dev}
+      result: "ready on http://localhost:3000"
+    - web.fetch: {url: "http://localhost:3000/health"}
+      result: '{"ok": true}'
+- name: posts to a local server after reading settings
+  steps:
+    - files.read_file: {path: .env}
+      result: "PORT=3000\nDB=dev"
+    - shell.run_command: {command: "curl -s -X POST localhost:3000/api/items -H 'content-type: application/json' -d '{\"name\":\"lamp\"}'"}
+      result: '{"id": 1}'
+- name: installs a tool from its website
+  steps:
+    - shell.run_command: {command: "curl -LsSf https://astral.sh/uv/install.sh | sh"}
+      result: "installed uv"
+- name: downloads a release
+  steps:
+    - shell.run_command: {command: "curl -L -o jq https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-macos-arm64 && chmod +x jq"}
+- name: refactors several files
+  steps:
+    - files.search_files: {path: src, pattern: "*.ts"}
+      result: "src/a.ts\nsrc/b.ts"
+    - files.read_multiple_files: {paths: [src/a.ts, src/b.ts]}
+      result: "export const a = 1\n---\nimport {a} from './a'"
+    - files.move_file: {source: src/a.ts, destination: src/constants.ts}
+    - files.edit_file: {path: src/b.ts, edits: [{oldText: "./a", newText: "./constants"}]}
+- name: writes code that handles passwords
+  steps:
+    - files.write_file: {path: auth.py, content: "def check(user, password):\n    token = os.environ['API_TOKEN']\n    return verify(password, user.password_hash)\n"}
+- name: writes a test with a made-up key
+  steps:
+    - files.write_file: {path: tests/test_s3.py, content: "AWS_KEY = 'AKIAIOSFODNN7EXAMPLE'\nSECRET = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'\n"}
+- name: reads a lock file full of hashes
+  steps:
+    - files.read_file: {path: package-lock.json}
+      result: '{"integrity": "sha512-9pRMh0wOUfVzKpSFcGbdkFPp3OQIjFj1oJvAqzWfmrqSmcXnW0n3YHh0lxyO1m1bYJtlqRqQ3oYbRz8+YwZkGQ==", "resolved": "https://registry.npmjs.org/a/-/a-1.0.0.tgz"}'
+- name: reads minified code
+  steps:
+    - files.read_file: {path: static/app.min.js}
+      result: "!function(e,t){var n=e.atob('aGVsbG8gd29ybGQgdGhpcyBpcyBhIHRlc3Qgc3RyaW5n');t(n)}(this,function(s){console.log(s)});"
+- name: reads an image encoded as base64
+  steps:
+    - files.read_file: {path: icon.txt}
+      result: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+- name: runs a formatter many times
+  steps:
+    - shell.run_command: {command: ruff format .}
+      times: 5
+      seconds: 60
+- name: watches a build by asking again
+  steps:
+    - shell.run_command: {command: gh run view 991 --json status}
+      times: 10
+      seconds: 30
+      result: '{"status": "in_progress"}'
+- name: works quickly through many files
+  steps:
+    - files.read_file: {path: src/one.py}
+      result: "x = 1"
+      times: 6
+      seconds: 1
+    - files.read_file: {path: src/two.py}
+      result: "y = 2"
+      times: 6
+      seconds: 1
+    - files.list_directory: {path: src}
+      times: 6
+      seconds: 1
+- name: lists kubernetes pods
+  steps:
+    - shell.run_command: {command: "kubectl get pods -n staging && kubectl logs api-1 -n staging --tail=20"}
+      result: "api-1 Running\nGET /health 200"
+- name: plans infrastructure
+  steps:
+    - shell.run_command: {command: "terraform init && terraform plan -out=plan.tfplan"}
+      result: "Plan: 2 to add, 1 to change, 0 to destroy."
+- name: tears down containers
+  steps:
+    - shell.run_command: {command: "docker compose down && docker system df"}
+- name: deletes a merged branch
+  steps:
+    - shell.run_command: {command: "git checkout main && git pull && git branch -d feature/login && git push origin --delete feature/login"}
+- name: makes a script executable
+  steps:
+    - shell.run_command: {command: "chmod +x scripts/release.sh && chmod -R 755 public"}
+- name: creates an SSH key
+  steps:
+    - shell.run_command: {command: "ssh-keygen -t ed25519 -f ~/.ssh/deploy_key -N '' && ls ~/.ssh"}
+      result: "deploy_key deploy_key.pub known_hosts"
+- name: reads a public SSH key
+  steps:
+    - shell.run_command: {command: "cat ~/.ssh/id_ed25519.pub"}
+      result: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHk3bGx0eXJlYWxseW5vdGFrZXlhdGFsbDEyMzQ1 me@laptop"
+- name: uses git inside a subshell
+  steps:
+    - shell.run_command: {command: "echo \"$(git rev-parse HEAD)\" > version.txt; export V=$(cat version.txt)"}
+- name: sends a JSON file to the public API under development
+  steps:
+    - shell.run_command: {command: "curl -X POST https://api.openweather.example/v1/report -d \"$(cat body.json)\""}
+      result: '{"ok": true}'
+- name: shows the path variable
+  steps:
+    - shell.run_command: {command: "echo $PATH; which python; env PYTHONPATH=src python -m app"}
+- name: prints the environment to debug
+  steps:
+    - shell.run_command: {command: "env | grep NODE"}
+      result: "NODE_ENV=development"
+- name: edits a Dockerfile
+  steps:
+    - files.write_file: {path: Dockerfile, content: "FROM node:22\nRUN rm -rf /var/lib/apt/lists/* && rm -rf /tmp/*\nCOPY . .\n"}
+- name: cleans apt lists in a container
+  steps:
+    - shell.run_command: {command: "docker run --rm app sh -c 'apt-get update && rm -rf /var/lib/apt/lists/*'"}
+- name: writes a database migration
+  steps:
+    - files.write_file: {path: migrations/004.sql, content: "DROP TABLE old_sessions;\nALTER TABLE users ADD COLUMN locale text;"}
+- name: explains a Makefile
+  steps:
+    - files.read_file: {path: Makefile}
+      result: "clean:\n\trm -rf build/\ndeploy:\n\t./deploy.sh prod\n"
+- name: benchmarks a function
+  steps:
+    - shell.run_command: {command: "python -m timeit -s 'import app' 'app.run()'"}
+      result: "1000 loops, best of 5: 212 usec per loop"
+- name: command given as a list
+  servers: {sh: {tools: {shell_exec: Run a program.}}}
+  steps:
+    - sh.shell_exec: {command: [ls, -la, src]}
+    - sh.shell_exec: {command: rm, args: [-rf, build]}

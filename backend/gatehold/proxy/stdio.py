@@ -19,6 +19,8 @@ from types import FrameType
 import structlog
 
 from gatehold.config import Settings
+from gatehold.engine.analyze import Analyzer
+from gatehold.engine.catalog import Catalog
 from gatehold.events import Transport
 from gatehold.proxy.conversation import Conversation, make_id
 from gatehold.proxy.delivery import Delivery
@@ -98,6 +100,8 @@ def wrap(settings: Settings, command: Sequence[str], name: str | None = None) ->
         transport=Transport.STDIO,
         target=shlex.join(identity),
         host=host,
+        client=f"process {os.getppid()}",
+        analyzer=Analyzer(Catalog.load(settings.catalog)),
     )
 
     # The server has no business with the token that lets a process submit events.

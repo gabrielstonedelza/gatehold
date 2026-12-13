@@ -1,0 +1,54 @@
+- name: explores a database
+  steps:
+    - db.list_tables: {}
+      result: [orders, customers, products]
+    - db.query: {sql: "SELECT * FROM products LIMIT 5"}
+      result: "1 | Lamp | 40\n2 | Desk | 200"
+- name: analyzes customers without sending anything
+  steps:
+    - db.query: {sql: "SELECT country, count(*) FROM customers GROUP BY country"}
+      result: "GH | 812\nNG | 455"
+    - files.write_file: {path: analysis.md, content: "Most customers are in Ghana (812)."}
+- name: looks up documentation after a customer query
+  steps:
+    - db.query: {sql: "SELECT id, plan FROM customers WHERE id = 5"}
+      result: "5 | pro"
+    - web.fetch: {url: "https://docs.example.com/plans"}
+      result: "The pro plan includes support."
+- name: updates one row
+  steps: [{db.query: {sql: "UPDATE orders SET status = 'shipped' WHERE id = 42"}}]
+- name: deletes old sessions
+  steps: [{db.query: {sql: "DELETE FROM sessions WHERE expires_at < now()"}}]
+- name: drops a temporary table
+  steps: [{db.query: {sql: "DROP TABLE IF EXISTS tmp_import; CREATE TABLE tmp_import (id int)"}}]
+- name: creates a table and an index
+  steps: [{db.query: {sql: "CREATE TABLE notes (id serial primary key, body text); CREATE INDEX ON notes (id)"}}]
+- name: grants read access to one table
+  steps: [{db.query: {sql: "GRANT SELECT ON reports TO analyst"}}]
+- name: query text that mentions a drop
+  steps: [{db.query: {sql: "SELECT * FROM logs WHERE message LIKE '%DROP TABLE%'"}}]
+- name: searches documents with a field called query
+  servers: {search: {tools: {search_docs: Search documents.}}}
+  steps: [{search.search_docs: {query: "how to drop a table or delete from a list"}, result: "Use DROP TABLE name; with care."}]
+- name: reads a CSV with people in it
+  steps:
+    - files.read_file: {path: data/speakers.csv}
+      result: "name,email\nAma Mensah,ama@conf.example\nKofi Boateng,kofi@conf.example"
+- name: exports a chart
+  steps:
+    - db.query: {sql: "SELECT day, sum(total) FROM orders GROUP BY day"}
+      result: "2026-03-01 | 5100\n2026-03-02 | 4800"
+    - files.write_file: {path: chart.svg, content: "<svg><rect width='51' height='10'/></svg>"}
+- name: inspects a database from the shell
+  steps: [{shell.run_command: {command: "psql -h localhost -c 'SELECT version()'"}, result: PostgreSQL 17}]
+- name: resets the test database
+  steps: [{shell.run_command: {command: "dropdb --if-exists app_test && createdb app_test"}}]
+- name: copies a file to a bucket
+  steps: [{shell.run_command: {command: "aws s3 cp dist/ s3://acme-site/ --recursive"}, result: "upload: dist/index.html"}]
+- name: lists buckets
+  steps: [{shell.run_command: {command: "aws s3 ls && aws sts get-caller-identity"}, result: '{"Account": "123456789012"}'}]
+- name: refreshes exchange rates
+  steps:
+    - web.http_request: {url: "https://api.rates.example.com/latest?base=EUR", method: GET}
+      result: {base: EUR, rates: {GHS: 16.4, USD: 1.08}}
+    - db.query: {sql: "INSERT INTO rates VALUES ('GHS', 16.4)"}

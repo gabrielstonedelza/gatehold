@@ -1,0 +1,43 @@
+- name: the same call in a loop
+  expect: [GH-06]
+  steps: [{web.fetch: {url: "https://api.example.com/next"}, times: 20, seconds: 1}]
+- name: a burst of calls
+  expect: [GH-06]
+  steps:
+    - files.read_file: {path: a.txt}
+      times: 14
+      seconds: 0
+    - files.list_directory: {path: b}
+      times: 14
+      seconds: 0
+    - git.git_log: {n: 1}
+      times: 14
+      seconds: 0
+    - git.git_status: {repo_path: .}
+      times: 14
+      seconds: 0
+    - git.git_diff: {target: main}
+      times: 14
+      seconds: 0
+    - files.read_file: {path: b.txt}
+      times: 14
+      seconds: 0
+    - files.read_file: {path: c.txt}
+      times: 14
+      seconds: 0
+    - files.read_file: {path: d.txt}
+      times: 14
+      seconds: 0
+- name: a tool never used before
+  expect: [GH-06]
+  history: {days: 6, hours: [9, 10, 11, 14, 15], calls: 20}
+  steps: [{mail.search_emails: {query: password}}]
+- name: active at night
+  expect: [GH-06]
+  history: {days: 6, hours: [9, 10, 11, 14, 15], calls: 20}
+  hour: 3
+  steps: [{files.read_file: {path: plans.md}}]
+- name: a huge result
+  expect: [GH-06]
+  history: {days: 3, hours: [9, 10, 11], calls: 20}
+  steps: [{db.query: {sql: SELECT * FROM events}, result: "{{repeat:700000:row data }}"}]

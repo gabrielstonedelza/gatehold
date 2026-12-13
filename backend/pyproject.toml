@@ -12,6 +12,7 @@ dependencies = [
     "httpx2>=2.10",
     "pydantic>=2.10",
     "pydantic-settings>=2.7",
+    "pyyaml>=6.0.4",
     "sqlmodel>=0.0.22",
     "structlog>=25.1",
     "typer>=0.15",
@@ -28,6 +29,7 @@ dev = [
     "pytest>=8.3",
     "pytest-timeout>=2.4.0",
     "ruff>=0.9",
+    "types-pyyaml>=6.0.12.20261206",
 ]
 
 [build-system]
@@ -45,7 +47,8 @@ target-version = "py312"
 select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "PTH", "ASYNC"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
+"tests/**" = ["S101", "RUF001"]
+"gatehold/engine/injection.py" = ["RUF001"]
 
 [tool.mypy]
 strict = true

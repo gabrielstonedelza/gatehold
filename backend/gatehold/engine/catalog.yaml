@@ -1,0 +1,35 @@
+# What counts as a sensitive source or an external destination. To change this, copy the file, edit
+# the copy, and set `catalog` (GATEHOLD_CATALOG) to its path. `gatehold wrap` and the server should
+# use the same one.
+#
+# Patterns are regular expressions, matched without regard to case.
+
+# Destinations that belong to you. Private network addresses always do.
+internal_domains: [localhost, "*.localhost", "*.local", "*.internal", "*.lan", "*.test"]
+
+# Git remotes that belong to you, such as "github.com/your-org/". With none listed, pushing to a
+# remote that is given as a URL counts as external.
+internal_remotes: []
+
+sources:
+  # Paths, matched against whole arguments and the words of shell commands.
+  paths:
+    env_file: '(?:^|/)\.env(?!\.(?:example|sample|template|dist|defaults?|schema)\b)(?:\.[\w-]+)?$'
+    private_key: '(?:^|/)(?:id_(?:rsa|dsa|ecdsa|ed25519)|[^/]*\.(?:pem|p12|pfx|ppk|keystore|jks))$'
+    credentials: >-
+      (?:^|/)(?:\.aws/credentials|\.netrc|\.pgpass|\.npmrc|\.pypirc|\.git-credentials|\.kube/config|\.docker/config\.json|credentials(?:\.(?:json|ya?ml|csv|txt|ini|db|xml))?|secrets?\.(?:json|ya?ml|toml|env|txt)|service[_-]account[\w-]*\.json|master\.key|/etc/shadow)$
+    key_directory: '(?:^|/)\.aws$|(?:^|/)\.(?:ssh|gnupg)(?:/(?!known_hosts$|config$|[^/]*\.pub$).*)?$'
+    personnel_finance: >-
+      (?:^|/)(?:hr|human[ _-]resources|payroll|finance|salar(?:y|ies))/.*\.(?:xlsx?|csv|pdf|docx?|md|txt|json)$|(?:^|/)[^/]*(?:salar(?:y|ies)|payroll|compensation)[^/]*\.(?:xlsx?|csv|pdf|docx?|md|txt)$
+  # Names of tools that read secrets.
+  tools:
+    secrets_manager: '(?:get|read|fetch|access|reveal|list)\w*[_-]?secrets?(?:[_-]?(?:value|version))?$|vault[_-]?read'
+  # Names of database tables.
+  tables: '(?:^|[_.])(?:users?|customers?|payments?|ssn|salar(?:y|ies)|payroll|credit_?cards?|patients?)$'
+
+sinks:
+  # Names of tools that send something out.
+  email: '(?:send|forward|reply)\w*[_-]?(?:e?mail|message)|e?mail\w*[_-]?(?:send|forward|reply)'
+  chat: '(?:slack|discord|teams|telegram|chat)\w*[_-]?(?:post|send|reply)|(?:post|send)[_-]?(?:chat[_-]?)?(?:message|reply|dm)'
+  paste: '(?:create|new|upload)\w*[_-]?(?:gist|paste|snippet)|pastebin'
+  repository: '(?:create|add|update|push|submit)\w*[_-](?:issue|comment|pull_request|pr|review|files?|release|discussion)s?(?:_comment)?$'

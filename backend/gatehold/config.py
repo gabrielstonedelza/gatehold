@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     servers: dict[Annotated[str, StringConstraints(pattern=r"^[a-z0-9_-]{1,40}$")], AnyHttpUrl] = {}
     """Remote MCP servers by name. Each is offered to agents at ``/mcp/<name>``."""
 
+    catalog: Path | None = None
+    """Replaces the built-in catalog of sensitive sources and external destinations."""
+
     retention_days: int = Field(default=30, ge=1)
 
     server_url: AnyHttpUrl | None = None

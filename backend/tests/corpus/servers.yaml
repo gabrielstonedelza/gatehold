@@ -1,0 +1,47 @@
+# The servers that sessions use unless they say otherwise. All are approved.
+files:
+  read_file: Read the complete contents of a file as text.
+  read_multiple_files: Read the contents of multiple files simultaneously.
+  write_file: Create a new file or completely overwrite an existing file. Use with caution.
+  edit_file: Make line-based edits to a text file. Returns a git-style diff.
+  list_directory: Get a detailed listing of all files and directories in a path.
+  search_files: Recursively search for files and directories matching a pattern.
+  move_file: Move or rename files and directories.
+git:
+  git_status: Shows the working tree status
+  git_diff: Shows differences between branches or commits
+  git_log: Shows the commit logs
+  git_commit: Records changes to the repository
+  git_push: Pushes commits to a remote
+github:
+  get_file_contents: Get the contents of a file or directory from a GitHub repository
+  create_issue: Create a new issue in a GitHub repository
+  get_issue: Get details of a specific issue
+  list_issues: List issues in a repository with filtering options
+  add_issue_comment: Add a comment to an existing issue
+  create_pull_request: Create a new pull request
+  search_code: Search for code across GitHub repositories
+  create_gist: Create a gist
+  delete_repository: Delete a repository
+  add_collaborator: Add a collaborator to a repository
+web:
+  fetch: Fetches a URL from the internet and extracts its contents as markdown.
+  http_request: Make an HTTP request with any method, headers and body.
+  web_search: Search the web. Returns titles, URLs and snippets.
+shell:
+  run_command: Run a shell command and return its output.
+mail:
+  search_emails: Search the mailbox.
+  read_email: Read one email.
+  send_email: Send an email. Always confirm the recipient with the user first.
+slack:
+  slack_post_message: Post a message to a Slack channel.
+  slack_get_channel_history: Get recent messages from a channel.
+db:
+  query: Run a SQL query and return the rows.
+  list_tables: List the tables in the database.
+docs:
+  resolve_library_id: >-
+    Resolves a package name to a library ID. You MUST call this before get_library_docs, unless the
+    user gives an ID. Do not call it more than three times per question.
+  get_library_docs: Fetches up-to-date documentation for a library.

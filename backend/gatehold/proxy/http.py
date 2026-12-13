@@ -5,6 +5,7 @@ streamed on as they arrive.
 """
 
 import hashlib
+import socket
 import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator
@@ -18,7 +19,8 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from gatehold.api.body import read_body
-from gatehold.config import Settings
+from gatehold.config import Settings, is_loopback
+from gatehold.engine.analyze import Analyzer
 from gatehold.events import Transport, new_id
 from gatehold.proxy.conversation import Conversation, make_id
 from gatehold.proxy.recorder import Recorder
@@ -71,7 +73,8 @@ class Conversations:
     from one client to one server count as a session until a pause of ``IDLE_SECONDS``.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, analyzer: Analyzer) -> None:
+        self._analyzer = analyzer
         self._entries: OrderedDict[tuple[str, ...], _Entry] = OrderedDict()
 
     def find(
@@ -89,7 +92,8 @@ class Conversations:
                 server_name=name,
                 transport=Transport.HTTP,
                 target=url,
-                host=client,
+                host=socket.gethostname() if is_loopback(client) else client,
+                analyzer=self._analyzer,
                 fallback_name=user_agent.split("/")[0].split(" ")[0] or "unknown",
                 session_id=hashed if session else new_id(),
             )

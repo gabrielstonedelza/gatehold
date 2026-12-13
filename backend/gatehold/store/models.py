@@ -8,7 +8,7 @@ from sqlalchemy import JSON, DateTime, Dialect, String, UniqueConstraint
 from sqlalchemy.types import TypeDecorator
 from sqlmodel import Field, SQLModel
 
-from gatehold.events import Decision, Transport, new_id
+from gatehold.events import Confidence, Decision, Severity, Transport, new_id
 
 
 class UTCDateTime(TypeDecorator[datetime]):
@@ -60,20 +60,6 @@ class ServerStatus(StrEnum):
     APPROVED = "approved"
     UNAPPROVED = "unapproved"
     BLOCKED = "blocked"
-
-
-class Severity(StrEnum):
-    CRITICAL = "critical"
-    HIGH = "high"
-    MEDIUM = "medium"
-    LOW = "low"
-    INFO = "info"
-
-
-class Confidence(StrEnum):
-    HIGH = "high"
-    MEDIUM = "medium"
-    LOW = "low"
 
 
 class DetectionStatus(StrEnum):
@@ -185,6 +171,22 @@ class ToolUse(SQLModel, table=True):
     last_used: datetime = Field(default_factory=now, sa_type=UTCDateTime)
 
 
+class Activity(SQLModel, table=True):
+    """How much each agent did in each hour: the baseline for spotting unusual behavior."""
+
+    agent_id: str = Field(foreign_key="agent.id", primary_key=True)
+    hour: datetime = Field(sa_type=UTCDateTime, primary_key=True)
+    calls: int = 0
+    bytes_in: int = 0
+
+
+class ProcessedBatch(SQLModel, table=True):
+    """Batches already examined. One may arrive twice, but must not be counted twice."""
+
+    id: str = Field(primary_key=True)
+    processed_at: datetime = Field(default_factory=now, sa_type=UTCDateTime, index=True)
+
+
 class Case(SQLModel, table=True):
     id: str = Field(default_factory=new_id, primary_key=True)
     title: str
@@ -200,11 +202,22 @@ class Case(SQLModel, table=True):
 class Detection(SQLModel, table=True):
     id: str = Field(default_factory=new_id, primary_key=True)
     ts: datetime = Field(default_factory=now, sa_type=UTCDateTime, index=True)
+    updated_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    occurrences: int = 1
     class_code: str = Field(index=True)
+    rule: str = Field(index=True)
+    fingerprint: str = Field(index=True)
+    """The same for repetitions of the same thing, which are counted and not listed again."""
     severity: Severity = Field(sa_type=StrEnumType(Severity))
     confidence: Confidence = Field(sa_type=StrEnumType(Confidence))
     title: str
     explanation: str
+    excerpt: str = ""
+    """The redacted text or call that gave rise to this."""
+    agent_id: str | None = Field(default=None, foreign_key="agent.id", index=True)
+    server_id: str | None = Field(default=None, foreign_key="mcpserver.id")
+    session_id: str | None = Field(default=None, foreign_key="session.id")
+    tool_name: str | None = None
     evidence_event_ids: list[str] = Field(default_factory=list, sa_type=JSON)
     atlas_ids: list[str] = Field(default_factory=list, sa_type=JSON)
     owasp_ids: list[str] = Field(default_factory=list, sa_type=JSON)

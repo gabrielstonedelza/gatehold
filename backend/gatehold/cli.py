@@ -69,6 +69,8 @@ def up(
 
     settings = _load_settings(host=host, port=port)
     configure_logging(settings)
+    # Recording and detection run beside the proxy. Let waiting requests go first sooner.
+    sys.setswitchinterval(0.0005)
     uvicorn.run(
         create_app(settings),
         host=settings.host,

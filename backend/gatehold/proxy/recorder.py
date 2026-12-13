@@ -41,6 +41,7 @@ class _Collector:
     def add(self, new: EventBatch) -> None:
         self._batch.events += new.events
         self._batch.tool_lists += new.tool_lists
+        self._batch.signals += new.signals
         for session in new.sessions:
             self._sessions[session.session_id, session.agent_id] = session
         for event in new.events:

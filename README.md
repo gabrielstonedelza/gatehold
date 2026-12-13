@@ -5,9 +5,9 @@ See what your AI agents do. Stop what they shouldn't.
 Gatehold is a self-hosted security monitor for AI agent tool activity (MCP servers and tool
 calls). [GATEHOLD_SPEC.md](GATEHOLD_SPEC.md) is the full specification and build plan.
 
-**Status:** Phase 3 (Inventory). Gatehold relays and records MCP traffic, and keeps an inventory of
-agents, servers and tools. It does not yet detect or block anything, and the console does not yet
-show what was recorded.
+**Status:** Phase 4 (Detection). Gatehold relays and records MCP traffic, keeps an inventory of
+agents, servers and tools, and reports threats through its API. It does not yet block anything, and
+the console does not yet show any of this.
 
 ## Run
 
@@ -98,6 +98,38 @@ the current ones: if a tool changed while you were looking, the request is refus
 **Blocking a server only records your decision for now.** Its traffic is not stopped until policies
 are enforced, in Phase 5.
 
+## Detections
+
+| Class | What it finds |
+|---|---|
+| GH-01 | Instructions to the agent in what a tool returned |
+| GH-02 | Tool definitions with hidden instructions, or changed after approval |
+| GH-03 | Sensitive data that was read and then sent out |
+| GH-04 | Credentials in calls and results |
+| GH-05 | Dangerous actions, such as deleting a database or force-pushing to `main` |
+| GH-06 | Loops, bursts and activity unlike the agent's last week |
+| GH-07 | Servers and tools that nobody approved |
+| GH-08 | Tools that imitate or interfere with those of another server |
+
+When an agent reads injected instructions and then does something dangerous, the two are linked, raised
+to critical and put in a case. Serious detections with high confidence always open a case.
+
+| Request | Purpose |
+|---|---|
+| `GET /api/detections?status=open` | Detections. Also filters by `severity`, `class_code`, `agent_id` and `case_id` |
+| `GET /api/detections/{id}` | One detection with its evidence, OWASP and ATLAS references, and advice |
+| `PATCH /api/detections/{id}` | `{"status": "resolved"}`, or `false_positive` or `open` |
+| `GET /api/detections/rules` | How often each rule was marked as a false positive here |
+
+**Do not expect every attack to be found.** In tests with attacks the detectors had not been written
+for, dangerous actions and tampered tools were mostly recognised, but most injected texts were not:
+[the corpus](backend/tests/corpus/README.md) has the numbers and a list of known misses. What recent
+calls contained is kept in memory only, so a chain of actions that spans a restart is missed.
+
+What counts as a sensitive source, an outside destination or an internal domain is defined in
+[catalog.yaml](backend/gatehold/engine/catalog.yaml). To change it, copy the file and name your copy in
+`GATEHOLD_CATALOG`. `gatehold wrap` and the server each read it, so set it for both.
+
 ## Develop
 
 Needs [uv](https://docs.astral.sh/uv/) and Node.js 22.
@@ -130,6 +162,7 @@ Set environment variables, or the same names in lower case without the prefix in
 | `GATEHOLD_ALLOW_INSECURE_BIND` | `false` | Allow a non-loopback address without TLS |
 | `GATEHOLD_ALLOWED_HOSTS` | `["localhost", "127.0.0.1"]` | Accepted `Host` headers |
 | `GATEHOLD_SERVERS` | `{}` | Remote MCP servers: names and URLs |
+| `GATEHOLD_CATALOG` | built in | File that replaces the catalog of sources and destinations |
 | `GATEHOLD_RETENTION_DAYS` | `30` | Days of events to keep |
 | `GATEHOLD_SERVER_URL` | from host and port | Where `gatehold wrap` finds the server |
 | `GATEHOLD_INGEST_TOKEN` | created in the data directory | Lets `gatehold wrap` submit events |

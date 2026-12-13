@@ -115,6 +115,28 @@ class EventStore:
                     break
         return events
 
+    def find(
+        self, ids: Sequence[str], agent_id: str, first: datetime, last: datetime
+    ) -> list[Event]:
+        """An agent's events by id, oldest first. Any that are past retention are left out."""
+        days = [
+            (first.astimezone(UTC).date() + timedelta(days=n)).isoformat()
+            for n in range((last.astimezone(UTC).date() - first.astimezone(UTC).date()).days + 1)
+        ]
+        with self._lock, _connect() as db:
+            files = [
+                str(path)
+                for day in days
+                for path in (self._root / f"date={day}" / f"agent={agent_id}").glob("*.parquet")
+            ]
+            if not files or not ids:
+                return []
+            rows = db.execute(
+                f"SELECT * FROM ({_SELECT}) WHERE list_contains(?, id) ORDER BY ts, id",  # noqa: S608
+                [files, list(ids)],
+            ).fetchall()
+        return [self._event(row) for row in rows]
+
     @staticmethod
     def _event(row: tuple[object, ...]) -> Event:
         values = dict(zip(_COLUMNS, row, strict=True))

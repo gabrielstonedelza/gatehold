@@ -10,8 +10,10 @@ from fastapi import FastAPI
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from gatehold import __version__
-from gatehold.api import health, ingest, inventory
+from gatehold.api import detections, health, ingest, inventory
 from gatehold.config import Settings
+from gatehold.engine.analyze import Analyzer
+from gatehold.engine.catalog import Catalog
 from gatehold.proxy import http
 from gatehold.proxy.recorder import Recorder
 from gatehold.store.store import Store
@@ -26,6 +28,7 @@ async def _maintain(store: Store, settings: Settings) -> None:
         try:
             await to_thread.run_sync(store.collect_spool, settings.spool_dir)
             await to_thread.run_sync(store.events.maintain, settings.retention_days)
+            await to_thread.run_sync(store.forget, max(settings.retention_days, 8))
         except Exception:
             log.exception("maintenance_failed")
         await asyncio.sleep(MAINTENANCE_SECONDS)
@@ -41,7 +44,7 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.recorder = recorder
         app.state.ingest_token = settings.load_ingest_token()
         app.state.admin_token = settings.load_admin_token()
-        app.state.conversations = http.Conversations()
+        app.state.conversations = http.Conversations(Analyzer(Catalog.load(settings.catalog)))
         maintenance = asyncio.create_task(_maintain(store, settings))
         log.info("started", version=__version__, data_dir=str(settings.data_dir))
         try:
@@ -70,5 +73,6 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(health.router, prefix="/api")
     app.include_router(ingest.router, prefix="/api")
     app.include_router(inventory.router, prefix="/api")
+    app.include_router(detections.router, prefix="/api")
     app.include_router(http.router)
     return app

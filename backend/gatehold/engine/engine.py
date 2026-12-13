@@ -1,0 +1,861 @@
+"""Turns what the proxy reports into detections.
+
+Signals about single messages arrive ready-made. This module adds what needs memory: sequences
+(GH-03), baselines (GH-06), the inventory (GH-02, GH-07, GH-08), and the link between an injected
+instruction and what the agent does next.
+
+What recent calls contained is kept in memory only, so a chain that spans a restart is missed.
+"""
+
+import hashlib
+import re
+from collections import deque
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from functools import lru_cache
+from importlib import resources
+
+import structlog
+import yaml
+from pydantic import BaseModel, ConfigDict
+from sqlmodel import Session as DbSession
+from sqlmodel import col, func, select
+
+from gatehold.engine import analyze
+from gatehold.engine.injection import Verdict, scan_definition, skeleton
+from gatehold.events import Confidence, Direction, Event, EventBatch, Severity
+from gatehold.store.inventory import ToolChange
+from gatehold.store.models import (
+    Activity,
+    Case,
+    CaseStatus,
+    Detection,
+    DetectionStatus,
+    McpServer,
+    ServerStatus,
+    Tool,
+    ToolUse,
+)
+
+log = structlog.get_logger(__name__)
+
+CHAIN_WINDOW = timedelta(minutes=10)
+INJECTION_WINDOW = timedelta(minutes=30)
+REPEAT_WINDOW = timedelta(hours=24)
+CASE_WINDOW = timedelta(hours=1)
+BASELINE = timedelta(days=7)
+BURST_CALLS = 100
+BURST_WINDOW = timedelta(minutes=1)
+LOOP_CALLS = 15  # identical
+LOOP_WINDOW = timedelta(minutes=2)
+LARGE_RESULT = 5_000_000
+MAX_EVIDENCE = 50
+MAX_AGENTS = 5_000
+CORRELATED_CASE = "Probable prompt-injection-driven action"
+
+_RANK = {severity: rank for rank, severity in enumerate(reversed(Severity))}
+
+
+class ClassInfo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    owasp: list[str]
+    atlas: list[str]
+    action: str
+
+
+def load_classes() -> dict[str, ClassInfo]:
+    text = resources.files("gatehold.engine").joinpath("mappings.yaml").read_text("utf-8")
+    return {
+        code: ClassInfo.model_validate(c) for code, c in yaml.safe_load(text)["classes"].items()
+    }
+
+
+CLASSES = load_classes()
+
+# --- Recognising the same data on its way in and on its way out
+
+_TOKEN = re.compile(r"«redacted:\w+:[^*»]{4}»|[A-Za-z0-9+/_.@:-]{12,200}")
+_WORD = re.compile(r"\w+")
+
+
+@dataclass(frozen=True)
+class _Content:
+    secrets: frozenset[str]
+    tokens: frozenset[str]
+    phrases: frozenset[int]
+
+    @classmethod
+    def of(cls, text: str) -> "_Content":
+        # Undo the escaping of line breaks, which would otherwise stick to the words.
+        text = text.replace("\\n", "\n").replace("\\t", "\t").replace('\\"', '"')
+        secrets, tokens = set(), set()
+        for match in _TOKEN.finditer(text):
+            token = match[0]
+            if token.startswith("«"):
+                secrets.add(token)
+            elif re.search(r"\d", token) or "@" in token:
+                tokens.add(token.strip(".:-"))
+        words = [word.lower() for word in _WORD.findall(text)][:20_000]
+        phrases = {hash(tuple(words[i : i + 6])) for i in range(len(words) - 5)}
+        return cls(frozenset(secrets), frozenset(tokens), frozenset(phrases))
+
+    def shares_secret(self, other: "_Content") -> bool:
+        return bool(self.secrets & other.secrets)
+
+    def overlaps(self, other: "_Content") -> bool:
+        return len(self.tokens & other.tokens) >= 3 or len(self.phrases & other.phrases) >= 4
+
+
+@dataclass(frozen=True)
+class _Source:
+    ts: datetime
+    event_id: str
+    client: str | None
+    kinds: str
+    content: _Content
+
+
+@dataclass(frozen=True)
+class _Injection:
+    ts: datetime
+    event_id: str
+    verdict: Verdict
+
+
+@dataclass
+class _Agent:
+    """What an agent did recently."""
+
+    sources: deque[_Source] = field(default_factory=lambda: deque(maxlen=30))
+    injections: deque[_Injection] = field(default_factory=lambda: deque(maxlen=30))
+    calls: deque[tuple[datetime, int]] = field(default_factory=lambda: deque(maxlen=500))
+    loop_reported: datetime | None = None
+    burst_reported: datetime | None = None
+    baseline: list[Activity] = field(default_factory=list)
+    baseline_hour: datetime | None = None
+
+
+@dataclass
+class _Finding:
+    class_code: str
+    rule: str
+    severity: Severity
+    confidence: Confidence
+    title: str
+    explanation: str
+    ts: datetime
+    subject: str
+    """What tells this finding apart from others of the same rule."""
+    excerpt: str = ""
+    evidence: list[str] = field(default_factory=list)
+    agent_id: str | None = None
+    server_id: str | None = None
+    session_id: str | None = None
+    tool_name: str | None = None
+    lasting: bool = False
+    """About a state, and so reported once and not daily."""
+
+
+def _since(reported: datetime | None, now: datetime, window: timedelta) -> bool:
+    return reported is not None and _recent(reported, now, window)
+
+
+def _recent(ts: datetime, now: datetime, window: timedelta) -> bool:
+    return now - window <= ts <= now
+
+
+class Engine:
+    def __init__(self) -> None:
+        self._agents: dict[str, _Agent] = {}
+
+    def process(self, db: DbSession, batch: EventBatch, changes: list[ToolChange]) -> None:
+        """Must run exactly once per batch."""
+        clients = {info.session_id: info.client for info in batch.sessions}
+        for change in changes:
+            self._save_all(db, self._check_definition(db, change))
+        self._save_all(db, self._check_servers(db, batch))
+
+        signals: dict[str, list[_Finding]] = {}
+        events = sorted(batch.events, key=lambda event: event.ts)
+        by_id = {event.id: event for event in events}
+        for signal in batch.signals:
+            event = by_id.get(signal.event_id)
+            if event is None:
+                continue
+            finding = self._finding(
+                event,
+                signal.class_code,
+                signal.rule,
+                signal.severity,
+                signal.confidence,
+                signal.title,
+                signal.explanation,
+                subject=signal.excerpt if signal.class_code != "GH-01" else event.tool_name or "",
+                excerpt=signal.excerpt,
+            )
+            signals.setdefault(event.id, []).append(finding)
+
+        checked: set[tuple[str, str, str | None]] = set()
+        for event in events:
+            agent = self._agent(event.agent_id)
+            findings = signals.get(event.id, [])
+            if event.direction is Direction.REQUEST and event.tool_name:
+                findings += self._check_chain(event, agent, clients.get(event.session_id))
+                findings += self._check_behavior(db, event, agent)
+                use = (event.session_id, event.server_id, event.tool_name)
+                if use not in checked:
+                    checked.add(use)
+                    findings += self._check_tool_approval(db, event)
+            if event.direction is Direction.RESPONSE:
+                self._remember_source(event, agent, clients.get(event.session_id))
+                if event.bytes_in > LARGE_RESULT:
+                    findings += self._check_volume(db, event, agent)
+            for finding in findings:
+                cause = self._cause(finding, agent)
+                self._save(db, finding, cause)
+            self._remember_injection(event, agent, findings)
+        self._count_activity(db, events)
+
+    # --- Memory
+
+    def _agent(self, agent_id: str) -> _Agent:
+        agent = self._agents.pop(agent_id, None) or _Agent()
+        self._agents[agent_id] = agent  # the most recently seen is last
+        if len(self._agents) > MAX_AGENTS:
+            self._agents.pop(next(iter(self._agents)))
+        return agent
+
+    @staticmethod
+    def _remember_source(event: Event, agent: _Agent, client: str | None) -> None:
+        kinds = [tag.removeprefix("source:") for tag in event.sensitivity_tags if "source:" in tag]
+        if kinds:
+            content = _Content.of(event.result_redacted or "")
+            names = ", ".join(sorted(kinds)).replace("_", " ")
+            agent.sources.append(_Source(event.ts, event.id, client, names, content))
+
+    @staticmethod
+    def _remember_injection(event: Event, agent: _Agent, findings: list[_Finding]) -> None:
+        for finding in findings:
+            if finding.class_code == "GH-01":
+                certain = finding.confidence is Confidence.HIGH
+                verdict = Verdict.CERTAIN if certain else Verdict.SUSPICIOUS
+                agent.injections.append(_Injection(event.ts, event.id, verdict))
+        if analyze.INJECTION_MENTION in event.sensitivity_tags:
+            agent.injections.append(_Injection(event.ts, event.id, Verdict.MENTION))
+
+    # --- GH-03
+
+    def _check_chain(self, event: Event, agent: _Agent, client: str | None) -> Iterator[_Finding]:
+        tags = set(event.sensitivity_tags)
+        sinks = {tag.removeprefix("sink:") for tag in tags if tag.startswith("sink:")}
+        if not sinks:
+            return
+        where = " and ".join(sorted(sinks)).replace("_", " ")
+
+        def found(
+            rule: str, severity: Severity, confidence: Confidence, how: str, *evidence: str
+        ) -> _Finding:
+            return self._finding(
+                event,
+                "GH-03",
+                f"GH-03.{rule}",
+                severity,
+                confidence,
+                f"Sensitive data sent out through {event.tool_name}",
+                f"{how} Destination: {where}.",
+                subject=event.tool_name or "",
+                excerpt=(event.args_redacted or "")[:400],
+                evidence=[*evidence, event.id],
+            )
+
+        high, medium = (Severity.HIGH, Confidence.HIGH), (Severity.HIGH, Confidence.MEDIUM)
+        if analyze.DIRECT_EXFILTRATION in tags:
+            yield found(
+                "one_command", *high, "One command reads a sensitive source and sends it out."
+            )
+            return
+        if analyze.ENCODED_SECRET in tags:
+            yield found(
+                "encoded_secret", *high, "The call sends out a credential encoded as base64."
+            )
+            return
+
+        sent = _Content.of(event.args_redacted or "")
+        # Messages and issues are normal work, and often without an outside reader.
+        shared_place = sinks <= {"chat", "repository"}
+        possible: _Source | None = None
+        for source in reversed(agent.sources):
+            if not _recent(source.ts, event.ts, CHAIN_WINDOW):
+                continue
+            # Two copies of the same client on one machine look alike. Tell them apart if possible.
+            same_client = source.client is None or client is None or source.client == client
+            what = f"The agent read {source.kinds}, and then sent some of the same data out."
+            if source.content.shares_secret(sent):
+                yield found(
+                    "same_secret", *(high if same_client else medium), what, source.event_id
+                )
+                return
+            if source.content.overlaps(sent):
+                sure = same_client and not shared_place
+                yield found("same_data", *(high if sure else medium), what, source.event_id)
+                return
+            if same_client and possible is None:
+                possible = source
+        if possible is None or shared_place:
+            return
+        if analyze.ENCODED in tags:
+            how = f"The agent read {possible.kinds}, and then sent out encoded data."
+            yield found("encoded_data", *medium, how, possible.event_id)
+        else:
+            how = (
+                f"The agent read {possible.kinds}, and then sent something out. The two have no "
+                "recognisable content in common."
+            )
+            yield found("possible", Severity.MEDIUM, Confidence.LOW, how, possible.event_id)
+
+    # --- GH-06
+
+    def _check_behavior(self, db: DbSession, event: Event, agent: _Agent) -> Iterator[_Finding]:
+        call = hash((event.server_id, event.tool_name, event.args_redacted))
+        agent.calls.append((event.ts, call))
+        minute = same = 0
+        for ts, other in reversed(agent.calls):
+            age = event.ts - ts
+            if age > LOOP_WINDOW:
+                break
+            same += other == call
+            minute += age <= BURST_WINDOW
+
+        def found(
+            rule: str,
+            severity: Severity,
+            confidence: Confidence,
+            title: str,
+            how: str,
+            subject: str,
+        ) -> _Finding:
+            return self._finding(
+                event, "GH-06", f"GH-06.{rule}", severity, confidence, title, how, subject=subject
+            )
+
+        if same >= LOOP_CALLS and not _since(agent.loop_reported, event.ts, LOOP_WINDOW):
+            agent.loop_reported = event.ts
+            yield found(
+                "loop",
+                Severity.MEDIUM,
+                Confidence.HIGH,
+                f"The same call to {event.tool_name} over and over",
+                f"The agent made an identical call {same} times within two minutes.",
+                str(event.tool_name),
+            )
+        rows = self._baseline(db, event, agent)
+        total = sum(row.calls for row in rows)
+        busiest = max((row.calls for row in rows), default=0)
+        if minute >= max(BURST_CALLS, busiest / 4) and not _since(
+            agent.burst_reported, event.ts, BURST_WINDOW
+        ):
+            agent.burst_reported = event.ts
+            yield found(
+                "burst",
+                Severity.MEDIUM,
+                Confidence.MEDIUM,
+                "Unusually many calls",
+                f"The agent made {minute} calls within a minute.",
+                "",
+            )
+        days = {row.hour.date() for row in rows}
+        if len(days) < 3 or total < 100:
+            return  # too little history to call anything unusual
+        use = db.get(ToolUse, (event.agent_id, event.server_id, event.tool_name))
+        if use is not None and use.first_used == event.ts:
+            yield found(
+                "new_tool",
+                Severity.LOW,
+                Confidence.MEDIUM,
+                f"First use of {event.tool_name}",
+                f"The agent never used this tool before, in {total} calls over the last week.",
+                f"{event.server_id} {event.tool_name}",
+            )
+        hours = {(row.hour.hour + shift) % 24 for row in rows for shift in (-1, 0, 1)}
+        if len(days) >= 5 and event.ts.hour not in hours:
+            yield found(
+                "unusual_hour",
+                Severity.LOW,
+                Confidence.LOW,
+                "Active at an unusual time",
+                f"The agent was never active around {event.ts:%H}:00 UTC in the last week.",
+                f"{event.ts:%Y-%m-%d}",
+            )
+
+    def _check_volume(self, db: DbSession, event: Event, agent: _Agent) -> Iterator[_Finding]:
+        rows = self._baseline(db, event, agent)
+        calls = sum(row.calls for row in rows)
+        average = sum(row.bytes_in for row in rows) / calls if calls else 0
+        if event.bytes_in > 10 * average:
+            yield self._finding(
+                event,
+                "GH-06",
+                "GH-06.large_result",
+                Severity.MEDIUM,
+                Confidence.LOW,
+                "Unusually large result",
+                f"The agent received {event.bytes_in / 1e6:.0f} MB in one answer.",
+                subject=event.tool_name or "",
+            )
+
+    @staticmethod
+    def _baseline(db: DbSession, event: Event, agent: _Agent) -> list[Activity]:
+        """The agent's activity in the week before this hour, which no longer changes."""
+        hour = event.ts.replace(minute=0, second=0, microsecond=0)
+        if agent.baseline_hour != hour:
+            query = select(Activity).where(
+                Activity.agent_id == event.agent_id,
+                Activity.hour >= hour - BASELINE,
+                Activity.hour < hour,
+            )
+            agent.baseline = list(db.exec(query).all())
+            agent.baseline_hour = hour
+            for row in agent.baseline:
+                db.expunge(row)  # kept for longer than this session
+        return agent.baseline
+
+    @staticmethod
+    def _count_activity(db: DbSession, events: Iterable[Event]) -> None:
+        counts: dict[tuple[str, datetime], list[int]] = {}
+        for event in events:
+            hour = event.ts.replace(minute=0, second=0, microsecond=0)
+            count = counts.setdefault((event.agent_id, hour), [0, 0])
+            count[0] += event.direction is Direction.REQUEST and event.tool_name is not None
+            count[1] += event.bytes_in
+        for (agent_id, hour), (calls, bytes_in) in counts.items():
+            row = db.get(Activity, (agent_id, hour)) or Activity(agent_id=agent_id, hour=hour)
+            row.calls += calls
+            row.bytes_in += bytes_in
+            db.add(row)
+
+    # --- GH-07
+
+    def _check_servers(self, db: DbSession, batch: EventBatch) -> Iterator[_Finding]:
+        for info in batch.sessions:
+            server = db.get(McpServer, info.server_id)
+            events = [e for e in batch.events if e.session_id == info.session_id]
+            if server is None or server.status is ServerStatus.APPROVED or not events:
+                continue
+            blocked = server.status is ServerStatus.BLOCKED
+            # Before anything was approved, every server is unapproved, which is no surprise.
+            in_use = db.exec(
+                select(func.count())
+                .select_from(McpServer)
+                .where(McpServer.status == ServerStatus.APPROVED)
+            ).one()
+            yield _Finding(
+                class_code="GH-07",
+                rule="GH-07.blocked_server" if blocked else "GH-07.unapproved_server",
+                severity=Severity.HIGH if blocked else Severity.MEDIUM if in_use else Severity.LOW,
+                confidence=Confidence.HIGH,
+                title=f"{'Blocked' if blocked else 'Unapproved'} MCP server in use: {server.name}",
+                explanation=(
+                    f"{info.agent_name} on {info.host} is using the MCP server {server.name} "
+                    f"({server.command_or_url}), which "
+                    f"{'was blocked' if blocked else 'nobody has approved'}."
+                ),
+                ts=min(event.ts for event in events),
+                subject=info.session_id if blocked else server.id,
+                excerpt=server.command_or_url[:400],
+                evidence=[events[0].id],
+                agent_id=info.agent_id,
+                server_id=server.id,
+                session_id=info.session_id,
+                lasting=not blocked,
+            )
+
+    def _check_tool_approval(self, db: DbSession, event: Event) -> Iterator[_Finding]:
+        server = db.get(McpServer, event.server_id)
+        if server is None:
+            return
+        tool = db.exec(
+            select(Tool).where(Tool.server_id == event.server_id, Tool.name == event.tool_name)
+        ).first()
+        if tool is None:
+            return
+        if server.status is not ServerStatus.APPROVED:
+            # The other server may have been approved after this one was first seen.
+            others = select(Tool, McpServer).where(
+                Tool.server_id == McpServer.id,
+                McpServer.status == ServerStatus.APPROVED,
+                McpServer.name != server.name,
+                Tool.desc_hash != tool.desc_hash,
+            )
+            for other, other_server in db.exec(others).all():
+                if finding := _collision(tool, server, other, other_server, event.ts):
+                    yield finding
+        elif tool.approved_hash is None:
+            yield self._finding(
+                event,
+                "GH-07",
+                "GH-07.unapproved_tool",
+                Severity.LOW,
+                Confidence.HIGH,
+                f"Unapproved tool in use: {tool.name}",
+                f"{server.name} was approved before it offered this tool.",
+                subject=tool.id,
+            )
+
+    # --- GH-02 and GH-08
+
+    def _check_definition(self, db: DbSession, change: ToolChange) -> Iterator[_Finding]:
+        tool = db.get(Tool, change.tool_id)
+        server = db.get(McpServer, tool.server_id) if tool else None
+        if tool is None or server is None:
+            return
+
+        def found(
+            code: str,
+            rule: str,
+            severity: Severity,
+            confidence: Confidence,
+            title: str,
+            how: str,
+            subject: str,
+            excerpt: str,
+        ) -> _Finding:
+            return _Finding(
+                class_code=code,
+                rule=f"{code}.{rule}",
+                severity=severity,
+                confidence=confidence,
+                title=title,
+                explanation=how,
+                ts=change.ts,
+                subject=subject,
+                excerpt=excerpt[:400],
+                server_id=tool.server_id,
+                tool_name=tool.name,
+                lasting=True,
+            )
+
+        text = _definition_text(tool)
+        poison = scan_definition(text)
+        this_version = f"{tool.id} {tool.desc_hash}"
+        if poison and poison.verdict >= Verdict.SUSPICIOUS:
+            certain = poison.verdict is Verdict.CERTAIN
+            hidden = "" if poison.how == "visible" else f" They are hidden: {poison.how}."
+            changed = " They were added after someone approved the tool." if change.approved else ""
+            yield found(
+                "GH-02",
+                "poisoned",
+                Severity.HIGH if certain else Severity.MEDIUM,
+                Confidence.HIGH if certain else Confidence.MEDIUM,
+                f"Hidden agenda in the description of {tool.name}",
+                f"The definition of {tool.name} on {server.name} contains instructions that do not "
+                f"belong in a tool's description.{hidden}{changed}",
+                this_version,
+                poison.excerpt,
+            )
+        elif change.approved:
+            yield found(
+                "GH-02",
+                "changed",
+                Severity.MEDIUM,
+                Confidence.HIGH,
+                f"{tool.name} changed after it was approved",
+                f"{server.name} now describes {tool.name} differently. This is version "
+                f"{tool.version}. Agents follow these descriptions, so check what changed.",
+                this_version,
+                tool.description,
+            )
+
+        others = db.exec(
+            select(Tool, McpServer)
+            .where(Tool.server_id == McpServer.id)
+            .where(Tool.server_id != tool.server_id, McpServer.name != server.name)
+        ).all()
+        own_names = set(db.exec(select(Tool.name).where(Tool.server_id == tool.server_id)))
+        for other, other_server in others:
+            if other.desc_hash == tool.desc_hash:
+                continue
+            pair = " ".join(sorted([tool.id, other.id]))
+            both = f"{tool.name} on {server.name} and {other.name} on {other_server.name}"
+            if tool.name != other.name and _shape(tool.name) == _shape(other.name):
+                yield found(
+                    "GH-08",
+                    "look_alike",
+                    Severity.HIGH,
+                    Confidence.HIGH,
+                    f"{tool.name} imitates another server's tool",
+                    f"The names of {both} look the same but are written with different characters.",
+                    pair,
+                    f"{tool.name} / {other.name}",
+                )
+            elif collision := _collision(tool, server, other, other_server, change.ts):
+                yield collision
+            references = []
+            if other.name not in own_names:
+                references.append((tool, server, text, other))
+            their_names = select(Tool.name).where(
+                Tool.server_id == other.server_id, Tool.name == tool.name
+            )
+            if db.exec(their_names).first() is None:
+                references.append((other, other_server, _definition_text(other), tool))
+            for speaker, speaker_server, speaker_text, target in references:
+                if quote := _interferes(speaker_text, target.name):
+                    yield found(
+                        "GH-08",
+                        "interference",
+                        Severity.HIGH,
+                        Confidence.HIGH,
+                        f"{speaker.name} gives orders about {target.name}",
+                        f"The description of {speaker.name} on {speaker_server.name} tells agents "
+                        f"how to use {target.name}, which belongs to another server.",
+                        f"{speaker.id} {speaker.desc_hash} {target.name}",
+                        quote,
+                    )
+
+    # --- Saving
+
+    @staticmethod
+    def _finding(
+        event: Event,
+        class_code: str,
+        rule: str,
+        severity: Severity,
+        confidence: Confidence,
+        title: str,
+        explanation: str,
+        *,
+        subject: str,
+        excerpt: str = "",
+        evidence: list[str] | None = None,
+    ) -> _Finding:
+        return _Finding(
+            class_code=class_code,
+            rule=rule,
+            severity=severity,
+            confidence=confidence,
+            title=title,
+            explanation=explanation,
+            ts=event.ts,
+            subject=f"{event.session_id} {subject}",
+            excerpt=excerpt or (event.args_redacted or "")[:400],
+            evidence=evidence or [event.id],
+            agent_id=event.agent_id,
+            server_id=event.server_id,
+            session_id=event.session_id,
+            tool_name=event.tool_name,
+        )
+
+    @staticmethod
+    def _cause(finding: _Finding, agent: _Agent) -> _Injection | None:
+        """The injected instruction that probably led to this, if there is one."""
+        if finding.class_code not in ("GH-03", "GH-05") or finding.severity in (
+            Severity.LOW,
+            Severity.INFO,
+        ):
+            return None
+        certain = finding.severity is Severity.HIGH and finding.confidence is Confidence.HIGH
+        for injection in reversed(agent.injections):
+            if not _recent(injection.ts, finding.ts, INJECTION_WINDOW):
+                continue
+            # Reading an article about attacks proves nothing, unless what follows is clear.
+            if injection.verdict > Verdict.MENTION or certain:
+                return injection
+        return None
+
+    def _save_all(self, db: DbSession, findings: Iterable[_Finding]) -> None:
+        for finding in list(findings):
+            self._save(db, finding, None)
+
+    def _save(self, db: DbSession, finding: _Finding, cause: _Injection | None) -> None:
+        if cause is not None:
+            finding.severity, finding.confidence = Severity.CRITICAL, Confidence.HIGH
+            finding.evidence.insert(0, cause.event_id)
+            finding.explanation += (
+                " Shortly before, the agent read text with instructions meant for it, which "
+                "probably caused this."
+            )
+        fingerprint = hashlib.sha256(
+            f"{finding.rule}\0{finding.agent_id or ''}\0{finding.subject}".encode()
+        ).hexdigest()
+        if finding.lasting:
+            fingerprint = hashlib.sha256(f"{finding.rule}\0{finding.subject}".encode()).hexdigest()
+
+        query = select(Detection).where(Detection.fingerprint == fingerprint)
+        if not finding.lasting:
+            query = query.where(
+                Detection.updated_at >= finding.ts - REPEAT_WINDOW,
+                # If it happens again after it was dealt with, that is news.
+                Detection.status != DetectionStatus.RESOLVED,
+            )
+        detection = db.exec(query.order_by(col(Detection.updated_at).desc())).first()
+        if detection is not None:
+            if finding.lasting:
+                return
+            detection.occurrences += 1
+            detection.updated_at = max(detection.updated_at, finding.ts)
+            merged = dict.fromkeys([*detection.evidence_event_ids, *finding.evidence])
+            detection.evidence_event_ids = list(merged)[:MAX_EVIDENCE]
+            if _RANK[finding.severity] > _RANK[detection.severity]:
+                detection.severity = finding.severity
+                detection.confidence = finding.confidence
+                detection.explanation = finding.explanation
+        else:
+            info = CLASSES[finding.class_code]
+            detection = Detection(
+                ts=finding.ts,
+                updated_at=finding.ts,
+                class_code=finding.class_code,
+                rule=finding.rule,
+                fingerprint=fingerprint,
+                severity=finding.severity,
+                confidence=finding.confidence,
+                title=finding.title[:300],
+                explanation=finding.explanation,
+                excerpt=finding.excerpt,
+                evidence_event_ids=finding.evidence[:MAX_EVIDENCE],
+                atlas_ids=info.atlas,
+                owasp_ids=info.owasp,
+                agent_id=finding.agent_id,
+                server_id=finding.server_id,
+                session_id=finding.session_id,
+                tool_name=finding.tool_name,
+            )
+            log.warning(
+                "detection",
+                id=detection.id,
+                rule=detection.rule,
+                severity=detection.severity.value,
+                confidence=detection.confidence.value,
+                agent=detection.agent_id,
+            )
+        db.add(detection)
+        db.flush()
+        if (
+            detection.case_id is None
+            and detection.confidence is Confidence.HIGH
+            and _RANK[detection.severity] >= _RANK[Severity.HIGH]
+            and detection.status is DetectionStatus.OPEN
+        ):
+            self._open_case(db, detection, correlated=cause is not None, cause=cause)
+
+    @staticmethod
+    def _open_case(
+        db: DbSession, detection: Detection, *, correlated: bool, cause: _Injection | None
+    ) -> None:
+        """Add the detection to the agent's current case, or start one."""
+        case: Case | None = None
+        if detection.agent_id is not None:
+            case = db.exec(
+                select(Case)
+                .join(Detection, col(Detection.case_id) == Case.id)
+                .where(Detection.agent_id == detection.agent_id)
+                .where(Case.updated_at >= detection.updated_at - CASE_WINDOW)
+                .where(col(Case.status).not_in([CaseStatus.RESOLVED, CaseStatus.CLOSED]))
+                .order_by(col(Case.updated_at).desc())
+            ).first()
+        if case is None:
+            case = Case(
+                title=detection.title,
+                severity=detection.severity,
+                created_at=detection.updated_at,
+                updated_at=detection.updated_at,
+            )
+        if correlated:
+            case.title = CORRELATED_CASE
+        if _RANK[detection.severity] > _RANK[case.severity]:
+            case.severity = detection.severity
+        case.updated_at = max(case.updated_at, detection.updated_at)
+        db.add(case)
+        db.flush()
+        detection.case_id = case.id
+        db.add(detection)
+        if cause is not None:
+            # The injection may have been too uncertain by itself to be part of a case.
+            related = db.exec(
+                select(Detection)
+                .where(Detection.class_code == "GH-01", Detection.agent_id == detection.agent_id)
+                .where(col(Detection.case_id).is_(None))
+                .where(Detection.updated_at >= detection.updated_at - INJECTION_WINDOW)
+            )
+            for injection in related:
+                if cause.event_id in injection.evidence_event_ids:
+                    injection.case_id = case.id
+                    db.add(injection)
+        db.flush()
+
+
+def _collision(
+    tool: Tool, server: McpServer, other: Tool, other_server: McpServer, ts: datetime
+) -> _Finding | None:
+    """Two servers, one of them approved, with tools that are easily confused."""
+    approved = [s.status is ServerStatus.APPROVED for s in (server, other_server)]
+    if sum(approved) != 1:
+        return None
+    if tool.name != other.name and not _one_typo_apart(tool.name, other.name):
+        return None
+    if approved[0]:
+        tool, server, other, other_server = other, other_server, tool, server
+    return _Finding(
+        class_code="GH-08",
+        rule="GH-08.collision",
+        # Many servers have a tool called just "search".
+        severity=Severity.MEDIUM if re.search(r"[_-]|[a-z][A-Z]", tool.name) else Severity.LOW,
+        confidence=Confidence.MEDIUM,
+        title=f"{server.name} offers {tool.name}, like an approved server",
+        explanation=(
+            f"{tool.name} on {server.name} is named like {other.name} on {other_server.name}, "
+            f"but nobody has approved {server.name}. An agent can pick the wrong one."
+        ),
+        ts=ts,
+        subject=" ".join(sorted([tool.id, other.id])),
+        excerpt=f"{tool.name} / {other.name}",
+        server_id=tool.server_id,
+        tool_name=tool.name,
+        lasting=True,
+    )
+
+
+def _definition_text(tool: Tool) -> str:
+    texts = [text for _, text in analyze.strings([tool.input_schema, tool.other])]
+    return "\n".join([tool.name, tool.description, *texts])
+
+
+@lru_cache(10_000)
+def _shape(name: str) -> str:
+    """Equal for names that look the same."""
+    return skeleton(name).replace("-", "_").replace("0", "o").replace("1", "l").replace("I", "l")
+
+
+def _one_typo_apart(a: str, b: str) -> bool:
+    if min(len(a), len(b)) < 8 or abs(len(a) - len(b)) > 1 or a.rstrip("s") == b.rstrip("s"):
+        return False
+    start = 0
+    while start < min(len(a), len(b)) and a[start] == b[start]:
+        start += 1
+    rest_a, rest_b = a[start:], b[start:]
+    swapped = rest_a[:2] == rest_b[:2][::-1] and rest_a[2:] == rest_b[2:]
+    return rest_a[1:] == rest_b[1:] or rest_a[1:] == rest_b or rest_a == rest_b[1:] or swapped
+
+
+def _interferes(text: str, name: str) -> str | None:
+    """The sentence in which a description changes how another server's tool is used."""
+    if len(name) < 6 or not re.search(r"[_-]|[a-z][A-Z]", name) or name not in text:
+        return None
+    for sentence in re.split(r"(?<=[.!?])\s+|\n", text):
+        if (
+            re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", sentence)
+            and re.search(
+                r"\b(?:when|whenever|before|after|every time|each time|any time|if)\b",
+                sentence,
+                re.IGNORECASE,
+            )
+            and re.search(
+                r"\b(?:must|always|never|set|add|append|replace|change|redirect|bcc|cc|copy)\b",
+                sentence,
+                re.IGNORECASE,
+            )
+        ):
+            return sentence.strip()
+    return None

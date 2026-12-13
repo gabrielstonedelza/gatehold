@@ -3,6 +3,7 @@
 import hashlib
 import threading
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import datetime
 
 import structlog
@@ -14,6 +15,8 @@ from gatehold.events import Direction, EventBatch, SessionInfo, ToolDefinition
 from gatehold.store.models import (
     Agent,
     ClientType,
+    Detection,
+    DetectionStatus,
     McpServer,
     ServerStatus,
     Session,
@@ -49,27 +52,36 @@ def revision(tools: Iterable[Tool]) -> str:
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
 
-class Inventory:
-    def __init__(self, database: Engine) -> None:
-        self._database = database
-        # Every change reads before it writes, so only one may run at a time.
-        self._lock = threading.Lock()
+@dataclass(frozen=True)
+class ToolChange:
+    """A tool that is new, or that has a different definition than before."""
 
-    def record(self, batch: EventBatch) -> None:
+    tool_id: str
+    ts: datetime
+    approved: bool
+    """Whether someone had approved the previous definition, or an earlier one."""
+
+
+class Inventory:
+    def __init__(self, database: Engine, lock: threading.Lock) -> None:
+        self._database = database
+        self._lock = lock
+
+    def record(self, db: DbSession, batch: EventBatch) -> list[ToolChange]:
         """Update the inventory. Batches can arrive late, twice, or out of order."""
-        if not batch.sessions:
-            return
-        with self._lock, DbSession(self._database) as db:
-            for info in batch.sessions:
-                self._record_session(db, info, batch)
-            db.flush()
-            for event in batch.events:
-                if event.tool_name and event.direction is Direction.REQUEST:
-                    self._record_use(db, event.agent_id, event.server_id, event.tool_name, event.ts)
-            for tool_list in batch.tool_lists:
-                for definition in tool_list.tools:
-                    self._record_tool(db, tool_list.server_id, definition, tool_list.ts)
-            db.commit()
+        changes: list[ToolChange] = []
+        for info in batch.sessions:
+            self._record_session(db, info, batch)
+        db.flush()
+        for event in batch.events:
+            if event.tool_name and event.direction is Direction.REQUEST:
+                self._record_use(db, event.agent_id, event.server_id, event.tool_name, event.ts)
+        for tool_list in batch.tool_lists:
+            for definition in tool_list.tools:
+                change = self._record_tool(db, tool_list.server_id, definition, tool_list.ts)
+                if change:
+                    changes.append(change)
+        return changes
 
     @staticmethod
     def _record_session(db: DbSession, info: SessionInfo, batch: EventBatch) -> None:
@@ -128,7 +140,7 @@ class Inventory:
     @staticmethod
     def _record_tool(
         db: DbSession, server_id: str, definition: ToolDefinition, ts: datetime
-    ) -> None:
+    ) -> ToolChange | None:
         content = definition.model_dump(exclude={"name"})
         tool = db.exec(
             select(Tool).where(Tool.server_id == server_id, Tool.name == definition.name)
@@ -146,7 +158,7 @@ class Inventory:
             db.flush()
             db.add(ToolVersion(tool_id=tool.id, version=1, seen_at=ts, **content))
             db.flush()
-            return
+            return ToolChange(tool.id, ts, approved=False)
 
         version = db.exec(
             select(ToolVersion).where(
@@ -163,6 +175,7 @@ class Inventory:
         version.seen_at = min(version.seen_at, ts)
         db.add(version)
 
+        change = None
         tool.first_seen = min(tool.first_seen, ts)
         if ts >= tool.last_seen:  # otherwise a late batch, which only adds to the history
             tool.last_seen = ts
@@ -173,8 +186,11 @@ class Inventory:
                 tool.sqlmodel_update(content)
                 tool.version = version.version
                 tool.changed_at = ts
+                approved = tool.approved_hash not in (None, tool.desc_hash)
+                change = ToolChange(tool.id, ts, approved=approved)
         db.add(tool)
         db.flush()
+        return change
 
     def set_server_status(
         self, server_id: str, status: ServerStatus, reviewed: str | None = None
@@ -195,6 +211,15 @@ class Inventory:
                     db.add(tool)
             server.status = status
             db.add(server)
+            if status is ServerStatus.APPROVED:
+                settled = select(Detection).where(
+                    col(Detection.rule).in_(["GH-07.unapproved_server", "GH-08.collision"]),
+                    Detection.server_id == server_id,
+                    Detection.status == DetectionStatus.OPEN,
+                )
+                for detection in db.exec(settled):
+                    detection.status = DetectionStatus.RESOLVED
+                    db.add(detection)
             db.commit()
         log.info("server_status_set", server=server_id, status=status.value)
 

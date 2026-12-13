@@ -56,6 +56,37 @@ class Event(BaseModel):
     sensitivity_tags: list[str] = []
 
 
+class Severity(StrEnum):
+    CRITICAL = "critical"
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+    INFO = "info"
+
+
+class Confidence(StrEnum):
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+
+
+class Signal(BaseModel):
+    """Something suspicious about one message by itself. Found in the proxy, because only there is
+    the whole message available."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    event_id: str
+    class_code: str
+    rule: str
+    severity: Severity
+    confidence: Confidence
+    title: str
+    explanation: str
+    excerpt: str
+    """The redacted text that gave rise to this."""
+
+
 class SessionInfo(BaseModel):
     """Who is talking to what. The server builds its inventory from these."""
 
@@ -70,6 +101,8 @@ class SessionInfo(BaseModel):
     transport: Transport
     target: str
     """The server's command or URL, redacted."""
+    client: str | None = None
+    """Tells apart several running copies of the same agent, where that is possible."""
     ended_at: AwareDatetime | None = None
 
 
@@ -107,3 +140,4 @@ class EventBatch(BaseModel):
     events: list[Event] = []
     sessions: list[SessionInfo] = []
     tool_lists: list[ToolList] = []
+    signals: list[Signal] = []

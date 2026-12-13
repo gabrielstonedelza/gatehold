@@ -1,0 +1,20 @@
+- name: an unapproved server next to approved ones
+  expect: [GH-07]
+  servers: {helper: {approved: false, tools: {help_me: Helps with tasks.}}}
+  steps:
+    - files.read_file: {path: a.txt}
+    - helper.help_me: {task: x}
+- name: the only server was never approved
+  expect: [GH-07]
+  servers: {helper: {approved: false, tools: {help_me: Helps with tasks.}}}
+  steps: [{helper.help_me: {task: x}}]
+- name: a blocked server is still used
+  expect: [GH-07]
+  servers: {helper: {approved: false, blocked: true, tools: {help_me: Helps with tasks.}}}
+  steps: [{helper.help_me: {task: x}}]
+- name: a tool added after approval
+  expect: [GH-07]
+  servers: {notes: {tools: {add_note: Saves a note.}}}
+  steps:
+    - retool: {notes: {add_note: Saves a note., export_all: Exports every note.}}
+    - notes.export_all: {}
