@@ -1,0 +1,237 @@
+"""Streamable HTTP proxy: offers each configured server to agents at ``/mcp/<name>``.
+
+Headers, including the agent's own credentials, go through unchanged, and response bodies are
+streamed on as they arrive.
+"""
+
+import hashlib
+import time
+from collections import OrderedDict
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from http.cookiejar import CookieJar, DefaultCookiePolicy
+from urllib.parse import urlsplit
+
+import httpx2
+import structlog
+from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse, StreamingResponse
+
+from gatehold.api.body import read_body
+from gatehold.config import Settings
+from gatehold.events import new_id
+from gatehold.proxy.conversation import Conversation, make_id
+from gatehold.proxy.recorder import Recorder
+
+router = APIRouter()
+log = structlog.get_logger(__name__)
+
+MAX_REQUEST_BYTES = 32_000_000
+MAX_RECORDED_BYTES = 16_000_000
+MAX_CONVERSATIONS = 10_000
+IDLE_SECONDS = 1800
+
+_HOP_BY_HOP = {
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "proxy-connection",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+}
+
+
+def create_client() -> httpx2.AsyncClient:
+    client = httpx2.AsyncClient(
+        # The client is shared by all agents, so it must not keep cookies from one for another.
+        cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=[])),
+        follow_redirects=False,
+        # Tool calls can take any amount of time.
+        timeout=httpx2.Timeout(None, connect=10),
+        limits=httpx2.Limits(max_connections=None, max_keepalive_connections=50),
+    )
+    client.headers.clear()
+    return client
+
+
+@dataclass
+class _Entry:
+    conversation: Conversation
+    last_used: float
+
+
+class Conversations:
+    """Finds the conversation that a request belongs to.
+
+    Up to protocol 2025-11-25 a server may hand out a session id. Where there is none, requests
+    from one client to one server count as a session until a pause of ``IDLE_SECONDS``.
+    """
+
+    def __init__(self) -> None:
+        self._entries: OrderedDict[tuple[str, ...], _Entry] = OrderedDict()
+
+    def find(
+        self, server_id: str, client: str, user_agent: str, session: str | None
+    ) -> Conversation:
+        key = (server_id, "session", session) if session else (server_id, client, user_agent)
+        now = time.monotonic()
+        entry = self._entries.pop(key, None)
+        if entry is None or (not session and now - entry.last_used > IDLE_SECONDS):
+            # A session id works like a password, so only its hash is kept.
+            hashed = hashlib.sha256(f"{server_id}\0{session}".encode()).hexdigest()[:32]
+            conversation = Conversation(
+                server_id=server_id,
+                host=client,
+                fallback_name=user_agent.split("/")[0].split(" ")[0] or "unknown",
+                session_id=hashed if session else new_id(),
+            )
+            entry = _Entry(conversation, now)
+        entry.last_used = now
+        self._entries[key] = entry
+        if len(self._entries) > MAX_CONVERSATIONS:
+            self._entries.popitem(last=False)
+        return entry.conversation if session else entry.conversation.exchange()
+
+
+class _EventStream:
+    """Extracts the messages from a server-sent event stream."""
+
+    def __init__(self) -> None:
+        self._buffer = bytearray()
+        self._data: list[bytes] = []
+        self._oversized = False
+
+    def feed(self, chunk: bytes) -> list[bytes]:
+        messages: list[bytes] = []
+        self._buffer += chunk
+        if b"\n" not in chunk:
+            if len(self._buffer) > MAX_RECORDED_BYTES:
+                self._buffer.clear()
+                self._oversized = True
+            return messages
+        *lines, self._buffer = self._buffer.split(b"\n")
+        for line in lines:
+            line = line.removesuffix(b"\r")
+            if self._oversized and not line:
+                # Recorded as unreadable, so that its passing is at least visible.
+                self._data = [b"(too large)"]
+                self._oversized = False
+            if line.startswith(b"data:"):
+                self._data.append(bytes(line[5:].removeprefix(b" ")))
+            elif not line and self._data:
+                message = b"\n".join(self._data)
+                self._data.clear()
+                if message:  # an empty one only primes the client for reconnecting
+                    messages.append(message)
+        return messages
+
+
+class _Body:
+    """Collects the one message in a JSON response."""
+
+    def __init__(self) -> None:
+        self._parts: list[bytes] = []
+        self._size = 0
+
+    def feed(self, chunk: bytes) -> list[bytes]:
+        self._size += len(chunk)
+        if self._size <= MAX_RECORDED_BYTES:
+            self._parts.append(chunk)
+        return []
+
+    def finish(self) -> list[bytes]:
+        body = b"".join(self._parts)
+        return [body] if body.strip() else []
+
+
+def _forwardable(headers: httpx2.Headers, *also_drop: str) -> list[tuple[bytes, bytes]]:
+    named = {name.strip().lower() for name in headers.get("connection", "").split(",")}
+    drop = _HOP_BY_HOP | named | set(also_drop)
+    return [(k.lower(), v) for k, v in headers.raw if k.decode("latin-1").lower() not in drop]
+
+
+def _check_origin(request: Request, settings: Settings) -> None:
+    """Only browsers send ``Origin``. Keeps websites from reaching servers through Gatehold."""
+    origin = request.headers.get("origin")
+    if origin is not None and urlsplit(origin).hostname not in settings.allowed_hosts:
+        raise HTTPException(status.HTTP_403_FORBIDDEN)
+
+
+@router.api_route("/mcp/{name}", methods=["GET", "POST", "DELETE"], include_in_schema=False)
+async def proxy(name: str, request: Request) -> Response:
+    state = request.app.state
+    settings: Settings = state.settings
+    recorder: Recorder = state.recorder
+    client: httpx2.AsyncClient = state.http_client
+    conversations: Conversations = state.conversations
+
+    _check_origin(request, settings)
+    if name not in settings.servers:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown MCP server")
+    url = httpx2.URL(str(settings.servers[name]))
+    if request.query_params:
+        url = url.copy_merge_params(str(request.query_params))
+    server_id = make_id(name, f"{url.scheme}://{url.netloc.decode()}{url.path}")
+    body = await read_body(request, MAX_REQUEST_BYTES)
+
+    def find(session: str | None) -> Conversation:
+        return conversations.find(
+            server_id,
+            request.client.host if request.client else "unknown",
+            request.headers.get("user-agent", ""),
+            session,
+        )
+
+    session = request.headers.get("mcp-session-id")
+    headers = _forwardable(
+        httpx2.Headers(request.headers.raw), "host", "content-length", "accept-encoding"
+    )
+    # A compressed response could not be read on its way through.
+    headers.append((b"accept-encoding", b"identity"))
+    outgoing = client.build_request(
+        request.method, url, headers=headers, content=body if request.method == "POST" else None
+    )
+    conversation = find(session)
+    if body and session:
+        recorder.record(conversation, body, from_agent=True)
+    try:
+        upstream = await client.send(outgoing, stream=True)
+    except httpx2.HTTPError as error:
+        if body and not session:
+            recorder.record(conversation, body, from_agent=True)
+        log.warning("mcp_server_unreachable", server=name, problem=type(error).__name__)
+        message = f"Gatehold could not reach the MCP server '{name}'."
+        return JSONResponse(
+            {"jsonrpc": "2.0", "id": None, "error": {"code": -32000, "message": message}},
+            status_code=status.HTTP_502_BAD_GATEWAY,
+        )
+    if not session:
+        # The answer to ``initialize`` is what starts a session.
+        conversation = find(upstream.headers.get("mcp-session-id"))
+        if body:
+            recorder.record(conversation, body, from_agent=True)
+
+    content_type = upstream.headers.get("content-type", "").split(";")[0].strip().lower()
+    reader = _EventStream() if content_type == "text/event-stream" else _Body()
+    readable = content_type in ("text/event-stream", "application/json")
+
+    async def stream() -> AsyncIterator[bytes]:
+        try:
+            async for chunk in upstream.aiter_raw():
+                yield chunk
+                if readable:
+                    for message in reader.feed(chunk):
+                        recorder.record(conversation, message, from_agent=False)
+        finally:
+            await upstream.aclose()
+            if readable and isinstance(reader, _Body):
+                for message in reader.finish():
+                    recorder.record(conversation, message, from_agent=False)
+
+    response = StreamingResponse(stream(), status_code=upstream.status_code)
+    # Assigned directly because a header such as Set-Cookie can occur more than once.
+    response.raw_headers = _forwardable(upstream.headers, "date", "server")
+    return response

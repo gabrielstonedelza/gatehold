@@ -1,15 +1,16 @@
-"""The ``gatehold`` command."""
+"""The ``gatehold`` command.
 
-import ssl
+Commands import what they need themselves: ``gatehold wrap`` runs once per MCP server each time an
+agent starts, and should not have to load the web server and databases.
+"""
+
+import sys
 from typing import Annotated, Any
 
-import httpx2
 import typer
-import uvicorn
 from pydantic import ValidationError
 
 from gatehold import __version__
-from gatehold.api.app import create_app
 from gatehold.config import Settings
 from gatehold.logs import configure_logging
 
@@ -62,6 +63,10 @@ def up(
     port: Annotated[int | None, typer.Option(help="Port to listen on.")] = None,
 ) -> None:
     """Run the Gatehold server."""
+    import uvicorn
+
+    from gatehold.api.app import create_app
+
     settings = _load_settings(host=host, port=port)
     configure_logging(settings)
     uvicorn.run(
@@ -73,7 +78,24 @@ def up(
         log_config=None,
         access_log=False,
         server_header=False,
+        # Agents can hold a stream open indefinitely.
+        timeout_graceful_shutdown=5,
     )
+
+
+@app.command(context_settings={"allow_interspersed_args": False})
+def wrap(
+    command: Annotated[list[str], typer.Argument(help="The MCP server's command and arguments.")],
+    name: Annotated[
+        str | None, typer.Option(help="Name for the server. Guessed from the command if not given.")
+    ] = None,
+) -> None:
+    """Run a stdio MCP server through Gatehold."""
+    from gatehold.proxy.stdio import wrap as run
+
+    settings = _load_settings()
+    configure_logging(settings)
+    sys.exit(run(settings, command, name))
 
 
 @app.command()
@@ -83,18 +105,14 @@ def status(
     ] = None,
 ) -> None:
     """Show whether the Gatehold server is healthy."""
+    import httpx2
+
     settings = _load_settings()
-    context = ssl.create_default_context()
-    if settings.tls_cert:
-        context.load_verify_locations(settings.tls_cert)
-    if url is None:
-        scheme = "https" if settings.tls_cert else "http"
-        host = "127.0.0.1" if settings.host in ("0.0.0.0", "::") else settings.host  # noqa: S104
-        url = f"{scheme}://{f'[{host}]' if ':' in host else host}:{settings.port}"
+    url = (url or settings.local_url).rstrip("/")
     try:
         # trust_env=False: a proxy from the environment must not see or answer this.
-        with httpx2.Client(verify=context, trust_env=False, timeout=5) as client:
-            health = client.get(f"{url.rstrip('/')}/api/health").json()
+        with httpx2.Client(verify=settings.ssl_context(), trust_env=False, timeout=5) as client:
+            health = client.get(f"{url}/api/health").json()
         state, version, components = health["status"], health["version"], health["components"]
     except httpx2.HTTPError as error:
         raise _fail(f"Gatehold is not reachable at {url}: {error}") from None

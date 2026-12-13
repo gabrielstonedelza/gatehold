@@ -1,44 +1,20 @@
-"""Event store: Parquet files partitioned by ``date/agent``, queried with DuckDB."""
+"""Event store: Parquet files partitioned by ``date/agent``, queried with DuckDB.
 
+Every batch becomes a new file, so maintenance regularly merges small files and deletes old days.
+A batch can arrive twice, so queries and merges drop events with an id already seen.
+"""
+
+import shutil
+import threading
+import time
 from collections.abc import Sequence
-from datetime import UTC, datetime
-from enum import StrEnum
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
 import duckdb
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from gatehold.store.models import Decision, new_id
-
-
-class Direction(StrEnum):
-    REQUEST = "request"
-    RESPONSE = "response"
-
-
-class Event(BaseModel):
-    """One MCP message. Callers must redact secrets before building an Event (spec section 11)."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    id: str = Field(default_factory=new_id)
-    ts: AwareDatetime
-    session_id: str
-    # Becomes a directory name, so it must not be able to leave the events directory.
-    agent_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
-    server_id: str
-    tool_name: str | None = None
-    direction: Direction
-    method: str
-    args_redacted: str | None = None
-    result_redacted: str | None = None
-    bytes_in: int = 0
-    bytes_out: int = 0
-    latency_ms: float | None = None
-    policy_decision: Decision = Decision.ALLOW
-    sensitivity_tags: list[str] = []
-
+from gatehold.events import Event, new_id
 
 _COLUMNS = {
     "id": "VARCHAR",
@@ -57,6 +33,14 @@ _COLUMNS = {
     "policy_decision": "VARCHAR",
     "sensitivity_tags": "VARCHAR[]",
 }
+_SELECT = (
+    f"SELECT DISTINCT ON (id) {', '.join(_COLUMNS)} "  # noqa: S608 (constants only)
+    "FROM read_parquet(?, hive_partitioning = false)"
+)
+
+MERGE_MIN_FILES = 20
+MERGE_MAX_BYTES = 16 * 1024 * 1024
+MERGE_MIN_AGE = 600  # seconds
 
 
 def _connect() -> duckdb.DuckDBPyConnection:
@@ -69,33 +53,41 @@ def _connect() -> duckdb.DuckDBPyConnection:
 class EventStore:
     def __init__(self, root: Path) -> None:
         self._root = root
+        # Keeps maintenance from deleting files that a query has listed but not yet read.
+        self._lock = threading.Lock()
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
 
-    def write(self, events: Sequence[Event]) -> None:
-        """Persist a batch as one new file per date and agent."""
+    def write(self, events: Sequence[Event], batch_id: str | None = None) -> None:
+        """Persist a batch as one file per date and agent. Repeating a ``batch_id`` replaces its
+        files instead of adding to them."""
         partitions: dict[tuple[str, str], list[Event]] = {}
         for event in events:
             key = (event.ts.astimezone(UTC).date().isoformat(), event.agent_id)
             partitions.setdefault(key, []).append(event)
-        for (date, agent), batch in partitions.items():
-            self._write_file(self._root / f"date={date}" / f"agent={agent}", batch)
+        name = batch_id or new_id()
+        for (day, agent), batch in partitions.items():
+            directory = self._root / f"date={day}" / f"agent={agent}"
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self._write_file(directory / f"{name}.parquet", batch)
 
-    def _write_file(self, directory: Path, events: list[Event]) -> None:
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        name = uuid4().hex
-        temporary = directory / f"{name}.tmp"
+    def _write_file(self, path: Path, events: list[Event]) -> None:
         columns = ", ".join(f"{column} {kind}" for column, kind in _COLUMNS.items())
         placeholders = ", ".join("?" for _ in _COLUMNS)
+        with _connect() as db:
+            db.execute(f"CREATE TABLE batch ({columns})")
+            db.executemany(
+                f"INSERT INTO batch VALUES ({placeholders})",  # noqa: S608 (constants only)
+                [self._row(event) for event in events],
+            )
+            self._save(db.table("batch"), path)
+
+    @staticmethod
+    def _save(rows: duckdb.DuckDBPyRelation, path: Path) -> None:
+        # Renamed last, so readers never see a half-written file.
+        temporary = path.with_name(f"{uuid4().hex}.tmp")
         try:
-            with _connect() as db:
-                db.execute(f"CREATE TABLE batch ({columns})")
-                db.executemany(
-                    f"INSERT INTO batch VALUES ({placeholders})",  # noqa: S608 (constants only)
-                    [self._row(event) for event in events],
-                )
-                db.table("batch").write_parquet(str(temporary), compression="zstd")
-            # Rename last, so readers never see a half-written file.
-            temporary.rename(directory / f"{name}.parquet")
+            rows.write_parquet(str(temporary), compression="zstd")
+            temporary.rename(path)
         finally:
             temporary.unlink(missing_ok=True)
 
@@ -107,16 +99,19 @@ class EventStore:
 
     def recent(self, limit: int = 100) -> list[Event]:
         """The newest events, newest first."""
-        files = [str(path) for path in self._root.glob("date=*/agent=*/*.parquet")]
-        if not files:
-            return []
-        with _connect() as db:
-            rows = db.execute(
-                f"SELECT {', '.join(_COLUMNS)} "  # noqa: S608 (constants only)
-                "FROM read_parquet(?, hive_partitioning = false) ORDER BY ts DESC LIMIT ?",
-                [files, limit],
-            ).fetchall()
-        return [self._event(row) for row in rows]
+        events: list[Event] = []
+        with self._lock, _connect() as db:
+            for day in sorted(self._root.glob("date=*"), reverse=True):
+                files = [str(path) for path in day.glob("agent=*/*.parquet")]
+                if files:
+                    rows = db.execute(
+                        f"SELECT * FROM ({_SELECT}) ORDER BY ts DESC, id LIMIT ?",  # noqa: S608
+                        [files, limit - len(events)],
+                    ).fetchall()
+                    events += [self._event(row) for row in rows]
+                if len(events) >= limit:
+                    break
+        return events
 
     @staticmethod
     def _event(row: tuple[object, ...]) -> Event:
@@ -125,6 +120,34 @@ class EventStore:
         assert isinstance(ts, datetime)  # noqa: S101 (narrows the column type)
         values["ts"] = ts.replace(tzinfo=UTC)
         return Event.model_validate(values)
+
+    def maintain(self, retention_days: int) -> None:
+        """Delete days past retention, and merge small files."""
+        oldest = datetime.now(UTC).date() - timedelta(days=retention_days)
+        for day in self._root.glob("date=*"):
+            if date.fromisoformat(day.name.removeprefix("date=")) < oldest:
+                with self._lock:
+                    shutil.rmtree(day)
+            else:
+                for directory in day.glob("agent=*"):
+                    self._merge(directory)
+
+    def _merge(self, directory: Path) -> None:
+        # Recent files are left alone, because their batch may still be sent again.
+        settled = time.time() - MERGE_MIN_AGE
+        files = [
+            path
+            for path in directory.glob("*.parquet")
+            if path.stat().st_size < MERGE_MAX_BYTES and path.stat().st_mtime < settled
+        ]
+        if len(files) < MERGE_MIN_FILES:
+            return
+        with self._lock, _connect() as db:
+            rows = db.sql(_SELECT, params=[[str(path) for path in files]])
+            # If this stops before every file is deleted, the copies are ignored by queries.
+            self._save(rows, directory / f"{new_id()}.parquet")
+            for path in files:
+                path.unlink()
 
     def check(self) -> None:
         """Raise if events cannot currently be written or queried."""

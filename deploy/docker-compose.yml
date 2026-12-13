@@ -19,6 +19,9 @@ services:
       GATEHOLD_HOST: 0.0.0.0
       GATEHOLD_ALLOW_INSECURE_BIND: "true"
       GATEHOLD_ALLOWED_HOSTS: '["localhost", "127.0.0.1", "gatehold"]'
+      # Taken from your shell or .env file, if set there.
+      GATEHOLD_INGEST_TOKEN:
+      GATEHOLD_SERVERS:
     ports: ["127.0.0.1:7470:7470"]
     volumes: ["data:/data"]
 

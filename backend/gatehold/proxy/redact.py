@@ -1,0 +1,170 @@
+"""Secret removal. Runs in memory, before anything is written or sent (spec section 11).
+
+This leans towards removing too much: losing a harmless value costs a little evidence, while
+keeping a real secret turns Gatehold's own storage into a target.
+"""
+
+import json
+import re
+from dataclasses import dataclass, field
+from functools import partial
+from typing import Any
+
+SCAN_LIMIT = 1_000_000
+"""Characters examined per message. Text past this is dropped, never stored unexamined."""
+
+STORE_LIMIT = 64_000
+"""Characters of JSON kept per message."""
+
+PARTIAL_TAG = "scan:partial"
+
+_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    (name, re.compile(pattern, flags))
+    for name, pattern, flags in [
+        (
+            "private_key",
+            r"-----BEGIN [A-Z0-9 ]{0,30}PRIVATE KEY(?: BLOCK)?-----.*?"
+            # An unfinished key runs to the end of the text.
+            r"(?:-----END [A-Z0-9 ]{0,30}PRIVATE KEY(?: BLOCK)?-----|\Z)",
+            re.DOTALL,
+        ),
+        ("aws_access_key", r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b", 0),
+        ("github_token", r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_\w{50,})", 0),
+        ("gitlab_token", r"\bglpat-[\w.-]{20,}", 0),
+        ("anthropic_key", r"\bsk-ant-[\w-]{20,}", 0),
+        ("openai_key", r"(?<![\w-])sk-(?=[\w-]{0,200}\d)[\w-]{20,}", 0),
+        ("slack_token", r"\bxox[abeoprs]-[\w-]{10,}", 0),
+        ("slack_webhook", r"\bhttps://hooks\.slack\.com/services/[\w/-]{20,}", 0),
+        ("stripe_key", r"\b(?:[sr]k_(?:live|test)|whsec)_[A-Za-z0-9]{16,}", 0),
+        ("google_key", r"\b(?:AIza[\w-]{35}|GOCSPX-[\w-]{20,})", 0),
+        ("google_oauth_token", r"\bya29\.[\w.-]{20,}", 0),
+        ("npm_token", r"\bnpm_[A-Za-z0-9]{36}", 0),
+        ("pypi_token", r"\bpypi-[\w-]{50,}", 0),
+        ("huggingface_token", r"\bhf_[A-Za-z0-9]{30,}", 0),
+        ("sendgrid_key", r"\bSG\.[\w-]{16,}\.[\w-]{16,}", 0),
+        ("jwt", r"\beyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]*", 0),
+        ("auth_header", r"\b(?:[Bb]earer|[Bb]asic|BEARER|BASIC) +([\w.~+/=-]{16,})", 0),
+        ("url_password", r"://[^\s/:@\"'<>]{0,200}:([^\s/@\"'<>]{1,200})@", 0),
+    ]
+]
+
+_SENSITIVE = (
+    r"(?:passw(?:or)?d|passphrase|secret|credential|api[_-]?key|access[_-]?key|"
+    r"private[_-]?key|encryption[_-]?key|token)"
+)
+_SECRET_KEY = re.compile(rf"{_SENSITIVE}|^pwd$|^authorization$|^cookie$", re.IGNORECASE)
+# Pagination and progress markers from MCP and common APIs.
+_HARMLESS_KEY = re.compile(
+    r"^(?:progress|(?:next|prev|previous)?_?(?:page|sync))_?token$|tokens$|token_?(?:count|type)$",
+    re.IGNORECASE,
+)
+# NAME = value, "name": "value", name: 'value', including quotes escaped inside nested JSON.
+_ASSIGNMENT = re.compile(
+    rf"(?P<name>{_SENSITIVE}[\w-]{{0,30}})"
+    r"(?:\\{0,4}[\"'])?[ \t]{0,20}(?:=>|:=|=|:)[ \t]{0,20}"
+    r"(?:\\{0,4}\"(?P<double>[^\"\\\r\n]{4,})|\\{0,4}'(?P<single>[^'\\\r\n]{4,})"
+    r"|(?P<bare>[^\s\"'\\,;&)}\]]{6,}))",
+    re.IGNORECASE,
+)
+# Values that show a secret is being referred to rather than included.
+_REFERENCE = re.compile(
+    r"\$\{|\$\(|\{\{|<|«|\$[A-Z_][A-Z0-9_]*$|%[A-Z0-9_]+%$|[A-Za-z_][\w.]*[(\[]"
+    r"|(?:process\.env|os\.environ)\b|(?:string|boolean|number|undefined|optional)\b",
+)
+
+
+def _marker(kind: str, secret: str) -> str:
+    # The last four characters identify a long key, but give away too much of a short password.
+    hint = secret[-4:] if len(secret) >= 20 and kind != "private_key" else "****"
+    return f"«redacted:{kind}:{hint}»"
+
+
+@dataclass
+class Redactor:
+    """Redacts one message, collecting the kinds of secret found."""
+
+    kinds: set[str] = field(default_factory=set)
+    partial: bool = False
+    _budget: int = SCAN_LIMIT
+
+    @property
+    def tags(self) -> list[str]:
+        tags = [f"secret:{kind}" for kind in sorted(self.kinds)]
+        return [*tags, PARTIAL_TAG] if self.partial else tags
+
+    def json(self, value: Any) -> str:
+        """Redact a decoded JSON value and return it as JSON text of bounded length."""
+        text = json.dumps(self._value(value), ensure_ascii=False, separators=(",", ":"))
+        return text if len(text) <= STORE_LIMIT else text[:STORE_LIMIT] + "…[truncated]"
+
+    def text(self, text: str) -> str:
+        cut = len(text) > self._budget
+        if cut:
+            self.partial = True
+            text = text[: self._budget]
+        self._budget -= len(text)
+        # A lone surrogate is valid in JSON but cannot be stored as UTF-8.
+        text = text.encode("utf-8", "replace").decode("utf-8")
+        for kind, pattern in _PATTERNS:
+            text = pattern.sub(partial(self._replace, kind), text)
+        text = _ASSIGNMENT.sub(self._replace_assignment, text)
+        # The cut may have left the start of a secret, too short to recognise, at the end.
+        return re.sub(r"\S{1,4096}\Z", "", text) if cut else text
+
+    def _replace(self, kind: str, match: re.Match[str]) -> str:
+        self.kinds.add(kind)
+        if match.re.groups == 0:
+            return _marker(kind, match[0])
+        start, end = match.start(1) - match.start(), match.end(1) - match.start()
+        return match[0][:start] + _marker(kind, match[1]) + match[0][end:]
+
+    def _replace_assignment(self, match: re.Match[str]) -> str:
+        value = match["double"] or match["single"] or match["bare"]
+        is_number = value.isdecimal() and "passw" not in match["name"].lower()
+        if is_number or _HARMLESS_KEY.search(match["name"]) or _REFERENCE.match(value):
+            return match[0]
+        self.kinds.add("generic")
+        return match[0].removesuffix(value) + _marker("generic", value)
+
+    def _value(self, value: Any) -> Any:
+        if isinstance(value, str):
+            return self.text(value)
+        if isinstance(value, list):
+            return [self._value(item) for item in value]
+        if isinstance(value, dict):
+            return self._object(value)
+        return value
+
+    def _object(self, value: dict[str, Any]) -> dict[str, Any]:
+        result = {}
+        for key, item in value.items():
+            safe_key = self.text(key)
+            if _SECRET_KEY.search(key) and not _HARMLESS_KEY.search(key):
+                result[safe_key] = self._secret(item)
+            elif isinstance(item, str) and self._is_binary(key, value):
+                # Cannot be searched for secrets, and is of little use as evidence.
+                result[safe_key] = f"«omitted:{len(item)} characters of base64»"
+            else:
+                result[safe_key] = self._value(item)
+        return result
+
+    def _secret(self, value: Any) -> Any:
+        """Redact a value whose key says that it is secret."""
+        if isinstance(value, list):
+            return [self._secret(item) for item in value]
+        if isinstance(value, dict):  # such as a schema describing the parameter
+            return self._value(value)
+        if value is None or isinstance(value, bool) or value == "":
+            return value
+        before = set(self.kinds)
+        redacted = self.text(str(value))
+        if self.kinds == before and not redacted.startswith("«redacted:"):
+            self.kinds.add("generic")
+            return _marker("generic", str(value))
+        # Already recognised as something more specific. Keep only that, not its surroundings.
+        marker = re.search(r"«redacted:[^»]*»", redacted)
+        return marker[0] if marker else _marker("generic", str(value))
+
+    @staticmethod
+    def _is_binary(key: str, parent: dict[str, Any]) -> bool:
+        return key == "blob" or (key == "data" and parent.get("type") in ("image", "audio"))

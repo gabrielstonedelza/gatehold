@@ -1,0 +1,103 @@
+import socket
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import pytest
+import uvicorn
+
+from gatehold.api.app import create_app
+from gatehold.config import Settings
+from gatehold.events import Event
+from gatehold.store.events import EventStore
+
+SERVER = Path(__file__).parent / "server.py"
+
+EventReader = Callable[[int], list[Event]]
+
+
+@pytest.fixture(params=["legacy", "2026-07-28"])
+def mode(request: pytest.FixtureRequest) -> str:
+    """Both generations of the MCP protocol."""
+    return str(request.param)
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+def wait_for_port(port: int) -> None:
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=1).close()
+        except OSError:
+            time.sleep(0.05)
+        else:
+            return
+    raise TimeoutError(f"nothing is listening on port {port}")
+
+
+@pytest.fixture
+def upstream_port() -> Iterator[int]:
+    """The test MCP server over Streamable HTTP."""
+    port = free_port()
+    process = subprocess.Popen([sys.executable, str(SERVER), str(port)])  # noqa: S603
+    try:
+        wait_for_port(port)
+        yield port
+    finally:
+        process.terminate()
+        process.wait()
+
+
+@pytest.fixture
+def live_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
+    """Settings that a ``gatehold wrap`` subprocess picks up as well."""
+    monkeypatch.setenv("GATEHOLD_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("GATEHOLD_PORT", str(free_port()))
+    return Settings()
+
+
+@pytest.fixture
+def run_gatehold() -> Iterator[Callable[[Settings], None]]:
+    running: list[tuple[uvicorn.Server, threading.Thread]] = []
+
+    def start(settings: Settings) -> None:
+        server = uvicorn.Server(
+            uvicorn.Config(
+                create_app(settings),
+                port=settings.port,
+                log_config=None,
+                timeout_graceful_shutdown=2,
+            )
+        )
+        thread = threading.Thread(target=server.run)
+        thread.start()
+        running.append((server, thread))
+        wait_for_port(settings.port)
+
+    yield start
+    for server, thread in running:
+        server.should_exit = True
+        thread.join(15)
+
+
+@pytest.fixture
+def stored_events(live_settings: Settings) -> EventReader:
+    def read(minimum: int) -> list[Event]:
+        """Wait for at least this many events, then return all, oldest first."""
+        store = EventStore(live_settings.events_dir)
+        deadline = time.monotonic() + 15
+        while len(events := store.recent(10_000)) < minimum:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"only {len(events)} of {minimum} events arrived")
+            time.sleep(0.1)
+        return events[::-1]
+
+    return read

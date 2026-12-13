@@ -4,12 +4,15 @@ environment variables, then a TOML file.
 The TOML file is ``$GATEHOLD_CONFIG`` if set, otherwise ``~/.gatehold/config.toml``.
 """
 
+import contextlib
 import ipaddress
 import os
+import secrets
+import ssl
 from pathlib import Path
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import AnyHttpUrl, Field, SecretStr, StringConstraints, model_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -56,6 +59,17 @@ class Settings(BaseSettings):
     allowed_hosts: list[str] = ["localhost", "127.0.0.1"]
     """Accepted ``Host`` headers. Defends the loopback API against DNS rebinding."""
 
+    servers: dict[Annotated[str, StringConstraints(pattern=r"^[a-z0-9_-]{1,40}$")], AnyHttpUrl] = {}
+    """Remote MCP servers by name. Each is offered to agents at ``/mcp/<name>``."""
+
+    retention_days: int = Field(default=30, ge=1)
+
+    server_url: AnyHttpUrl | None = None
+    """Where ``gatehold wrap`` and ``gatehold status`` find the server, if not on this machine
+    with these same settings."""
+    ingest_token: SecretStr | None = None
+    """Shared by the server and ``gatehold wrap``. Created in the data directory when unset."""
+
     log_level: Literal["debug", "info", "warning", "error"] = "info"
     log_format: Literal["console", "json"] = "console"
 
@@ -84,7 +98,25 @@ class Settings(BaseSettings):
                 f"refusing to listen on {self.host} without TLS: set tls_cert and tls_key, "
                 "or allow_insecure_bind if access is restricted some other way"
             )
+        if self.ingest_token is not None and not self.ingest_token.get_secret_value():
+            self.ingest_token = None
         return self
+
+    @property
+    def local_url(self) -> str:
+        """The server's address, without a trailing slash."""
+        if self.server_url is not None:
+            return str(self.server_url).rstrip("/")
+        scheme = "https" if self.tls_cert else "http"
+        host = "127.0.0.1" if self.host in ("0.0.0.0", "::") else self.host  # noqa: S104
+        return f"{scheme}://{f'[{host}]' if ':' in host else host}:{self.port}"
+
+    def ssl_context(self) -> ssl.SSLContext:
+        """For connecting to the server: trusts its own certificate as well as public ones."""
+        context = ssl.create_default_context()
+        if self.tls_cert:
+            context.load_verify_locations(self.tls_cert)
+        return context
 
     @property
     def sqlite_path(self) -> Path:
@@ -93,3 +125,24 @@ class Settings(BaseSettings):
     @property
     def events_dir(self) -> Path:
         return self.data_dir / "events"
+
+    @property
+    def spool_dir(self) -> Path:
+        """Event batches waiting for the server."""
+        return self.data_dir / "spool"
+
+    def load_ingest_token(self) -> str:
+        """The configured token, or the one in the data directory, created on first use."""
+        if self.ingest_token is not None:
+            return self.ingest_token.get_secret_value()
+        path = self.data_dir / "ingest.token"
+        if not path.exists():
+            self.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            # Linked into place, so that a process racing this one never reads half a token.
+            temporary = self.data_dir / f".ingest-{secrets.token_hex(8)}"
+            temporary.touch(mode=0o600)
+            temporary.write_text(secrets.token_urlsafe(32))
+            with contextlib.suppress(FileExistsError):
+                path.hardlink_to(temporary)
+            temporary.unlink()
+        return path.read_text().strip()

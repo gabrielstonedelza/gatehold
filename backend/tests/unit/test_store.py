@@ -1,4 +1,6 @@
+import os
 import stat
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta, timezone
 
@@ -11,7 +13,8 @@ from sqlmodel import Session as DbSession
 from sqlmodel import SQLModel, select
 
 from gatehold.config import Settings
-from gatehold.store.events import Direction, Event
+from gatehold.events import Direction, Event
+from gatehold.proxy.delivery import Spool
 from gatehold.store.models import Agent, ClientType, Session, Transport
 from gatehold.store.store import Store
 
@@ -92,3 +95,40 @@ def test_events_are_partitioned_by_utc_date_and_agent(settings: Settings, store:
 def test_agent_id_cannot_escape_the_events_directory(agent_id: str) -> None:
     with pytest.raises(ValidationError):
         make_event(datetime.now(UTC), agent_id)
+
+
+def test_repeating_a_batch_does_not_duplicate_it(store: Store) -> None:
+    event = make_event(datetime.now(UTC))
+    store.events.write([event], "0" * 32)
+    store.events.write([event], "0" * 32)
+    store.events.write([event])  # the same event in a different file
+    assert store.events.recent() == [event]
+
+
+def test_maintenance_merges_small_files_and_drops_old_days(
+    settings: Settings, store: Store
+) -> None:
+    now = datetime.now(UTC)
+    # All on one day, whatever the time is now.
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    events = [make_event(start + timedelta(milliseconds=i)) for i in range(25)]
+    for event in events:
+        store.events.write([event])
+    files = list(settings.events_dir.rglob("*.parquet"))
+    for path in files[1:]:  # one file is too recent to merge
+        os.utime(path, (time.time() - 3600,) * 2)
+    store.events.write([make_event(now - timedelta(days=31))])
+
+    store.events.maintain(retention_days=30)
+    assert len(list(settings.events_dir.rglob("*.parquet"))) == 2
+    assert store.events.recent() == events[::-1]
+
+
+def test_a_damaged_spool_file_does_not_block_the_rest(settings: Settings, store: Store) -> None:
+    spool = Spool(settings.spool_dir)
+    (settings.spool_dir / "0-damaged.json").write_text("{")
+    event = make_event(datetime.now(UTC))
+    spool.add([event])
+    store.collect_spool(settings.spool_dir)
+    assert store.events.recent() == [event]
+    assert [path.name for path in settings.spool_dir.iterdir()] == ["0-damaged.rejected"]

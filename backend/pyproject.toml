@@ -22,7 +22,13 @@ dependencies = [
 gatehold = "gatehold.cli:app"
 
 [dependency-groups]
-dev = ["mypy>=1.14", "pytest>=8.3", "ruff>=0.9"]
+dev = [
+    "mcp>=2.3.0",
+    "mypy>=1.14",
+    "pytest>=8.3",
+    "pytest-timeout>=2.4.0",
+    "ruff>=0.9",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -48,5 +54,6 @@ packages = ["gatehold", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+timeout = 60
 addopts = "-q --strict-markers"
 filterwarnings = ["error"]

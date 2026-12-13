@@ -1,29 +1,57 @@
 """FastAPI application factory."""
 
+import asyncio
+import contextlib
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 
 import structlog
+from anyio import to_thread
 from fastapi import FastAPI
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from gatehold import __version__
-from gatehold.api import health
+from gatehold.api import health, ingest
 from gatehold.config import Settings
+from gatehold.proxy import http
+from gatehold.proxy.recorder import Recorder
 from gatehold.store.store import Store
 
 log = structlog.get_logger(__name__)
 
+MAINTENANCE_SECONDS = 300
+
+
+async def _maintain(store: Store, settings: Settings) -> None:
+    while True:
+        try:
+            await to_thread.run_sync(store.collect_spool, settings.spool_dir)
+            await to_thread.run_sync(store.events.maintain, settings.retention_days)
+        except Exception:
+            log.exception("maintenance_failed")
+        await asyncio.sleep(MAINTENANCE_SECONDS)
+
 
 def create_app(settings: Settings) -> FastAPI:
-    @asynccontextmanager
+    @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         store = Store.open(settings)
+        recorder = Recorder(store.events.write)
+        app.state.settings = settings
         app.state.store = store
+        app.state.recorder = recorder
+        app.state.ingest_token = settings.load_ingest_token()
+        app.state.conversations = http.Conversations()
+        maintenance = asyncio.create_task(_maintain(store, settings))
         log.info("started", version=__version__, data_dir=str(settings.data_dir))
         try:
-            yield
+            async with http.create_client() as client:
+                app.state.http_client = client
+                yield
         finally:
+            maintenance.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await maintenance
+            await to_thread.run_sync(recorder.close)
             store.close()
 
     app = FastAPI(
@@ -39,4 +67,6 @@ def create_app(settings: Settings) -> FastAPI:
         TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts, www_redirect=False
     )
     app.include_router(health.router, prefix="/api")
+    app.include_router(ingest.router, prefix="/api")
+    app.include_router(http.router)
     return app

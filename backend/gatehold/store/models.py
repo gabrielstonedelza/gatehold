@@ -3,11 +3,12 @@
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
-from uuid import uuid4
 
 from sqlalchemy import JSON, DateTime, Dialect, String, UniqueConstraint
 from sqlalchemy.types import TypeDecorator
 from sqlmodel import Field, SQLModel
+
+from gatehold.events import Decision, new_id
 
 
 class UTCDateTime(TypeDecorator[datetime]):
@@ -42,10 +43,6 @@ class StrEnumType(TypeDecorator[StrEnum]):
 
     def process_result_value(self, value: str | None, dialect: Dialect) -> StrEnum | None:
         return None if value is None else self.enum(value)
-
-
-def new_id() -> str:
-    return uuid4().hex
 
 
 def now() -> datetime:
@@ -104,12 +101,6 @@ class CaseStatus(StrEnum):
 class PolicyMode(StrEnum):
     MONITOR = "monitor"
     ENFORCE = "enforce"
-
-
-class Decision(StrEnum):
-    ALLOW = "allow"
-    ALERT = "alert"
-    BLOCK = "block"
 
 
 class ExporterType(StrEnum):

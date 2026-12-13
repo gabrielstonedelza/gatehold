@@ -1,3 +1,4 @@
+import stat
 from pathlib import Path
 
 import pytest
@@ -57,3 +58,15 @@ def test_loopback_bind_needs_no_tls(host: str) -> None:
 def test_tls_settings_come_in_pairs() -> None:
     with pytest.raises(ValidationError, match="together"):
         Settings(tls_cert=Path("cert.pem"))
+
+
+def test_ingest_token_is_created_once_and_private(settings: Settings) -> None:
+    token = settings.load_ingest_token()
+    assert len(token) >= 32
+    assert settings.load_ingest_token() == token
+    assert stat.S_IMODE((settings.data_dir / "ingest.token").stat().st_mode) == 0o600
+
+
+def test_blank_ingest_token_counts_as_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GATEHOLD_INGEST_TOKEN", "")
+    assert Settings().ingest_token is None
