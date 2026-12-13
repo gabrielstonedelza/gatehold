@@ -14,7 +14,7 @@ from uuid import uuid4
 
 import duckdb
 
-from gatehold.events import Event, new_id
+from gatehold.events import Decision, Direction, Event, new_id
 
 _COLUMNS = {
     "id": "VARCHAR",
@@ -114,6 +114,58 @@ class EventStore:
                 if len(events) >= limit:
                     break
         return events
+
+    def search(
+        self,
+        *,
+        limit: int,
+        since: datetime | None = None,
+        method: str | None = None,
+        direction: Direction | None = None,
+        decision: Decision | None = None,
+        agent_id: str | None = None,
+        session_id: str | None = None,
+    ) -> list[tuple[str, datetime, str]]:
+        """The ids, times and agents of matching events, newest first. ``load`` gets the rest."""
+        wanted = {
+            "method": method,
+            "direction": direction,
+            "policy_decision": decision,
+            "agent_id": agent_id,
+            "session_id": session_id,
+        }
+        tests = [(f"{column} = ?", value) for column, value in wanted.items() if value is not None]
+        if since is not None:
+            tests.append(("ts >= ?", since.astimezone(UTC).replace(tzinfo=None)))  # type: ignore[arg-type]
+        where = " AND ".join(test for test, _ in tests) or "true"
+        first_day = since.astimezone(UTC).date().isoformat() if since else ""
+        found: list[tuple[str, datetime, str]] = []
+        with self._lock, _connect() as db:
+            for day in sorted(self._root.glob("date=*"), reverse=True):
+                if day.name.removeprefix("date=") < first_day or len(found) >= limit:
+                    break
+                files = [str(path) for path in day.glob("agent=*/*.parquet")]
+                if files:
+                    rows = db.execute(
+                        "SELECT DISTINCT id, ts, agent_id "  # noqa: S608 (constants only)
+                        "FROM read_parquet(?, hive_partitioning = false) "
+                        f"WHERE {where} ORDER BY ts DESC, id LIMIT ?",
+                        [files, *(value for _, value in tests), limit - len(found)],
+                    ).fetchall()
+                    found += [(i, ts.replace(tzinfo=UTC), agent) for i, ts, agent in rows]
+        return found
+
+    def load(self, found: Sequence[tuple[str, datetime, str]]) -> list[Event]:
+        """The events that ``search`` found, in the same order."""
+        events: dict[str, Event] = {}
+        groups: dict[tuple[str, date], list[tuple[str, datetime]]] = {}
+        for event_id, ts, agent_id in found:
+            groups.setdefault((agent_id, ts.date()), []).append((event_id, ts))
+        for (agent_id, _), members in groups.items():
+            ts = members[0][1]
+            for event in self.find([event_id for event_id, _ in members], agent_id, ts, ts):
+                events[event.id] = event
+        return [events[event_id] for event_id, _, _ in found if event_id in events]
 
     def find(
         self, ids: Sequence[str], agent_id: str, first: datetime, last: datetime

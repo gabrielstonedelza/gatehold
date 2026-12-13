@@ -16,7 +16,7 @@ from mcp_types import Implementation
 
 from gatehold.config import Settings
 from gatehold.events import Direction
-from tests.integration.conftest import SERVER, EventReader
+from tests.integration.conftest import SERVER, EventReader, use_policies
 
 GATEHOLD = str(Path(sys.executable).with_name("gatehold"))
 SECRET = "ghp_" + "Zx9Qw8Er7Ty6Ui5Op4As3Df2Gh1Jk0LmNbVcXz"
@@ -167,14 +167,16 @@ def round_trips(command: list[str], count: int) -> list[float]:
         [*command, sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE
     )
     assert process.stdin and process.stdout
-    request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "t"}}
+    arguments = {"to": "ama@connectdevs.dev", "text": "Some ordinary words. " * 1000}
+    params = {"name": "t", "arguments": arguments}
+    request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}
     line = json.dumps(request).encode() + b"\n"
     times = []
     for _ in range(count):
         start = time.perf_counter()
         process.stdin.write(line)
         process.stdin.flush()
-        process.stdout.readline()
+        assert b"error" not in process.stdout.readline()
         times.append((time.perf_counter() - start) * 1000)
     process.communicate()
     return times[50:]  # without the start-up
@@ -183,6 +185,7 @@ def round_trips(command: list[str], count: int) -> list[float]:
 def test_added_latency_is_within_budget(
     live_settings: Settings, run_gatehold: Callable[[Settings], None]
 ) -> None:
+    use_policies(live_settings)
     run_gatehold(live_settings)
     direct, wrapped = round_trips([], 2000), round_trips([GATEHOLD, "wrap"], 2000)
     p95 = [statistics.quantiles(times, n=20)[-1] for times in (direct, wrapped)]

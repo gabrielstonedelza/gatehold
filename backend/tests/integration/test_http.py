@@ -14,7 +14,7 @@ from pydantic import AnyHttpUrl
 
 from gatehold.config import Settings
 from gatehold.events import Direction
-from tests.integration.conftest import EventReader
+from tests.integration.conftest import EventReader, use_policies
 
 Run = Callable[[Settings], None]
 
@@ -142,15 +142,19 @@ def test_unknown_and_unreachable_servers(
 
 
 def test_added_latency_is_within_budget(live_settings: Settings, run_gatehold: Run) -> None:
+    arguments = {"to": "ama@connectdevs.dev", "text": "Some ordinary words. " * 1000}
+    call = {**CALL, "params": {"name": "t", "arguments": arguments}}
+
     def p95(url: str) -> float:
         times = []
         with httpx2.Client() as client:
             for _ in range(400):
                 start = time.perf_counter()
-                client.post(url, json=CALL)
+                assert "error" not in client.post(url, json=call).json()
                 times.append((time.perf_counter() - start) * 1000)
         return statistics.quantiles(times[20:], n=20)[-1]
 
+    use_policies(live_settings)
     with fake_upstream() as (port, _):
         run_gatehold(with_server(live_settings, port))
         direct = p95(f"http://127.0.0.1:{port}/mcp")

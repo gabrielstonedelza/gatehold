@@ -1,0 +1,14 @@
+# Policies in this directory are loaded by `docker compose`, and reloaded when they change.
+# In monitor mode a policy that would block a call raises an alert instead. Before you change the
+# mode to enforce, see what it would have done: gatehold policy test example.yaml
+
+- name: block-external-email-from-coding-agents
+  mode: monitor
+  scope:
+    agents: [claude-code, cursor]
+    tools: ["*send_email*", "*gmail*send*"]
+  conditions:
+    arg_matches:
+      to: { not_domain: ["example.com"] } # your own domains
+  action: block
+  message: "Gatehold blocked this email: external recipients require approval."

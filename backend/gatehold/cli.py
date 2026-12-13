@@ -5,6 +5,7 @@ agent starts, and should not have to load the web server and databases.
 """
 
 import sys
+from pathlib import Path
 from typing import Annotated, Any
 
 import typer
@@ -126,3 +127,76 @@ def status(
         typer.echo(f"  {name}: {component}")
     if state != "ok":
         raise typer.Exit(1)
+
+
+policy_app = typer.Typer(help="Work with policies.", no_args_is_help=True)
+app.add_typer(policy_app, name="policy")
+
+
+@policy_app.command("test")
+def policy_test(
+    file: Annotated[
+        Path | None,
+        typer.Argument(help="YAML file with policies. Without it, the server's own are tested."),
+    ] = None,
+    replay: Annotated[
+        str | None, typer.Option(metavar="SESSION", help="Only use calls of this session.")
+    ] = None,
+    days: Annotated[int, typer.Option(min=1, max=365, help="Use calls of the last days.")] = 7,
+) -> None:
+    """Show what policies would have done to calls that were recorded.
+
+    Assumes that all of them are switched on and enforced. Nothing is changed.
+    """
+    import httpx2
+
+    settings = _load_settings()
+    try:
+        content = file.read_bytes() if file else b""
+        token = settings.load_admin_token()
+    except OSError as error:
+        raise _fail(f"Cannot read {error.filename}: {error.strerror}") from None
+    query: dict[str, str | int] = {"session_id": replay} if replay else {"days": days}
+    try:
+        with httpx2.Client(verify=settings.ssl_context(), trust_env=False, timeout=300) as client:
+            response = client.post(
+                f"{settings.local_url}/api/policies/test",
+                params=query,
+                content=content,
+                headers={"Authorization": f"Bearer {token}"},
+            )
+    except httpx2.HTTPError as error:
+        raise _fail(f"Gatehold is not reachable at {settings.local_url}: {error}") from None
+    if response.status_code == 401:
+        raise _fail("The server does not accept the admin token. Set GATEHOLD_ADMIN_TOKEN.")
+    try:
+        result = response.json()
+        if not response.is_success:
+            raise _fail(str(result.get("detail", f"HTTP {response.status_code}")))
+        _print_test(result)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise _fail(f"{settings.local_url} answered, but not like a Gatehold server") from None
+
+
+def _print_test(result: dict[str, Any]) -> None:
+    def safe(text: str) -> str:
+        # Recorded text must not be able to control the terminal.
+        return "".join(c if c.isprintable() else " " for c in text)
+
+    typer.echo(
+        f"{result['calls']} calls: {result['blocked']} would be blocked, "
+        f"{result['alerted']} would raise an alert"
+    )
+    if result["truncated"]:
+        typer.echo("There are older calls that were not tested.")
+    if result["not_checked"]:
+        typer.echo(f"{result['not_checked']} were too long to have been recorded completely.")
+    for policy in result["policies"]:
+        typer.echo(f"  {policy['policy']}: {policy['decided']}")
+    for sample in result["samples"]:
+        typer.echo(
+            safe(
+                f"{sample['ts'][:19]}  {sample['policy']}  {sample['agent']}  "
+                f"{sample['server']}/{sample['tool']}  {sample['arguments'][:120]}"
+            )
+        )

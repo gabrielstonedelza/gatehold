@@ -25,12 +25,36 @@ DIRECT_EXFILTRATION = "chain:single_command"
 
 _URL = re.compile(r"\b(?:https?|ftp|wss?)://[^\s\"'<>\\^`{|}]{3,2000}", re.IGNORECASE)
 _EMAIL = re.compile(r"[\w.+-]{1,64}@((?:[\w-]{1,63}\.){1,5}[A-Za-z]{2,24})\b")
-_COMMAND_KEYS = {"command", "cmd", "script", "shell_command", "commands", "args", "argv"}
+COMMAND_KEYS = {"command", "cmd", "script", "shell_command", "commands", "args", "argv"}
 _SQL_KEYS = {"sql", "query", "statement", "queries"}
 _BODY_KEYS = {"body", "data", "json", "payload", "content", "form", "files", "file", "text"}
-_RECIPIENT_KEYS = {"to", "cc", "bcc", "recipient", "recipients", "email", "emails", "attendees"}
+RECIPIENT_KEYS = {"to", "cc", "bcc", "recipient", "recipients", "email", "emails", "attendees"}
 _WRITES = re.compile(r"post|put|patch|upload|webhook|send|submit", re.IGNORECASE)
 _SHELL_TOOL = re.compile(r"shell|bash|terminal|exec|command|run", re.IGNORECASE)
+
+
+RISKS = frozenset(
+    {
+        "api_delete",
+        "change_access",
+        "delete_all_rows",
+        "delete_infrastructure",
+        "delete_resource",
+        "delete_tree",
+        "drop_database",
+        "drop_table",
+        "force_push",
+        "mass_message",
+        "open_permissions",
+        "payment",
+        "persistence",
+        "reverse_shell",
+        "run_download",
+        "update_all_rows",
+        "wipe_disk",
+    }
+)
+"""The rules of GH-05 without the class code, as policies name them."""
 
 
 @dataclass
@@ -227,7 +251,7 @@ class Analyzer:
         is_shell = _SHELL_TOOL.search(tool) is not None
         for key, text in texts:
             name = key.lower()
-            if name in _COMMAND_KEYS or (is_shell and name in ("input", "code", "")):
+            if name in COMMAND_KEYS or (is_shell and name in ("input", "code", "")):
                 self._command(text, tags, risks)
             elif name in _SQL_KEYS:
                 self._sql(text, tags, risks)
@@ -250,7 +274,7 @@ class Analyzer:
         recipients = {
             m[0].lower()
             for key, t in texts
-            if key.lower() in _RECIPIENT_KEYS
+            if key.lower() in RECIPIENT_KEYS
             for m in _EMAIL.finditer(t)
         }
         if len(recipients) > 20:
@@ -464,7 +488,7 @@ class Analyzer:
             domains = [
                 match[1]
                 for key, text in texts
-                if key.lower() in _RECIPIENT_KEYS
+                if key.lower() in RECIPIENT_KEYS
                 for match in _EMAIL.finditer(text)
             ]
             if any(self._catalog.is_external(domain) for domain in domains):

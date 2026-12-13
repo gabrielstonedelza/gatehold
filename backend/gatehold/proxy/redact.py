@@ -49,6 +49,32 @@ _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ]
 ]
 
+_NEEDED: dict[str, tuple[str, ...]] = {
+    "private_key": ("-----BEGIN ",),
+    "aws_access_key": ("AKIA", "ASIA"),
+    "github_token": ("ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"),
+    "gitlab_token": ("glpat-",),
+    "anthropic_key": ("sk-ant-",),
+    "openai_key": ("sk-",),
+    "slack_token": ("xox",),
+    "slack_webhook": ("https://hooks.slack.com/",),
+    "stripe_key": ("k_live_", "k_test_", "whsec_"),
+    "google_key": ("AIza", "GOCSPX-"),
+    "google_oauth_token": ("ya29.",),
+    "npm_token": ("npm_",),
+    "pypi_token": ("pypi-",),
+    "huggingface_token": ("hf_",),
+    "sendgrid_key": ("SG.",),
+    "jwt": ("eyJ",),
+    "auth_header": ("earer ", "asic ", "BEARER ", "BASIC "),
+    "url_password": ("://",),
+}
+"""One of these is in everything that the pattern matches. Looking for them first is many times
+faster than running every pattern over a long text."""
+
+_SENSITIVE_NEEDED = ("passw", "passphrase", "secret", "credential", "key", "token")
+"""The same for ``_SENSITIVE``, in lower case."""
+
 _SENSITIVE = (
     r"(?:passw(?:or)?d|passphrase|secret|credential|api[_-]?key|access[_-]?key|"
     r"private[_-]?key|encryption[_-]?key|token)"
@@ -148,8 +174,12 @@ class Redactor:
         # A lone surrogate is valid in JSON but cannot be stored as UTF-8.
         text = text.encode("utf-8", "replace").decode("utf-8")
         for kind, pattern in _PATTERNS:
-            text = pattern.sub(partial(self._replace, kind), text)
-        text = _ASSIGNMENT.sub(self._replace_assignment, text)
+            if any(needed in text for needed in _NEEDED[kind]):
+                text = pattern.sub(partial(self._replace, kind), text)
+        # Some letters outside ASCII, such as the Kelvin sign, also count as "k" or "s".
+        lower = text.lower()
+        if not text.isascii() or any(needed in lower for needed in _SENSITIVE_NEEDED):
+            text = _ASSIGNMENT.sub(self._replace_assignment, text)
         # The cut may have left the start of a secret, too short to recognise, at the end.
         return re.sub(r"\S{1,4096}\Z", "", text) if cut else text
 

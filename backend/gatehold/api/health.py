@@ -43,8 +43,11 @@ def health(request: Request, response: Response) -> Health:
     components = {
         "database": _probe("database", database),
         "events": _probe("events", store.events.check),
+        # The previous policies stay in force, but not what their author thinks.
+        "policies": "error" if store.policies.problem else "ok",
     }
     healthy = all(state == "ok" for state in components.values())
-    if not healthy:
+    if "error" in (components["database"], components["events"]):
+        # Not for policies: restarting would lose the previous ones, which still protect.
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     return Health(status="ok" if healthy else "error", version=__version__, components=components)

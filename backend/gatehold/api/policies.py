@@ -1,0 +1,155 @@
+"""Policy endpoints. Policies are sent as YAML, of which JSON is a part."""
+
+import hashlib
+from datetime import timedelta
+from typing import Annotated
+
+from anyio import to_thread
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from pydantic import BaseModel
+
+from gatehold.api.auth import check_bearer, require_admin
+from gatehold.api.body import read_body
+from gatehold.events import PolicyMode
+from gatehold.policy.model import Policy, PolicyError, parse
+from gatehold.policy.replay import TestResult, test_policies
+from gatehold.policy.store import FromFileError, Policies, UntestedError
+from gatehold.store.inventory import NotFoundError
+from gatehold.store.models import now
+from gatehold.store.store import Store
+
+router = APIRouter(prefix="/policies")
+ADMIN = [Depends(require_admin)]
+
+MAX_BODY_BYTES = 1_000_000
+
+
+class PolicyView(BaseModel):
+    policy: Policy
+    from_file: bool
+    """Such a policy can only be changed in its file."""
+    tested: bool
+    """Whether it was tried out on recorded calls as it is now."""
+
+
+class PolicyList(BaseModel):
+    mode: PolicyMode
+    """``enforce`` if any policy can block calls."""
+    problem: str | None
+    """Why the policy files as they are now are not in force."""
+    policies: list[PolicyView]
+
+
+def _policies(request: Request) -> Policies:
+    store: Store = request.app.state.store
+    return store.policies
+
+
+Stored = Annotated[Policies, Depends(_policies)]
+
+
+async def _read(request: Request) -> list[Policy]:
+    try:
+        return parse(await read_body(request, MAX_BODY_BYTES))
+    except PolicyError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from None
+
+
+Given = Annotated[list[Policy], Depends(_read)]
+
+
+def _view(policies: Policies, policy: Policy) -> PolicyView:
+    return PolicyView(
+        policy=policy,
+        from_file=policy.name in policies.names_from_files(),
+        tested=bool(policies.tested([policy])),
+    )
+
+
+@router.get("/snapshot")
+def get_snapshot(server_id: str, request: Request, policies: Stored) -> Response:
+    """What a ``gatehold wrap`` process needs to decide about calls to its server."""
+    check_bearer(request, request.app.state.ingest_token)
+    content = policies.snapshot(server_id).model_dump_json(exclude_none=True).encode()
+    etag = f'"{hashlib.sha256(content).hexdigest()}"'
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers={"ETag": etag})
+    return Response(content, media_type="application/json", headers={"ETag": etag})
+
+
+@router.get("", dependencies=ADMIN, response_model_exclude_none=True)
+def list_policies(policies: Stored) -> PolicyList:
+    found = policies.all()
+    enforcing = any(policy.enforces for policy in found)
+    return PolicyList(
+        mode=PolicyMode.ENFORCE if enforcing else PolicyMode.MONITOR,
+        problem=policies.problem,
+        policies=[_view(policies, policy) for policy in found],
+    )
+
+
+@router.post("/test", dependencies=ADMIN)
+async def try_policies(
+    given: Given,
+    policies: Stored,
+    request: Request,
+    session_id: str | None = None,
+    days: Annotated[int, Query(ge=1, le=365)] = 7,
+) -> TestResult:
+    """Show what the given policies, or the stored ones if none are given, would have done to
+    recorded calls: those of one session, or of the last days."""
+    store: Store = request.app.state.store
+
+    def run() -> TestResult:
+        tried = given or policies.all()
+        since = None if session_id else now() - timedelta(days=days)
+        result = test_policies(
+            store, request.app.state.analyzer, tried, session_id=session_id, since=since
+        )
+        if session_id and not result.calls:
+            raise NotFoundError
+        policies.mark_tested(tried)
+        return result
+
+    try:
+        return await to_thread.run_sync(run)
+    except NotFoundError:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "No tool calls are recorded for this session."
+        ) from None
+
+
+@router.put("/{name}", dependencies=ADMIN, response_model_exclude_none=True)
+def set_policy(
+    name: str, given: Given, policies: Stored, allow_untested: bool = False
+) -> PolicyView:
+    """Create or replace a policy."""
+    if len(given) != 1 or given[0].name != name:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, f"Send one policy, with the name {name!r}."
+        )
+    try:
+        policies.put(given[0], untested=allow_untested)
+    except FromFileError:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "This policy is defined in a file. Change it there."
+        ) from None
+    except UntestedError:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Test this policy on recorded calls before it blocks any: POST /api/policies/test. "
+            "To skip that, add allow_untested=true.",
+        ) from None
+    return _view(policies, given[0])
+
+
+@router.delete("/{name}", dependencies=ADMIN, status_code=status.HTTP_204_NO_CONTENT)
+def delete_policy(name: str, policies: Stored) -> None:
+    try:
+        policies.delete(name)
+    except NotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND) from None
+    except FromFileError:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "This policy is defined in a file. Remove it there."
+        ) from None

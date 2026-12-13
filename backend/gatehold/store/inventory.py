@@ -2,7 +2,7 @@
 
 import hashlib
 import threading
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -11,10 +11,9 @@ from sqlalchemy import Engine
 from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
-from gatehold.events import Direction, EventBatch, SessionInfo, ToolDefinition
+from gatehold.events import Direction, EventBatch, SessionInfo, ToolDefinition, client_type
 from gatehold.store.models import (
     Agent,
-    ClientType,
     Detection,
     DetectionStatus,
     McpServer,
@@ -37,15 +36,6 @@ class ChangedError(Exception):
     """What was reviewed is no longer what is there."""
 
 
-def client_type(name: str) -> ClientType:
-    name = name.lower()
-    if name.startswith("claude-code"):
-        return ClientType.CLAUDE_CODE
-    if name.startswith("cursor"):
-        return ClientType.CURSOR
-    return ClientType.UNKNOWN if name == "unknown" else ClientType.CUSTOM
-
-
 def revision(tools: Iterable[Tool]) -> str:
     """Identifies the current definitions of all of a server's tools."""
     lines = sorted(f"{tool.id} {tool.desc_hash}" for tool in tools)
@@ -63,7 +53,11 @@ class ToolChange:
 
 
 class Inventory:
-    def __init__(self, database: Engine, lock: threading.Lock) -> None:
+    def __init__(
+        self, database: Engine, lock: threading.Lock, changed: Callable[[], None] = lambda: None
+    ) -> None:
+        """``changed`` is called after a server or tool was approved or blocked."""
+        self._changed = changed
         self._database = database
         self._lock = lock
 
@@ -221,6 +215,7 @@ class Inventory:
                     detection.status = DetectionStatus.RESOLVED
                     db.add(detection)
             db.commit()
+        self._changed()
         log.info("server_status_set", server=server_id, status=status.value)
 
     def approve_tool(self, tool_id: str, desc_hash: str) -> None:
@@ -233,4 +228,5 @@ class Inventory:
             tool.approved_hash = desc_hash
             db.add(tool)
             db.commit()
+        self._changed()
         log.info("tool_approved", tool=tool_id)

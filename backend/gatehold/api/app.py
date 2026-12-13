@@ -10,10 +10,11 @@ from fastapi import FastAPI
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from gatehold import __version__
-from gatehold.api import detections, health, ingest, inventory
+from gatehold.api import detections, events, health, ingest, inventory, policies
 from gatehold.config import Settings
 from gatehold.engine.analyze import Analyzer
 from gatehold.engine.catalog import Catalog
+from gatehold.policy.guard import Guard
 from gatehold.proxy import http
 from gatehold.proxy.recorder import Recorder
 from gatehold.store.store import Store
@@ -21,6 +22,7 @@ from gatehold.store.store import Store
 log = structlog.get_logger(__name__)
 
 MAINTENANCE_SECONDS = 300
+POLICY_SECONDS = 2
 
 
 async def _maintain(store: Store, settings: Settings) -> None:
@@ -34,6 +36,12 @@ async def _maintain(store: Store, settings: Settings) -> None:
         await asyncio.sleep(MAINTENANCE_SECONDS)
 
 
+async def _watch_policies(store: Store) -> None:
+    while True:
+        await asyncio.sleep(POLICY_SECONDS)
+        await to_thread.run_sync(store.policies.reload)
+
+
 def create_app(settings: Settings) -> FastAPI:
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -44,8 +52,10 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.recorder = recorder
         app.state.ingest_token = settings.load_ingest_token()
         app.state.admin_token = settings.load_admin_token()
-        app.state.conversations = http.Conversations(Analyzer(Catalog.load(settings.catalog)))
-        maintenance = asyncio.create_task(_maintain(store, settings))
+        app.state.analyzer = Analyzer(Catalog.load(settings.catalog))
+        app.state.guard = Guard(store.policies.snapshot, settings.policy_on_failure)
+        app.state.conversations = http.Conversations(app.state.analyzer)
+        maintenance = asyncio.gather(_maintain(store, settings), _watch_policies(store))
         log.info("started", version=__version__, data_dir=str(settings.data_dir))
         try:
             async with http.create_client() as client:
@@ -74,5 +84,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(ingest.router, prefix="/api")
     app.include_router(inventory.router, prefix="/api")
     app.include_router(detections.router, prefix="/api")
+    app.include_router(policies.router, prefix="/api")
+    app.include_router(events.router, prefix="/api")
     app.include_router(http.router)
     return app

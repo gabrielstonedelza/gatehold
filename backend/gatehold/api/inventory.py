@@ -2,7 +2,6 @@
 
 from collections.abc import Iterator
 from datetime import datetime
-from enum import StrEnum
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -12,6 +11,7 @@ from sqlmodel import col, select
 
 from gatehold.api.auth import require_admin
 from gatehold.events import Transport
+from gatehold.policy.model import ToolState
 from gatehold.store.inventory import ChangedError, Inventory, NotFoundError, revision
 from gatehold.store.models import (
     Agent,
@@ -41,12 +41,6 @@ Db = Annotated[DbSession, Depends(_database)]
 Changes = Annotated[Inventory, Depends(_inventory)]
 Limit = Annotated[int, Query(ge=1, le=500)]
 Offset = Annotated[int, Query(ge=0)]
-
-
-class ToolState(StrEnum):
-    NEW = "new"  # never approved
-    APPROVED = "approved"
-    CHANGED = "changed"  # no longer what was approved
 
 
 class _View(BaseModel):
@@ -172,8 +166,8 @@ def set_server_status(
 ) -> ServerDetail:
     """Approve or block a server, or undo either.
 
-    This records the decision. Blocked servers are not stopped until policies are enforced
-    (Phase 5).
+    Nothing reaches a blocked server any more. Running ``gatehold wrap`` processes follow within
+    seconds.
     """
     try:
         inventory.set_server_status(server_id, change.status, change.revision)

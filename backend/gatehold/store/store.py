@@ -16,6 +16,7 @@ from sqlmodel import col
 from gatehold.config import Settings
 from gatehold.engine.engine import Engine
 from gatehold.events import EventBatch
+from gatehold.policy.store import Policies
 from gatehold.store.database import open_database
 from gatehold.store.events import EventStore
 from gatehold.store.inventory import Inventory, NotFoundError
@@ -30,6 +31,7 @@ class Store:
     events: EventStore
     inventory: Inventory
     engine: Engine
+    policies: Policies
     _lock: threading.Lock
     """Every change reads before it writes, so only one may run at a time."""
 
@@ -38,11 +40,13 @@ class Store:
         settings.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         database = open_database(settings.sqlite_path)
         lock = threading.Lock()
+        policies = Policies(database, lock, settings.policies)
         return cls(
             database=database,
             events=EventStore(settings.events_dir),
-            inventory=Inventory(database, lock),
+            inventory=Inventory(database, lock, policies.invalidate),
             engine=Engine(),
+            policies=policies,
             _lock=lock,
         )
 
@@ -65,6 +69,8 @@ class Store:
                 # must not be sent again forever.
                 log.error("detection_failed", batch=batch.batch_id, error=type(error).__name__)
             db.commit()
+        if changes:
+            self.policies.invalidate()
 
     def set_detection_status(self, detection_id: str, status: DetectionStatus) -> None:
         with self._lock, DbSession(self.database) as db:

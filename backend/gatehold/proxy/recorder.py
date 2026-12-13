@@ -3,12 +3,12 @@
 import queue
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 
 import structlog
 
-from gatehold.events import EventBatch, SessionInfo
+from gatehold.events import EventBatch, Ruling, SessionInfo
 from gatehold.proxy.conversation import Conversation, Message
 
 log = structlog.get_logger(__name__)
@@ -69,9 +69,16 @@ class Recorder:
         self._thread = threading.Thread(target=self._run, name="gatehold-recorder", daemon=True)
         self._thread.start()
 
-    def record(self, conversation: Conversation, raw: bytes, *, from_agent: bool) -> None:
+    def record(
+        self,
+        conversation: Conversation,
+        raw: bytes,
+        *,
+        from_agent: bool,
+        rulings: Sequence[Ruling] = (),
+    ) -> None:
         """Queue a message. If recording cannot keep up, the message is dropped and counted."""
-        message = Message(raw, from_agent, datetime.now(UTC), time.perf_counter())
+        message = Message(raw, from_agent, datetime.now(UTC), time.perf_counter(), rulings)
         with self._lock:
             if self._queued_bytes + len(raw) > MAX_QUEUED_BYTES:
                 self._dropped += 1

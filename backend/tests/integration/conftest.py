@@ -101,3 +101,26 @@ def stored_events(live_settings: Settings) -> EventReader:
         return events[::-1]
 
     return read
+
+
+BUSY_POLICIES = """
+- name: outside
+  mode: enforce
+  action: block
+  conditions: {arg_matches: {to: {not_domain: connectdevs.dev}}, destination: {not_domain: a.b}}
+- {name: secrets, mode: enforce, action: block, conditions: {tags: "secret:*"}}
+- {name: dangerous, mode: enforce, action: block, conditions: {risks: "*"}}
+- {name: changed, mode: enforce, action: block, conditions: {tool_state: changed}}
+- name: pattern
+  mode: enforce
+  action: block
+  conditions: {arg_matches: {text: {matches: "(secret|internal)-[0-9]+$"}}}
+"""
+"""Policies that make Gatehold look at everything."""
+
+
+def use_policies(settings: Settings, content: str = BUSY_POLICIES) -> None:
+    """To be called before Gatehold is started."""
+    path = settings.data_dir.parent / "policies.yaml"
+    path.write_text(content)
+    settings.policies = path

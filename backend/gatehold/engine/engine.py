@@ -24,7 +24,7 @@ from sqlmodel import col, func, select
 
 from gatehold.engine import analyze
 from gatehold.engine.injection import Verdict, scan_definition, skeleton
-from gatehold.events import Confidence, Direction, Event, EventBatch, Severity
+from gatehold.events import Confidence, Decision, Direction, Event, EventBatch, Severity
 from gatehold.store.inventory import ToolChange
 from gatehold.store.models import (
     Activity,
@@ -214,6 +214,8 @@ class Engine:
                 if event.bytes_in > LARGE_RESULT:
                     findings += self._check_volume(db, event, agent)
             for finding in findings:
+                if event.policy_decision is Decision.BLOCK:
+                    finding.explanation += " Gatehold blocked the call, so nothing happened."
                 cause = self._cause(finding, agent)
                 self._save(db, finding, cause)
             self._remember_injection(event, agent, findings)
@@ -445,6 +447,7 @@ class Engine:
             if server is None or server.status is ServerStatus.APPROVED or not events:
                 continue
             blocked = server.status is ServerStatus.BLOCKED
+            verb = "tried to use" if blocked else "is using"
             # Before anything was approved, every server is unapproved, which is no surprise.
             in_use = db.exec(
                 select(func.count())
@@ -458,7 +461,7 @@ class Engine:
                 confidence=Confidence.HIGH,
                 title=f"{'Blocked' if blocked else 'Unapproved'} MCP server in use: {server.name}",
                 explanation=(
-                    f"{info.agent_name} on {info.host} is using the MCP server {server.name} "
+                    f"{info.agent_name} on {info.host} {verb} the MCP server {server.name} "
                     f"({server.command_or_url}), which "
                     f"{'was blocked' if blocked else 'nobody has approved'}."
                 ),

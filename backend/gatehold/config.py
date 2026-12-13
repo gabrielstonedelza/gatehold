@@ -65,6 +65,12 @@ class Settings(BaseSettings):
     catalog: Path | None = None
     """Replaces the built-in catalog of sensitive sources and external destinations."""
 
+    policies: Path | None = None
+    """A YAML file with policies, or a directory of such files. Changes are picked up."""
+    policy_on_failure: Literal["auto", "open", "closed"] = "auto"
+    """Whether calls go through (``open``) or not (``closed``) while policies cannot be checked.
+    ``auto`` is ``closed`` if any policy was blocking calls until then."""
+
     retention_days: int = Field(default=30, ge=1)
 
     server_url: AnyHttpUrl | None = None
@@ -96,6 +102,8 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _check(self) -> Self:
         self.data_dir = self.data_dir.expanduser().resolve()
+        if self.policies is not None:
+            self.policies = self.policies.expanduser()
         if (self.tls_cert is None) != (self.tls_key is None):
             raise ValueError("tls_cert and tls_key must be set together")
         if not is_loopback(self.host) and self.tls_cert is None and not self.allow_insecure_bind:

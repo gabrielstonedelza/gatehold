@@ -8,7 +8,18 @@ from sqlalchemy import JSON, DateTime, Dialect, String, UniqueConstraint
 from sqlalchemy.types import TypeDecorator
 from sqlmodel import Field, SQLModel
 
-from gatehold.events import Confidence, Decision, Severity, Transport, new_id
+from gatehold.events import (
+    ClientType,
+    Confidence,
+    Decision,
+    PolicyMode,
+    ServerStatus,
+    Severity,
+    Transport,
+    new_id,
+)
+
+__all__ = ["ClientType", "PolicyMode", "ServerStatus"]  # also used by importers of the models
 
 
 class UTCDateTime(TypeDecorator[datetime]):
@@ -49,19 +60,6 @@ def now() -> datetime:
     return datetime.now(UTC)
 
 
-class ClientType(StrEnum):
-    CLAUDE_CODE = "claude-code"
-    CURSOR = "cursor"
-    CUSTOM = "custom"
-    UNKNOWN = "unknown"
-
-
-class ServerStatus(StrEnum):
-    APPROVED = "approved"
-    UNAPPROVED = "unapproved"
-    BLOCKED = "blocked"
-
-
 class DetectionStatus(StrEnum):
     OPEN = "open"
     FALSE_POSITIVE = "false_positive"
@@ -77,11 +75,6 @@ class CaseStatus(StrEnum):
     CONTAINED = "contained"
     RESOLVED = "resolved"
     CLOSED = "closed"
-
-
-class PolicyMode(StrEnum):
-    MONITOR = "monitor"
-    ENFORCE = "enforce"
 
 
 class ExporterType(StrEnum):
@@ -244,6 +237,13 @@ class Policy(SQLModel, table=True):
     action: Decision = Field(sa_type=StrEnumType(Decision))
     message: str = ""
     enabled: bool = True
+
+
+class PolicyTest(SQLModel, table=True):
+    """Policies that were tried out on recorded calls, which has to happen before they block."""
+
+    digest: str = Field(primary_key=True)
+    tested_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
 
 
 class Exporter(SQLModel, table=True):

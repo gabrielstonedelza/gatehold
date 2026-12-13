@@ -1,6 +1,7 @@
 """The recorded form of an MCP message. Kept free of storage imports, so that ``gatehold wrap``
 starts quickly."""
 
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 from uuid import uuid4
@@ -29,6 +30,43 @@ class Decision(StrEnum):
 class Transport(StrEnum):
     STDIO = "stdio"
     HTTP = "http"
+
+
+class ClientType(StrEnum):
+    CLAUDE_CODE = "claude-code"
+    CURSOR = "cursor"
+    CUSTOM = "custom"
+    UNKNOWN = "unknown"
+
+
+class ServerStatus(StrEnum):
+    APPROVED = "approved"
+    UNAPPROVED = "unapproved"
+    BLOCKED = "blocked"
+
+
+class PolicyMode(StrEnum):
+    MONITOR = "monitor"
+    ENFORCE = "enforce"
+
+
+def client_type(name: str) -> ClientType:
+    name = name.lower()
+    if name.startswith("claude-code"):
+        return ClientType.CLAUDE_CODE
+    if name.startswith("cursor"):
+        return ClientType.CURSOR
+    return ClientType.UNKNOWN if name == "unknown" else ClientType.CUSTOM
+
+
+@dataclass(frozen=True)
+class Ruling:
+    """What the policies say about a call."""
+
+    decision: Decision
+    policy: str | None = None
+    message: str = ""
+    """For the agent, if the call is blocked."""
 
 
 class Event(BaseModel):

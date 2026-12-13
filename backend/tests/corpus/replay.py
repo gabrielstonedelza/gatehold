@@ -18,6 +18,7 @@ from sqlmodel import SQLModel, select
 
 from gatehold.engine.engine import Engine
 from gatehold.events import EventBatch, Transport
+from gatehold.policy.store import Policies
 from gatehold.proxy.conversation import Conversation, Message
 from gatehold.store.events import EventStore
 from gatehold.store.inventory import Inventory, ToolChange, revision
@@ -139,6 +140,7 @@ class _Run:
             events=cast(EventStore, _NoEvents()),
             inventory=Inventory(database, lock),
             engine=self.engine,
+            policies=Policies(database, lock, None),
             _lock=lock,
         )
         standard = yaml.safe_load((HERE / "servers.yaml").read_text())

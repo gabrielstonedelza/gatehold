@@ -5,9 +5,9 @@ See what your AI agents do. Stop what they shouldn't.
 Gatehold is a self-hosted security monitor for AI agent tool activity (MCP servers and tool
 calls). [GATEHOLD_SPEC.md](GATEHOLD_SPEC.md) is the full specification and build plan.
 
-**Status:** Phase 4 (Detection). Gatehold relays and records MCP traffic, keeps an inventory of
-agents, servers and tools, and reports threats through its API. It does not yet block anything, and
-the console does not yet show any of this.
+**Status:** Phase 5 (Policy). Gatehold relays and records MCP traffic, keeps an inventory of agents,
+servers and tools, reports threats, and blocks what your policies forbid. It blocks nothing until you
+tell it to. The console does not yet show any of this.
 
 ## Run
 
@@ -95,8 +95,8 @@ With Docker, set `GATEHOLD_ADMIN_TOKEN` to a long random value for `docker compo
 Approving a server approves its tools as they are at that moment. The `revision` proves that you saw
 the current ones: if a tool changed while you were looking, the request is refused.
 
-**Blocking a server only records your decision for now.** Its traffic is not stopped until policies
-are enforced, in Phase 5.
+Blocking a server cuts it off: agents get an error for everything they ask of it. Running
+`gatehold wrap` processes follow within about three seconds.
 
 ## Detections
 
@@ -129,6 +129,74 @@ calls contained is kept in memory only, so a chain of actions that spans a resta
 What counts as a sensitive source, an outside destination or an internal domain is defined in
 [catalog.yaml](backend/gatehold/engine/catalog.yaml). To change it, copy the file and name your copy in
 `GATEHOLD_CATALOG`. `gatehold wrap` and the server each read it, so set it for both.
+
+## Policies
+
+A policy says which tool calls to allow, alert on or block:
+
+```yaml
+name: block-external-email-from-coding-agents
+mode: enforce              # monitor (the default) only raises an alert
+scope:                     # all optional, * matches anything
+  agents: [claude-code, cursor]
+  tools: ["*send_email*", "*gmail*send*"]
+conditions:                # all of them have to hold
+  arg_matches:
+    to: { not_domain: ["example.com"] }
+action: block              # or alert, or allow
+message: "Gatehold blocked this email: external recipients require approval."
+```
+
+| Condition | Holds if |
+|---|---|
+| `arg_matches: {name: ...}` | The argument passes `domain`, `not_domain`, `equals`, `not_equals`, `matches` or `not_matches`. The last two take [RE2](https://github.com/google/re2/wiki/Syntax) patterns. `message.to` looks inside objects |
+| `destination: {not_domain: [...]}` | The call sends something elsewhere, whatever the argument is called |
+| `risks: [delete_tree, force_push]` | The call is dangerous in one of the ways that GH-05 recognises |
+| `tags: ["secret:*"]` | The call contains such data, or uses such a source or destination |
+| `server_status: unapproved` | The server is `approved` or `unapproved` |
+| `tool_state: [new, changed]` | The tool is `new`, `approved` or `changed` since it was approved |
+
+An enforced block always wins, then a block that is only monitored (as an alert), then allow, then
+alert. **A call that no policy mentions is allowed.** The agent gets the message of a blocked call as
+an error, and the tool never sees the call.
+
+**In files.** Name a YAML file, or a directory of them, in `GATEHOLD_POLICIES`. Docker reads
+[deploy/policies](deploy/policies). Changes are picked up within seconds. If a file has a mistake, the
+previous policies stay in force and `/api/health` reports the problem, but Gatehold does not start with
+one. Policies from files cannot be changed through the API.
+
+**Through the API:**
+
+| Request | Purpose |
+|---|---|
+| `GET /api/policies` | All policies, and whether anything is enforced |
+| `PUT /api/policies/{name}` | Create or replace one, sent as YAML or JSON |
+| `DELETE /api/policies/{name}` | Delete one |
+| `POST /api/policies/test?days=7` | Try out the policies that you send, or the stored ones. Or `?session_id=...` |
+| `GET /api/events?decision=block` | Recorded messages, here those that were blocked |
+
+**Test before you enforce.** This shows what policies would have done to recorded calls:
+
+```bash
+gatehold policy test policy.yaml --days 7
+gatehold policy test policy.yaml --replay SESSION
+```
+
+The API refuses to enforce a blocking policy that was not tested as it is, unless you add
+`?allow_untested=true`. For policies in files there is only a warning in the log.
+
+**If policies cannot be checked,** calls are refused if any policy was being enforced, and go through
+otherwise. `GATEHOLD_POLICY_ON_FAILURE` changes that. `gatehold wrap` keeps the last policies on disk,
+so they stay in force while the server is down.
+
+**What policies cannot do:**
+
+- They only see what passes through Gatehold. An agent that can edit its own configuration, or run
+  commands outside MCP, can go around it.
+- Agents state their own names, so do not rely on `agents` to contain a hostile one.
+- A shell command can hide where it sends data. For tools that run commands, block the tool, or the
+  server, rather than a destination.
+- Each call is judged by itself. Chains such as GH-03 are reported, not blocked.
 
 ## Develop
 
@@ -163,6 +231,8 @@ Set environment variables, or the same names in lower case without the prefix in
 | `GATEHOLD_ALLOWED_HOSTS` | `["localhost", "127.0.0.1"]` | Accepted `Host` headers |
 | `GATEHOLD_SERVERS` | `{}` | Remote MCP servers: names and URLs |
 | `GATEHOLD_CATALOG` | built in | File that replaces the catalog of sources and destinations |
+| `GATEHOLD_POLICIES` | unset | YAML file with policies, or a directory of such files |
+| `GATEHOLD_POLICY_ON_FAILURE` | `auto` | `open` lets calls through while policies cannot be checked, `closed` refuses them, `auto` refuses them if any policy was enforced |
 | `GATEHOLD_RETENTION_DAYS` | `30` | Days of events to keep |
 | `GATEHOLD_SERVER_URL` | from host and port | Where `gatehold wrap` finds the server |
 | `GATEHOLD_INGEST_TOKEN` | created in the data directory | Lets `gatehold wrap` submit events |

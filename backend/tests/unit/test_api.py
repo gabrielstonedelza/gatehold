@@ -16,7 +16,7 @@ def test_health_is_ok(settings: Settings) -> None:
     assert response.json() == {
         "status": "ok",
         "version": __version__,
-        "components": {"database": "ok", "events": "ok"},
+        "components": {"database": "ok", "events": "ok", "policies": "ok"},
     }
 
 
@@ -25,7 +25,7 @@ def test_health_reports_a_broken_component_without_details(settings: Settings) -
         shutil.rmtree(settings.events_dir)
         response = client.get("/api/health")
     assert response.status_code == 503
-    assert response.json()["components"] == {"database": "ok", "events": "error"}
+    assert response.json()["components"] == {"database": "ok", "events": "error", "policies": "ok"}
     assert str(settings.data_dir) not in response.text
 
 

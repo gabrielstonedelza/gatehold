@@ -23,8 +23,13 @@ services:
       GATEHOLD_INGEST_TOKEN:
       GATEHOLD_ADMIN_TOKEN:
       GATEHOLD_SERVERS:
+      GATEHOLD_POLICY_ON_FAILURE: ${GATEHOLD_POLICY_ON_FAILURE:-auto}
+      GATEHOLD_POLICIES: /policies
     ports: ["127.0.0.1:7470:7470"]
-    volumes: ["data:/data"]
+    volumes:
+      - data:/data
+      # Policy files. Changes are picked up within seconds.
+      - ./policies:/policies:ro
 
   web:
     <<: *hardening

@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx2
 import structlog
+from anyio import to_thread
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse, StreamingResponse
 
@@ -22,6 +23,7 @@ from gatehold.api.body import read_body
 from gatehold.config import Settings, is_loopback
 from gatehold.engine.analyze import Analyzer
 from gatehold.events import Transport, new_id
+from gatehold.policy.guard import PASS, Guard
 from gatehold.proxy.conversation import Conversation, make_id
 from gatehold.proxy.recorder import Recorder
 from gatehold.proxy.redact import Redactor
@@ -30,6 +32,8 @@ router = APIRouter()
 log = structlog.get_logger(__name__)
 
 MAX_REQUEST_BYTES = 32_000_000
+LARGE_BODY_BYTES = 100_000
+"""Above this, checking policies could hold up other agents, and moves to another thread."""
 MAX_RECORDED_BYTES = 16_000_000
 MAX_CONVERSATIONS = 10_000
 IDLE_SECONDS = 1800
@@ -176,6 +180,7 @@ async def proxy(name: str, request: Request) -> Response:
     recorder: Recorder = state.recorder
     client: httpx2.AsyncClient = state.http_client
     conversations: Conversations = state.conversations
+    guard: Guard = state.guard
 
     _check_origin(request, settings)
     if name not in settings.servers:
@@ -206,13 +211,25 @@ async def proxy(name: str, request: Request) -> Response:
         request.method, url, headers=headers, content=body if request.method == "POST" else None
     )
     conversation = find(session)
+    check = PASS
+    if body and len(body) > LARGE_BODY_BYTES:
+        check = await to_thread.run_sync(guard.check, body, conversation)
+    elif body:
+        check = guard.check(body, conversation)
+    elif guard.blocks_server(conversation.server_id) and request.method == "GET":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Gatehold blocked this MCP server.")
+    if check.blocked:
+        recorder.record(conversation, body, from_agent=True, rulings=check.rulings)
+        if check.reply is None:
+            return Response(status_code=status.HTTP_202_ACCEPTED)
+        return Response(check.reply, media_type="application/json")
     if body and session:
-        recorder.record(conversation, body, from_agent=True)
+        recorder.record(conversation, body, from_agent=True, rulings=check.rulings)
     try:
         upstream = await client.send(outgoing, stream=True)
     except httpx2.HTTPError as error:
         if body and not session:
-            recorder.record(conversation, body, from_agent=True)
+            recorder.record(conversation, body, from_agent=True, rulings=check.rulings)
         log.warning("mcp_server_unreachable", server=name, problem=type(error).__name__)
         message = f"Gatehold could not reach the MCP server '{name}'."
         return JSONResponse(
@@ -221,17 +238,22 @@ async def proxy(name: str, request: Request) -> Response:
         )
     if not session:
         # The answer to ``initialize`` is what starts a session.
+        name_given = conversation.client_name
         conversation = find(upstream.headers.get("mcp-session-id"))
+        conversation.client_name = conversation.client_name or name_given
         if body:
-            recorder.record(conversation, body, from_agent=True)
+            recorder.record(conversation, body, from_agent=True, rulings=check.rulings)
 
     content_type = upstream.headers.get("content-type", "").split(";")[0].strip().lower()
     reader = _EventStream() if content_type == "text/event-stream" else _Body()
+    streaming = content_type == "text/event-stream"
     readable = content_type in ("text/event-stream", "application/json")
 
     async def stream() -> AsyncIterator[bytes]:
         try:
             async for chunk in upstream.aiter_raw():
+                if streaming and guard.blocks_server(conversation.server_id):
+                    break
                 yield chunk
                 if readable:
                     for message in reader.feed(chunk):

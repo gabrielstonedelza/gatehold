@@ -12,15 +12,18 @@ import hashlib
 import json
 import re
 from collections import OrderedDict
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
 from gatehold.engine.analyze import Analysis, Analyzer, default_analyzer
 from gatehold.events import (
+    Decision,
     Direction,
     Event,
     EventBatch,
+    Ruling,
     SessionInfo,
     ToolDefinition,
     ToolList,
@@ -31,6 +34,7 @@ from gatehold.proxy.redact import Redactor, to_text
 
 _CLIENT_INFO_META = "io.modelcontextprotocol/clientInfo"
 _MAX_PENDING = 10_000
+_NOT_CHECKED = Ruling(Decision.ALLOW)
 _MAX_NAME = 200
 UNREADABLE = "unreadable"
 """Recorded as the method of anything that is not a JSON-RPC message."""
@@ -74,6 +78,8 @@ class Message:
     ts: datetime
     clock: float
     """Monotonic seconds, for measuring latency."""
+    rulings: Sequence[Ruling] = ()
+    """One for each JSON-RPC message in ``raw``, if policies were checked."""
 
 
 @dataclass
@@ -104,6 +110,8 @@ class Conversation:
     """Identifies the running agent process, where known."""
     analyzer: Analyzer = field(default_factory=default_analyzer)
     ended_at: datetime | None = None
+    listed: dict[str, str] = field(default_factory=dict)
+    """The tools that the server has offered here, with the hashes of their definitions."""
     parent: "Conversation | None" = None
     _pending: OrderedDict[tuple[bool, str], _Pending] = field(default_factory=OrderedDict)
 
@@ -143,14 +151,29 @@ class Conversation:
             decoded = json.loads(message.raw)
             items = decoded if isinstance(decoded, list) else [decoded]
             size = len(message.raw) // max(len(items), 1)
-            batch.events = [self._event(item, message, size, batch) for item in items]
+            rulings = message.rulings
+            if len(rulings) != len(items):
+                rulings = [rulings[0] if rulings else _NOT_CHECKED] * len(items)
+            batch.events = [
+                self._event(item, message, size, batch, ruling)
+                for item, ruling in zip(items, rulings, strict=True)
+            ]
         except (ValueError, TypeError, RecursionError):
-            event = self._build(new_id(), message, len(message.raw), Direction.REQUEST, UNREADABLE)
+            event = self._build(
+                new_id(),
+                message,
+                len(message.raw),
+                Direction.REQUEST,
+                UNREADABLE,
+                ruling=message.rulings[0] if message.rulings else _NOT_CHECKED,
+            )
             batch = EventBatch(events=[event])
         batch.sessions = [self.info]
         return batch
 
-    def _event(self, item: Any, message: Message, size: int, batch: EventBatch) -> Event:
+    def _event(
+        self, item: Any, message: Message, size: int, batch: EventBatch, ruling: Ruling
+    ) -> Event:
         if not isinstance(item, dict):
             raise TypeError("not a JSON-RPC message")
         event_id = new_id()
@@ -159,7 +182,7 @@ class Conversation:
         if isinstance(method, str):
             params = item.get("params")
             if message.from_agent:
-                self._identify(method, params)
+                self.identify(item)
             tool = (
                 params.get("name") if method == "tools/call" and isinstance(params, dict) else None
             )
@@ -172,7 +195,7 @@ class Conversation:
                 analysis = self.analyzer.request(event_id, tool, arguments, redactor)
                 batch.signals += analysis.signals
             args = to_text(safe) if params is not None else None
-            if "id" in item:
+            if "id" in item and ruling.decision is not Decision.BLOCK:
                 sources = [tag for tag in analysis.tags if tag.startswith("source:")]
                 self._pending[self._key(message.from_agent, item)] = _Pending(
                     method, tool, message.clock, sources
@@ -188,6 +211,7 @@ class Conversation:
                 tool,
                 args=args,
                 tags=[*redactor.tags, *analysis.tags],
+                ruling=ruling,
             )
         if "result" not in item and "error" not in item:
             raise TypeError("not a JSON-RPC message")
@@ -195,6 +219,7 @@ class Conversation:
         body = {key: item[key] for key in ("result", "error") if key in item}
         if request and request.method == "tools/list" and not message.from_agent:
             tools = _tools(item.get("result"))
+            self.listed.update({tool.name: tool.desc_hash for tool in tools})
             if tools:
                 batch.tool_lists.append(
                     ToolList(ts=message.ts, server_id=self.server_id, tools=tools)
@@ -221,7 +246,9 @@ class Conversation:
             latency_ms=(message.clock - request.clock) * 1000 if request else None,
         )
 
-    def _identify(self, method: str, params: Any) -> None:
+    def identify(self, item: dict[str, Any]) -> None:
+        """Note the client's name, if this message gives it."""
+        method, params = item.get("method"), item.get("params")
         if not isinstance(params, dict):
             return
         meta = params.get("_meta")
@@ -251,7 +278,11 @@ class Conversation:
         result: str | None = None,
         tags: list[str] | None = None,
         latency_ms: float | None = None,
+        ruling: Ruling = _NOT_CHECKED,
     ) -> Event:
+        tags = list(tags or [])
+        if ruling.policy:
+            tags.append(f"policy:{ruling.policy}")
         return Event(
             id=event_id,
             ts=message.ts,
@@ -266,5 +297,6 @@ class Conversation:
             bytes_in=0 if message.from_agent else size,
             bytes_out=size if message.from_agent else 0,
             latency_ms=latency_ms,
-            sensitivity_tags=tags or [],
+            policy_decision=ruling.decision,
+            sensitivity_tags=tags,
         )

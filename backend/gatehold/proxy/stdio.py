@@ -1,7 +1,7 @@
 """``gatehold wrap``: runs a stdio MCP server and relays its traffic.
 
-Each message is passed on before it is recorded, byte for byte. Plain threads and blocking reads
-keep the added latency far below a millisecond.
+Policies are checked first. What they allow is passed on byte for byte, and then recorded. Plain
+threads and blocking reads keep the added latency far below a millisecond.
 """
 
 import os
@@ -22,6 +22,8 @@ from gatehold.config import Settings
 from gatehold.engine.analyze import Analyzer
 from gatehold.engine.catalog import Catalog
 from gatehold.events import Transport
+from gatehold.policy.guard import Guard, Snapshot, Source
+from gatehold.policy.remote import RemotePolicies, UnknownPoliciesError
 from gatehold.proxy.conversation import Conversation, make_id
 from gatehold.proxy.delivery import Delivery
 from gatehold.proxy.recorder import Recorder
@@ -65,13 +67,51 @@ def _write(descriptor: int, data: bytes) -> None:
         view = view[os.write(descriptor, view) :]
 
 
-def _relay(
-    source: int, target: int, recorder: Recorder | None, conversation: Conversation, *, agent: bool
+class _Output:
+    """The agent's side. Both the server and Gatehold itself write to it, one line at a time."""
+
+    def __init__(self, descriptor: int) -> None:
+        self._descriptor = descriptor
+        self._lock = threading.Lock()
+
+    def write(self, data: bytes) -> None:
+        with self._lock:
+            _write(self._descriptor, data)
+
+
+def _relay_agent(
+    target: int,
+    output: _Output,
+    guard: Guard,
+    recorder: Recorder | None,
+    conversation: Conversation,
+) -> None:
+    for line in _lines(0):
+        if line.isspace():
+            _write(target, line)
+            continue
+        check = guard.check(line, conversation)
+        if not check.blocked:
+            _write(target, line)
+        elif check.reply:
+            output.write(check.reply + b"\n")
+        if recorder:
+            recorder.record(conversation, line, from_agent=True, rulings=check.rulings)
+
+
+def _relay_server(
+    source: int,
+    output: _Output,
+    guard: Guard,
+    recorder: Recorder | None,
+    conversation: Conversation,
 ) -> None:
     for line in _lines(source):
-        _write(target, line)
+        # A blocked server may still answer what it was asked before, but not ask anything.
+        if not (guard.blocks_server(conversation.server_id) and b'"method"' in line):
+            output.write(line)
         if recorder and not line.isspace():
-            recorder.record(conversation, line, from_agent=agent)
+            recorder.record(conversation, line, from_agent=False)
 
 
 def _start_recorder(settings: Settings) -> tuple[Recorder, Delivery] | None:
@@ -82,6 +122,18 @@ def _start_recorder(settings: Settings) -> tuple[Recorder, Delivery] | None:
         log.error("not_recording", error=str(error), effect="tool calls continue unmonitored")
         return None
     return Recorder(delivery), delivery
+
+
+def _unknown(server_id: str) -> Snapshot:
+    raise UnknownPoliciesError
+
+
+def _policies(settings: Settings, server_id: str) -> Source:
+    try:
+        return RemotePolicies(settings, server_id)
+    except Exception as error:
+        log.error("policies_not_available", error=str(error))
+        return _unknown
 
 
 def wrap(settings: Settings, command: Sequence[str], name: str | None = None) -> int:
@@ -108,6 +160,8 @@ def wrap(settings: Settings, command: Sequence[str], name: str | None = None) ->
     environment = {k: v for k, v in os.environ.items() if k != "GATEHOLD_INGEST_TOKEN"}
     recording = _start_recorder(settings)
     recorder = recording[0] if recording else None
+    guard = Guard(_policies(settings, conversation.server_id), settings.policy_on_failure)
+    output = _Output(1)
 
     child = subprocess.Popen(  # noqa: S603 (running the given command is the purpose)
         [executable, *command[1:]],
@@ -127,7 +181,7 @@ def wrap(settings: Settings, command: Sequence[str], name: str | None = None) ->
 
     def relay_input() -> None:
         try:
-            _relay(0, child_stdin.fileno(), recorder, conversation, agent=True)
+            _relay_agent(child_stdin.fileno(), output, guard, recorder, conversation)
         except OSError:
             pass  # the server has exited
         finally:
@@ -135,7 +189,7 @@ def wrap(settings: Settings, command: Sequence[str], name: str | None = None) ->
 
     threading.Thread(target=relay_input, name="gatehold-input", daemon=True).start()
     try:
-        _relay(child.stdout.fileno(), 1, recorder, conversation, agent=False)
+        _relay_server(child.stdout.fileno(), output, guard, recorder, conversation)
     except BrokenPipeError:
         child.terminate()  # nobody is left to read the answers
     status = child.wait()

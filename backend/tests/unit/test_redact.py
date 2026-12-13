@@ -1,10 +1,20 @@
 import base64
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from gatehold.proxy.redact import SCAN_LIMIT, STORE_LIMIT, Redactor, redact_command
+from gatehold.proxy.redact import (
+    _ASSIGNMENT,
+    _NEEDED,
+    _PATTERNS,
+    _SENSITIVE_NEEDED,
+    SCAN_LIMIT,
+    STORE_LIMIT,
+    Redactor,
+    redact_command,
+)
 
 # Assembled at run time, so that secret scanners do not report this file.
 BODY = "Zx9Qw8Er7Ty6Ui5Op4As3Df2Gh1Jk0LmNbVcXz"
@@ -127,3 +137,27 @@ def test_secrets_on_a_command_line_are_removed() -> None:
     assert redacted[:4] == ["npx", "-y", "server", "--api-key"]
     assert redacted[6:8] == ["--dir", "/x"]
     assert not any(secret in " ".join(redacted) for secret in ("abc", "hunter2", "ghp_"))
+
+
+def test_shortcuts_never_skip_a_match() -> None:
+    """Every match in these texts contains what is looked for first."""
+    assert {name for name, _ in _PATTERNS} == set(_NEEDED)
+    matched = set()
+    texts = [
+        path.read_text(encoding="utf-8")
+        for path in Path(__file__).parents[1].rglob("*")
+        if path.suffix in (".py", ".yaml", ".md")
+    ]
+    for text in [*texts, *SECRETS.values()]:
+        for name, pattern in _PATTERNS:
+            for match in pattern.finditer(text):
+                matched.add(name)
+                assert any(needed in match[0] for needed in _NEEDED[name])
+        for match in _ASSIGNMENT.finditer(text):
+            found = match[0]
+            assert not found.isascii() or any(n in found.lower() for n in _SENSITIVE_NEEDED)
+    assert matched >= SECRETS.keys() & _NEEDED.keys()
+
+
+def test_similar_letters_do_not_hide_a_secret() -> None:
+    assert "hunter22xyz" not in Redactor().text("toKen=hunter22xyz")

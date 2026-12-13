@@ -1,0 +1,204 @@
+"""Policies in force on the server: from files, which win, and those set through the API."""
+
+import threading
+from collections.abc import Iterable
+from pathlib import Path
+
+import structlog
+from sqlalchemy import Engine
+from sqlmodel import Session as DbSession
+from sqlmodel import col, select
+
+from gatehold.events import ServerStatus
+from gatehold.policy.guard import Snapshot, ToolHashes
+from gatehold.policy.model import Conditions, Policy, PolicyError, Scope, parse
+from gatehold.store.inventory import NotFoundError
+from gatehold.store.models import McpServer, PolicyTest, Tool
+from gatehold.store.models import Policy as PolicyRow
+
+log = structlog.get_logger(__name__)
+
+MAX_FILE_BYTES = 1_000_000
+
+
+class FromFileError(Exception):
+    """The policy is defined in a file, and can only be changed there."""
+
+
+class UntestedError(Exception):
+    """A policy has to be tested before it blocks anything."""
+
+
+def _fingerprint(paths: list[Path]) -> tuple[tuple[str, int, int], ...]:
+    states = []
+    for path in paths:
+        stat = path.stat()
+        states.append((str(path), stat.st_mtime_ns, stat.st_size))
+    return tuple(states)
+
+
+class Policies:
+    def __init__(self, database: Engine, lock: threading.Lock, path: Path | None) -> None:
+        self._database = database
+        self._lock = lock
+        self._path = path
+        self._from_files: list[Policy] = []
+        self._fingerprint: tuple[tuple[str, int, int], ...] | None = None
+        self._version = 0
+        self._snapshots: dict[str, Snapshot] = {}
+        self.problem: str | None = None
+        """Why the policy files as they are now are not in force."""
+        if path is not None:
+            self._read_files()  # refuse to start with policies that cannot be read
+
+    # --- Files
+
+    def _files(self) -> list[Path]:
+        assert self._path is not None  # noqa: S101 (only called if it is set)
+        if self._path.is_dir():
+            # Not hidden files, which is how Kubernetes and editors keep their temporary copies.
+            found = [p for p in self._path.iterdir() if p.suffix in (".yaml", ".yml")]
+            return sorted(p for p in found if not p.name.startswith("."))
+        return [self._path]
+
+    def _read_files(self) -> None:
+        paths = self._files()
+        fingerprint = _fingerprint(paths)
+        if fingerprint == self._fingerprint:
+            return
+        self._fingerprint = fingerprint
+        policies: list[Policy] = []
+        for path in paths:
+            if path.stat().st_size > MAX_FILE_BYTES:
+                raise PolicyError(f"{path}: too large")
+            try:
+                policies += parse(path.read_bytes())
+            except PolicyError as error:
+                raise PolicyError(f"{path}: {error}") from None
+        names = [policy.name for policy in policies]
+        if repeated := {name for name in names if names.count(name) > 1}:
+            raise PolicyError(f"defined in two files: {', '.join(sorted(repeated))}")
+        self._from_files = policies
+        self.invalidate()
+        log.info("policy_files_loaded", policies=len(policies))
+        tested = self.tested(policies)
+        for policy in policies:
+            if policy.enforces and policy.name not in tested:
+                log.warning("policy_enforced_untested", policy=policy.name)
+
+    def reload(self) -> None:
+        """Take over changes to the files. If they cannot be read, what was in force stays so."""
+        if self._path is None:
+            return
+        try:
+            before = self._fingerprint
+            self._read_files()
+            if self._fingerprint != before:
+                self.problem = None
+        except (OSError, ValueError) as error:
+            problem = str(error)
+            if problem != self.problem:
+                log.error("POLICY_FILES_REJECTED", problem=problem, effect="the previous ones stay")
+            self.problem = problem
+
+    # --- Policies
+
+    def names_from_files(self) -> set[str]:
+        return {policy.name for policy in self._from_files}
+
+    def all(self) -> list[Policy]:
+        """In order of name, which decides whose message is shown if several block a call."""
+        with DbSession(self._database) as db:
+            rows = db.exec(select(PolicyRow)).all()
+        stored = [
+            Policy(
+                name=row.name,
+                enabled=row.enabled,
+                mode=row.mode,
+                scope=Scope.model_validate(row.scope),
+                conditions=Conditions.model_validate(row.conditions),
+                action=row.action,
+                message=row.message,
+            )
+            for row in rows
+            if row.name not in self.names_from_files()
+        ]
+        return sorted([*stored, *self._from_files], key=lambda policy: policy.name)
+
+    def put(self, policy: Policy, *, untested: bool = False) -> None:
+        if policy.name in self.names_from_files():
+            raise FromFileError
+        if policy.enforces and not untested and not self.tested([policy]):
+            raise UntestedError
+        content = {
+            "enabled": policy.enabled,
+            "mode": policy.mode,
+            "scope": policy.scope.model_dump(mode="json", exclude_none=True),
+            "conditions": policy.conditions.model_dump(mode="json", exclude_none=True),
+            "action": policy.action,
+            "message": policy.message,
+        }
+        with self._lock, DbSession(self._database) as db:
+            row = db.exec(select(PolicyRow).where(PolicyRow.name == policy.name)).first()
+            if row is None:
+                row = PolicyRow(name=policy.name, action=policy.action)
+            row.sqlmodel_update(content)
+            db.add(row)
+            db.commit()
+        self.invalidate()
+        log.info("policy_set", policy=policy.name, mode=policy.mode.value, enabled=policy.enabled)
+
+    def delete(self, name: str) -> None:
+        if name in self.names_from_files():
+            raise FromFileError
+        with self._lock, DbSession(self._database) as db:
+            row = db.exec(select(PolicyRow).where(PolicyRow.name == name)).first()
+            if row is None:
+                raise NotFoundError
+            db.delete(row)
+            db.commit()
+        self.invalidate()
+        log.info("policy_deleted", policy=name)
+
+    # --- Tests
+
+    def mark_tested(self, policies: Iterable[Policy]) -> None:
+        with self._lock, DbSession(self._database) as db:
+            for policy in policies:
+                db.merge(PolicyTest(digest=policy.digest))
+            db.commit()
+
+    def tested(self, policies: list[Policy]) -> set[str]:
+        """The names of those that were tested as they are now."""
+        with DbSession(self._database) as db:
+            wanted = [policy.digest for policy in policies]
+            known = set(
+                db.exec(select(PolicyTest.digest).where(col(PolicyTest.digest).in_(wanted)))
+            )
+        return {policy.name for policy in policies if policy.digest in known}
+
+    # --- Snapshots
+
+    def invalidate(self) -> None:
+        """To be called after any change to policies, servers or tools."""
+        self._version += 1
+        self._snapshots = {}
+
+    def snapshot(self, server_id: str) -> Snapshot:
+        if known := self._snapshots.get(server_id):
+            return known
+        version, cache = self._version, self._snapshots
+        with DbSession(self._database) as db:
+            server = db.get(McpServer, server_id)
+            tools = db.exec(select(Tool).where(Tool.server_id == server_id)).all()
+            snapshot = Snapshot(
+                policies=self.all(),
+                server_status=server.status if server else ServerStatus.UNAPPROVED,
+                tools={
+                    tool.name: ToolHashes(current=tool.desc_hash, approved=tool.approved_hash)
+                    for tool in tools
+                },
+            )
+        if version == self._version:  # otherwise something changed while this was read
+            cache[server_id] = snapshot
+        return snapshot
