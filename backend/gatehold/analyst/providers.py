@@ -139,7 +139,10 @@ async def _anthropic(address: str, key: str, body: dict[str, Any]) -> Answer:
         base_url=address,
         timeout=SECONDS,
         max_retries=1,
-        http_client=anthropic.DefaultAsyncHttpxClient(trust_env=_by_proxy(address)),
+        # A redirect could take the record to another computer.
+        http_client=anthropic.DefaultAsyncHttpxClient(
+            follow_redirects=False, trust_env=_by_proxy(address)
+        ),
     ) as client:
         try:
             response = await client.beta.messages.create(  # type: ignore[call-overload]

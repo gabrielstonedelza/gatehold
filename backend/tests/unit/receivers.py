@@ -44,6 +44,7 @@ class Request:
 class HttpReceiver:
     url: str = ""
     requests: list[Request] = field(default_factory=list)
+    location: str = "http://127.0.0.1:1/elsewhere"
     answer: Callable[[Request], tuple[int, dict[str, Any]]] = lambda _: (200, {})
 
     @property
@@ -65,8 +66,8 @@ def http_receiver(tls: "Certificate | None" = None) -> Iterator[HttpReceiver]:
                 receiver.requests.append(request)
             content = json.dumps(answer).encode()
             self.send_response(status)
-            if status in (301, 302, 307):
-                self.send_header("Location", "http://127.0.0.1:1/elsewhere")
+            if status in (301, 302, 307, 308):
+                self.send_header("Location", receiver.location)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(content)))
             self.end_headers()
