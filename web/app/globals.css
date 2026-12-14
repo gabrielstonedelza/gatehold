@@ -640,3 +640,59 @@ html {
     border-radius: 10px;
   }
 }
+
+/* A call on its way along a line, which stands upright on narrow screens. */
+@keyframes travel-down {
+  from {
+    top: 0;
+    opacity: 0;
+  }
+  20%,
+  80% {
+    opacity: 1;
+  }
+  to {
+    top: 100%;
+    opacity: 0;
+  }
+}
+@keyframes travel-right {
+  from {
+    left: 0;
+    opacity: 0;
+  }
+  20%,
+  80% {
+    opacity: 1;
+  }
+  to {
+    left: 100%;
+    opacity: 0;
+  }
+}
+.travel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 7px;
+  height: 7px;
+  margin: -3px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0;
+  animation: travel-down 2.4s linear infinite;
+}
+.travel-late {
+  animation-delay: 0.6s;
+}
+.travel-second {
+  animation-delay: 1.2s;
+}
+.travel-second.travel-late {
+  animation-delay: 1.8s;
+}
+@media (min-width: 768px) {
+  .travel {
+    animation-name: travel-right;
+  }
+}

@@ -95,6 +95,10 @@ class Settings(BaseSettings):
     admin_token: SecretStr | None = None
     """Gives full access to the API. Created in the data directory when unset."""
 
+    local_only: bool = True
+    """Refuse to send what was recorded to another computer: exporters and the AI analyst only
+    reach programs on this one. Agents still reach the MCP servers in ``servers``."""
+
     encryption_key: SecretStr | None = None
     """Protects the credentials of exporters and of the AI analyst. Any long random text. When
     unset, a key is kept in the keyring of the operating system."""

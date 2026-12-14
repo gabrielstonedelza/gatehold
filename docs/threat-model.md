@@ -77,7 +77,8 @@ Checked against the code of version 0.1.0.
 | Threat | Measure | What remains |
 |---|---|---|
 | Telemetry | There is none | |
-| Sending credentials elsewhere | Changing the destination of an exporter, or weakening its protection, requires entering them again | An administrator can send data wherever the server can reach |
+| The record going to another computer | Refused unless `GATEHOLD_LOCAL_ONLY` is switched off, which the console cannot do. Checked when something is set up and again before it is sent | Remote MCP servers get the calls that agents make to them |
+| Sending credentials elsewhere | Changing the destination of an exporter, or weakening its protection, requires entering them again | With the lock off, an administrator can send data wherever the server can reach |
 | Forged webhooks | A signature with a time, if you set a secret | The receiver has to check it |
 | Private text sent to an AI provider | Off without a key. The whole request is shown first, content is left out unless allowed, and sending is recorded | What you send is subject to the provider's terms |
 | Recorded text that misleads the model | It is marked as evidence, and answers decide nothing. Questions become a search from a fixed list of fields | A summary can be wrong |

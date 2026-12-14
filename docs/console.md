@@ -88,6 +88,13 @@ done to the calls of the last seven days. [How to write them](policies.md).
 Where Gatehold sends what it finds. Nothing is sent until you add something here.
 [How to set it up](integrations.md).
 
+## Privacy
+
+![Privacy](images/privacy.png)
+
+What is kept, where, and every way in which something could leave this computer. The server is locked at
+first, so nothing does. [All about privacy](privacy.md).
+
 ## Settings
 
 Your password and passkeys, people and their roles, the [AI analyst](analyst.md), how long data is kept, and
@@ -98,7 +105,7 @@ the audit log.
 | Key | What it does |
 |---|---|
 | `⌘K`, `Ctrl+K` or `/` | Search, and go to any page |
-| `g` then `o` `a` `d` `c` `i` `p` `n` `s` | Overview, activity, detections, cases, inventory, policies, integrations, settings |
+| `g` then `o` `a` `d` `c` `i` `p` `n` `v` `s` | Overview, activity, detections, cases, inventory, policies, integrations, privacy, settings |
 | `j` `k` `Enter` | Go through a list, and open a row |
 | `x` | Select a row |
 | `e` | Escalate a detection to a case |

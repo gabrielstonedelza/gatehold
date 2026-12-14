@@ -17,6 +17,7 @@ from gatehold.analyst.providers import ADDRESSES, PATHS, Answer, ProviderError, 
 from gatehold.config import Settings
 from gatehold.events import Event
 from gatehold.exporters.formats import to_json
+from gatehold.local import LOCKED, is_here
 from gatehold.proxy.redact import Redactor
 from gatehold.store.inventory import NotFoundError
 from gatehold.store.models import AnalystSettings, Case, Detection, now
@@ -63,6 +64,11 @@ class OffError(Exception):
         super().__init__("The AI analyst is switched off.")
 
 
+class LockedError(OffError):
+    def __init__(self) -> None:
+        Exception.__init__(self, LOCKED)
+
+
 class GoneError(Exception):
     def __init__(self) -> None:
         super().__init__(
@@ -97,6 +103,11 @@ class Analyst:
     ) -> None:
         self._store = store
         self._gateway = str(settings.analyst_url).rstrip("/") if settings.analyst_url else None
+        gateway_is_here = settings.analyst_url is not None and is_here(
+            settings.analyst_url.host or ""
+        )
+        self.locked = settings.local_only and not gateway_is_here
+        """Whether this server may not send requests to where they would go."""
         self._find_evidence = find_evidence
         self._prepared: dict[str, Prepared] = {}
         self._sending = asyncio.Semaphore(AT_ONCE)
@@ -105,6 +116,8 @@ class Analyst:
         settings = self._store.analyst.get()
         if settings is None or not settings.enabled:
             raise OffError
+        if self.locked:
+            raise LockedError
         return settings
 
     def prepare(self, task: Task, about: str, *, actor: str) -> Prepared:

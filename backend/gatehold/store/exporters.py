@@ -18,6 +18,7 @@ from gatehold.exporters.model import (
     WebhookConfig,
     config_adapter,
 )
+from gatehold.local import LOCKED, is_here
 from gatehold.store import audit
 from gatehold.store.accounts import ConflictError
 from gatehold.store.inventory import NotFoundError
@@ -61,7 +62,10 @@ def _parse(config: dict[str, Any]) -> AnyConfig:
 
 
 class Exporters:
-    def __init__(self, database: Engine, write: Writer, outbox: Outbox, vault: Vault) -> None:
+    def __init__(
+        self, database: Engine, write: Writer, outbox: Outbox, vault: Vault, *, local_only: bool
+    ) -> None:
+        self._local_only = local_only
         self._database = database
         self._write = write
         self._outbox = outbox
@@ -92,6 +96,9 @@ class Exporters:
         return self._vault.encrypt(config.model_dump_json(), f"exporter:{exporter_id}")
 
     def _apply(self, db: DbSession, exporter: Exporter, plan: Plan, config: AnyConfig) -> None:
+        away = config.computer is not None and not is_here(config.computer)
+        if plan.enabled and self._local_only and away:
+            raise InvalidError(LOCKED)
         taken = select(Exporter).where(Exporter.name == plan.name, Exporter.id != exporter.id)
         with db.no_autoflush:
             if db.exec(taken).first():

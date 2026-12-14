@@ -2,7 +2,9 @@
 
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
+from gatehold.local import is_here
 from gatehold.proxy.redact import Redactor
 from gatehold.store.models import Provider
 
@@ -115,6 +117,12 @@ _CUT = "The answer became too long and was cut off. Try a smaller case, or anoth
 _UNREACHABLE = "The provider could not be reached."
 
 
+def _by_proxy(address: str) -> bool:
+    """Whether a proxy in the environment may be used. It would take what is meant for this
+    computer to another one."""
+    return not is_here(urlsplit(address).hostname or "")
+
+
 async def ask(provider: Provider, address: str, key: str, body: dict[str, Any]) -> Answer:
     if provider is Provider.ANTHROPIC:
         return await _anthropic(address, key, body)
@@ -127,7 +135,11 @@ async def _anthropic(address: str, key: str, body: dict[str, Any]) -> Answer:
     betas = [_FALLBACK_BETA] if "fallbacks" in body else []
     # Everything that the library could otherwise take from the environment is given here.
     async with anthropic.AsyncAnthropic(
-        api_key=key, base_url=address, timeout=SECONDS, max_retries=1
+        api_key=key,
+        base_url=address,
+        timeout=SECONDS,
+        max_retries=1,
+        http_client=anthropic.DefaultAsyncHttpxClient(trust_env=_by_proxy(address)),
     ) as client:
         try:
             response = await client.beta.messages.create(  # type: ignore[call-overload]
@@ -162,7 +174,9 @@ async def _openai(address: str, key: str, body: dict[str, Any]) -> Answer:
     import httpx2
 
     try:
-        async with httpx2.AsyncClient(timeout=SECONDS, follow_redirects=False) as client:
+        async with httpx2.AsyncClient(
+            timeout=SECONDS, follow_redirects=False, trust_env=_by_proxy(address)
+        ) as client:
             response = await client.post(
                 f"{address}{PATHS[Provider.OPENAI]}",
                 json=body,

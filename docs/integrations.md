@@ -10,6 +10,10 @@ messages if you want them, are then sent as they happen:
 | Syslog (CEF) | RFC 5424 over TLS, TCP or UDP, one entry per line |
 | JSON Lines file | To `exports` in the data directory, rotated at 100 MB, with five older files |
 
+**The server is locked to this computer at first,** and refuses exporters to another one. A file, or a
+program on the same computer, works at once. For anything else, set `GATEHOLD_LOCAL_ONLY=false` and start
+the server again. [Privacy](privacy.md#the-lock) explains it.
+
 **Send test event** shows whether it works. If a receiver is down, what is new waits and is sent
 later, also after a restart. At most 20,000 entries wait, and the console shows how many were given up
 beyond that. An entry can arrive twice, then with the same `id`. Syslog gives no receipts, so there a

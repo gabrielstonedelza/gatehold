@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { Boundary } from "@/components/boundary";
 import { Enter } from "@/components/landing/enter";
 import { HeroFlow } from "@/components/landing/hero";
 import { Install } from "@/components/landing/install";
@@ -34,6 +35,7 @@ export default function Landing() {
             <a href="#attack" className={`${LINK} max-md:hidden`}>An attack</a>
             <a href="#console" className={`${LINK} max-md:hidden`}>The console</a>
             <a href="#detections" className={`${LINK} max-md:hidden`}>Detections</a>
+            <a href="#privacy" className={`${LINK} max-md:hidden`}>Privacy</a>
             <Link href="/docs" className={LINK}>Documentation</Link>
             <PauseButton />
             <Enter className="group max-sm:hidden" />
@@ -93,6 +95,11 @@ export default function Landing() {
           </div>
         </Part>
 
+        <Part id="privacy" title="Your data stays yours" about="There is no service behind Gatehold and no telemetry. The record stays on your disk, and Gatehold refuses to send it to another computer until you allow it.">
+          <div className="reveal"><Boundary /></div>
+          <p className="reveal mt-10 text-center"><Link href="/docs/privacy" className="rounded-control text-accent underline underline-offset-4 hover:text-accent-hover">What is kept, and what Gatehold cannot promise</Link></p>
+        </Part>
+
         <section className="relative isolate py-32 max-sm:py-20">
           <div aria-hidden className="drift pointer-events-none absolute -bottom-96 left-1/2 -z-10 -ml-[450px] size-[900px] rounded-full bg-[radial-gradient(closest-side,color-mix(in_srgb,var(--accent)_22%,transparent),transparent)]" />
           <div className={`${WIDE} reveal flex flex-col items-center gap-7 text-center`}>
@@ -108,6 +115,8 @@ export default function Landing() {
         <div className={`${WIDE} flex flex-wrap items-center gap-x-6 gap-y-3`}>
           <span className="mr-auto">Gatehold, licensed under AGPL-3.0</span>
           <Link href="/docs" className={LINK}>Guides</Link>
+          <Link href="/docs/what-is-gatehold" className={LINK}>What it is for</Link>
+          <Link href="/docs/privacy" className={LINK}>Privacy</Link>
           <Link href="/docs/threat-model" className={LINK}>Threat model</Link>
           <Link href="/docs/policies" className={LINK}>Policies</Link>
         </div>

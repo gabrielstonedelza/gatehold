@@ -113,6 +113,7 @@ def test_nothing_works_without_a_key(client: TestClient, provider: HttpReceiver)
         "model": None,
         "include_content": False,
         "address": None,
+        "locked": False,
     }
     for wanted in (
         {"task": "explain_detection", "about": detection["id"]},

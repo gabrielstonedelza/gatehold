@@ -156,7 +156,7 @@ class _Run:
             cases=Cases(write),
             live=live,
             outbox=outbox,
-            exporters=Exporters(database, write, outbox, vault),
+            exporters=Exporters(database, write, outbox, vault, local_only=True),
             analyst=AnalystStore(database, write, vault),
             _write=write,
         )

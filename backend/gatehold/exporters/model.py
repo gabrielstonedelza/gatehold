@@ -51,6 +51,11 @@ class _Config(BaseModel):
         """Where this sends to, without anything secret."""
         raise NotImplementedError
 
+    @property
+    def computer(self) -> str | None:
+        """The computer that this sends to. None if it does not leave this one."""
+        raise NotImplementedError
+
     def shown(self) -> dict[str, Any]:
         return self.model_dump(mode="json", exclude=set(self.secret))
 
@@ -67,7 +72,7 @@ class _Http(_Config):
 
     @model_validator(mode="after")
     def _check(self) -> "_Http":
-        if self.url.scheme == "http" and not self.insecure and not is_loopback(self._host):
+        if self.url.scheme == "http" and not self.insecure and not is_loopback(self.computer):
             raise ValueError(
                 "the address must start with https://, unless unprotected connections are allowed"
             )
@@ -76,7 +81,7 @@ class _Http(_Config):
         return self
 
     @property
-    def _host(self) -> str:
+    def computer(self) -> str:
         return (self.url.host or "").strip("[]")
 
     @property
@@ -114,6 +119,10 @@ class CefConfig(_Config):
     """With ``tls``, accept any certificate."""
 
     @property
+    def computer(self) -> str:
+        return self.host
+
+    @property
     def target(self) -> str:
         host = f"[{self.host}]" if ":" in self.host else self.host
         return f"{self.protocol}://{host}:{self.port}"
@@ -121,6 +130,7 @@ class CefConfig(_Config):
 
 class JsonlConfig(_Config):
     type: Literal["jsonl"] = "jsonl"
+    computer: ClassVar[None] = None
     # Only a name, so that this cannot write to other places on the computer.
     file: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}\.jsonl$")]
 

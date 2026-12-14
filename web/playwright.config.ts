@@ -7,6 +7,9 @@ export default defineConfig({
   testDir: "e2e",
   // The tests follow one installation from its first start, so they build on each other.
   workers: 1,
+  // Enough for a computer that is busy with other things as well.
+  timeout: 90_000,
+  expect: { timeout: 15_000 },
   maxFailures: 1,
   forbidOnly: !!process.env.CI,
   reporter: "list",

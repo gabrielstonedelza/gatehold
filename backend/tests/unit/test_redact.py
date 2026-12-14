@@ -1,5 +1,6 @@
 import base64
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -124,6 +125,14 @@ def test_a_secret_split_by_the_scan_limit_is_not_stored() -> None:
     redacted, tags = redact(text)
     assert "ghp_" not in redacted
     assert "scan:partial" in tags
+
+
+def test_padding_does_not_stall_the_scan() -> None:
+    started = time.monotonic()
+    redactor = Redactor()
+    assert len(redactor.text("x" * (SCAN_LIMIT + 1))) == SCAN_LIMIT - 4096
+    assert redactor.partial
+    assert time.monotonic() - started < 5  # it took a minute
 
 
 def test_a_lone_surrogate_does_not_break_storage() -> None:

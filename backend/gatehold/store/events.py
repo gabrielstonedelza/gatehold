@@ -4,6 +4,7 @@ Every batch becomes a new file, so maintenance regularly merges small files and 
 A batch can arrive twice, so queries and merges drop events with an id already seen.
 """
 
+import contextlib
 import shutil
 import threading
 import time
@@ -388,6 +389,15 @@ class EventStore:
             self._save(rows, directory / f"{new_id()}.parquet")
             for path in files:
                 path.unlink()
+
+    def usage(self) -> tuple[int, date | None]:
+        """How many bytes there are, and the first day of them."""
+        days = [path.name.removeprefix("date=") for path in self._root.glob("date=*")]
+        size = 0
+        for path in self._root.rglob("*.parquet"):
+            with contextlib.suppress(FileNotFoundError):  # merged in the meantime
+                size += path.stat().st_size
+        return size, min(map(date.fromisoformat, days), default=None)
 
     def check(self) -> None:
         """Raise if events cannot currently be written or queried."""

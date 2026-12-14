@@ -12,6 +12,7 @@ from anyio import to_thread
 from gatehold.events import Severity
 from gatehold.exporters.formats import Item, test_item, to_json
 from gatehold.exporters.senders import DeliveryError, TooLargeError, send
+from gatehold.local import LOCKED, is_here
 from gatehold.store.exporters import AnyConfig, Exporters
 from gatehold.store.models import Exporter, Outgoing, Subject, now
 from gatehold.store.outbox import Outbox
@@ -79,7 +80,16 @@ def select_items(exporter: Exporter, entry: Outgoing, console: str) -> list[Item
 
 
 class Dispatcher:
-    def __init__(self, exporters: Exporters, outbox: Outbox, directory: Path, console: str) -> None:
+    def __init__(
+        self,
+        exporters: Exporters,
+        outbox: Outbox,
+        directory: Path,
+        console: str,
+        *,
+        local_only: bool,
+    ) -> None:
+        self._local_only = local_only
         self._exporters = exporters
         self._directory = directory
         self._console = console
@@ -131,11 +141,17 @@ class Dispatcher:
             running = [self._forget(exporter_id) for exporter_id in [*self._running]]
             await asyncio.gather(*map(self._stop, running))
 
+    async def _send(self, config: AnyConfig, items: list[Item]) -> None:
+        # Also checked when an exporter is saved, but this one may be older than the setting.
+        if self._local_only and config.computer is not None and not is_here(config.computer):
+            raise DeliveryError(LOCKED)
+        await send(config, items, self._directory)
+
     async def test(self, exporter: Exporter) -> str | None:
         """Send one item now. Returns what went wrong, if anything."""
         try:
             config = await to_thread.run_sync(self._exporters.config, exporter)
-            await send(config, [test_item(self._console)], self._directory)
+            await self._send(config, [test_item(self._console)])
         except (DeliveryError, WrongKeyError) as error:
             return str(error)
         return None
@@ -198,7 +214,7 @@ class Dispatcher:
             taken += 1
         if items:
             try:
-                await send(config, items, self._directory)
+                await self._send(config, items)
             except TooLargeError:
                 if taken > 1:
                     raise

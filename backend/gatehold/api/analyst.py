@@ -12,6 +12,7 @@ from gatehold.analyst.analyst import GoneError, OffError, Task
 from gatehold.analyst.providers import ADDRESSES, ProviderError
 from gatehold.api.auth import Admin, Analyst, Viewer
 from gatehold.exporters.model import Secret
+from gatehold.local import LOCKED
 from gatehold.store.analyst import AnalystPlan
 from gatehold.store.exporters import InvalidError
 from gatehold.store.inventory import NotFoundError
@@ -33,6 +34,8 @@ class AnalystView(BaseModel):
     include_content: bool = False
     address: str | None = None
     """Where requests go."""
+    locked: bool
+    """Whether this server keeps everything on this computer, and the provider is not on it."""
 
 
 class AnalystChange(BaseModel):
@@ -90,12 +93,14 @@ def _conflict(error: Exception) -> NoReturn:
 def _view(request: Request) -> AnalystView:
     store: Store = request.app.state.store
     settings = store.analyst.get()
+    analyst: Service = request.app.state.analyst
     if settings is None:
-        return AnalystView(configured=False, enabled=False)
+        return AnalystView(configured=False, enabled=False, locked=analyst.locked)
     gateway = request.app.state.settings.analyst_url
     return AnalystView(
         configured=True,
-        enabled=settings.enabled,
+        enabled=settings.enabled and not analyst.locked,
+        locked=analyst.locked,
         provider=settings.provider,
         model=settings.model,
         include_content=settings.include_content,
@@ -111,6 +116,9 @@ def get_analyst(_: Viewer, request: Request) -> AnalystView:
 @router.put("")
 def configure_analyst(change: AnalystChange, principal: Admin, request: Request) -> AnalystView:
     store: Store = request.app.state.store
+    analyst: Service = request.app.state.analyst
+    if change.enabled and analyst.locked:
+        raise HTTPException(status.HTTP_409_CONFLICT, LOCKED)
     plan = AnalystPlan(
         provider=change.provider,
         model=change.model,

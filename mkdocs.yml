@@ -30,10 +30,12 @@ validation:
 nav:
   - Begin:
       - Overview: index.md
+      - What Gatehold is: what-is-gatehold.md
       - Get started: start.md
       - Your first week: first-week.md
       - The console: console.md
       - How it works: how-it-works.md
+      - Privacy: privacy.md
   - Use:
       - Connect agents: connect.md
       - Policies: policies.md

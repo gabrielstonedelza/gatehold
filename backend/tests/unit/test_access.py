@@ -84,6 +84,7 @@ ACCESS: dict[str, str] = {
     "GET /api/calls": VIEWER,
     "GET /api/overview": VIEWER,
     "GET /api/search": VIEWER,
+    "GET /api/privacy": VIEWER,
     "GET /api/settings": ADMIN,
     "POST /api/policies/validate": VIEWER,
 }

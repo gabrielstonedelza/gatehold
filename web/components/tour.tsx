@@ -62,7 +62,13 @@ const STOPS: Stop[] = [
     href: "/integrations",
     target: "/integrations",
     title: "Integrations: tell other systems",
-    text: "Send detections and cases to Splunk, a webhook, syslog or a file. Nothing leaves Gatehold until you set this up.",
+    text: "Send detections and cases to Splunk, a webhook, syslog or a file. Programs on this computer work at once. For others, the server has to be unlocked first.",
+  },
+  {
+    href: "/privacy",
+    target: "/privacy",
+    title: "Privacy: who gets your data?",
+    text: "Nobody. The record stays on this computer, and Gatehold refuses to send it elsewhere until the person who runs the server takes the lock off.",
   },
   {
     href: "/overview",

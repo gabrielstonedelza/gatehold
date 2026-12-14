@@ -17,6 +17,7 @@ from gatehold import __version__
 from gatehold.exporters import formats
 from gatehold.exporters.formats import Item
 from gatehold.exporters.model import CefConfig, HecConfig, JsonlConfig, WebhookConfig
+from gatehold.local import is_here
 
 SECONDS = 15
 MAX_FILE_BYTES = 100_000_000
@@ -78,7 +79,11 @@ async def _post(
         async with (
             asyncio.timeout(SECONDS),
             httpx2.AsyncClient(
-                verify=_tls(config), timeout=SECONDS, follow_redirects=False
+                verify=_tls(config),
+                timeout=SECONDS,
+                follow_redirects=False,
+                # A proxy would take what is meant for this computer to another one.
+                trust_env=not is_here(config.computer),
             ) as client,
         ):
             return await client.post(url, content=body, headers=headers)

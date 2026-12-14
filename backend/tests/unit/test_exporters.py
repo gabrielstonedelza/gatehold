@@ -541,7 +541,8 @@ def test_credentials_are_never_shown_or_stored_in_the_clear(
 
 
 def test_credentials_cannot_be_sent_elsewhere(client: TestClient, receiver: HttpReceiver) -> None:
-    created = add(client, {"type": "hec", "url": "https://splunk.example", "token": TOKEN})
+    config = {"type": "hec", "url": "https://splunk.example", "token": TOKEN}
+    created = add(client, config, enabled=False)
     url = f"/api/exporters/{created['id']}"
 
     def change(**config: Any) -> Any:
