@@ -34,7 +34,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         {toasts.map(({ id, text, kind }) => (
           <div
             key={id}
-            className="fade-in pointer-events-auto flex max-w-lg items-start gap-3 rounded-card border border-strong bg-elevated px-4 py-3 text-primary shadow-overlay"
+            className="rise pointer-events-auto flex max-w-lg items-start gap-3 rounded-card border border-strong bg-elevated px-4 py-3 text-primary shadow-overlay"
           >
             {kind === "done" ? (
               <CircleCheck size={18} strokeWidth={1.75} className="mt-px shrink-0 text-success" />

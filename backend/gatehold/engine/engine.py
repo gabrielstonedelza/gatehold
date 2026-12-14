@@ -215,6 +215,7 @@ class Engine:
                     findings += self._check_volume(db, event, agent)
             for finding in findings:
                 if event.policy_decision is Decision.BLOCK:
+                    finding.title += " (blocked)"
                     finding.explanation += " Gatehold blocked the call, so nothing happened."
                 cause = self._cause(finding, agent)
                 self._save(db, finding, cause)

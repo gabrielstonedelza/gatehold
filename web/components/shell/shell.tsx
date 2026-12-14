@@ -11,6 +11,7 @@ import { LiveProvider } from "@/lib/live";
 import { MeProvider } from "@/lib/me";
 import type { Me, PolicyList } from "@/lib/types";
 
+import { Tour } from "../tour";
 import { PAGES } from "./nav";
 import { Palette } from "./palette";
 import { Sidebar } from "./sidebar";
@@ -81,6 +82,7 @@ function Frame({ children }: { children: ReactNode }) {
         <PolicyProblem />
         <main id="content" tabIndex={-1} className="outline-none">{children}</main>
       </div>
+      <Tour />
       <Palette open={searching} onClose={() => setSearching(false)} />
     </div>
   );

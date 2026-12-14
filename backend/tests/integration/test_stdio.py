@@ -151,8 +151,32 @@ def test_signals_stop_the_server(live_settings: Settings, number: signal.Signals
     )
     assert process.stdout and process.stdout.readline() == b"ready\n"
     process.send_signal(number)
-    assert process.wait(15) == 128 + number
-    process.communicate()
+    try:
+        assert process.wait(15) == 128 + number
+    finally:
+        process.kill()
+        process.communicate()
+
+
+def test_a_signal_is_not_missed_while_waiting_for_output() -> None:
+    """Python runs no handler for one that does not interrupt the main thread's read."""
+    code = """
+import os, signal, subprocess, sys, threading
+from gatehold.proxy.stdio import _forward_signals
+
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdout=-1)
+_forward_signals(child)
+# Another thread takes the signal, so nothing interrupts the read of the main thread.
+signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM])
+def send():
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGTERM])
+    os.kill(os.getpid(), signal.SIGTERM)
+threading.Timer(0.5, send).start()
+os.read(child.stdout.fileno(), 1)
+sys.exit(-child.wait())
+"""
+    result = subprocess.run([sys.executable, "-c", code], timeout=20, check=False)  # noqa: S603
+    assert result.returncode == signal.SIGTERM
 
 
 def round_trips(command: list[str], count: int) -> list[float]:

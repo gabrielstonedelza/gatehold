@@ -188,9 +188,9 @@ class EventStore:
                     found += [(i, ts.replace(tzinfo=UTC), agent) for i, ts, agent in rows]
         return found
 
-    def count_calls(self, since: datetime) -> dict[tuple[str, Decision], int]:
-        """Tool calls by agent and by what was decided about them."""
-        counts: dict[tuple[str, Decision], int] = {}
+    def count_calls(self, since: datetime) -> dict[tuple[str, Decision, int], int]:
+        """Tool calls by agent, by the decision, and by full hours after ``since``."""
+        counts: dict[tuple[str, Decision, int], int] = {}
         first = since.astimezone(UTC)
         with self._lock, _connect() as db:
             files = [
@@ -202,14 +202,15 @@ class EventStore:
             if not files:
                 return counts
             rows = db.execute(
-                "SELECT agent_id, policy_decision, count(DISTINCT id) "
+                "SELECT agent_id, policy_decision, date_diff('second', ?, ts) // 3600, "
+                "count(DISTINCT id) "
                 "FROM read_parquet(?, hive_partitioning = false) "
                 "WHERE ts >= ? AND method = 'tools/call' AND direction = 'request' "
                 "GROUP BY ALL",
-                [files, first.replace(tzinfo=None)],
+                [first.replace(tzinfo=None), files, first.replace(tzinfo=None)],
             ).fetchall()
-        for agent_id, decision, number in rows:
-            counts[agent_id, Decision(decision)] = number
+        for agent_id, decision, hour, number in rows:
+            counts[agent_id, Decision(decision), hour] = number
         return counts
 
     def query_calls(

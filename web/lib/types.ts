@@ -190,6 +190,8 @@ export type Overview = {
   active_agents: number;
   calls: number;
   blocked: number;
+  /** The last 24 hours, oldest first. */
+  hours: { calls: number; blocked: number }[];
   days: { day: string; severities: Record<Severity, number> }[];
   attention: Detection[];
   agents: { id: string; name: string; calls: number; blocked: number }[];

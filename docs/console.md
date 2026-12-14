@@ -1,0 +1,106 @@
+# The console
+
+The console is at <http://localhost:7471/overview>. To be shown around, open the menu with your name, at the bottom
+left, and select **Take the tour**.
+
+## On every page
+
+- **ENFORCE or MONITOR,** at the top: whether any policy can block calls. MONITOR means that Gatehold only
+  watches.
+- **Live:** new activity arrives by itself. **Connecting** means that the console has lost the server.
+- **The bell:** open detections of critical and high severity.
+- **The search field:** finds agents, servers, tools, detections and cases, and leads to every page.
+
+## Overview
+
+![The overview with its four numbers, the chart and the lists](images/overview.png)
+
+Answers three questions: is anything wrong, what is going on, and what needs you?
+
+- **Traffic through the gate** shows calls on their way from agents to servers. New ones appear as they happen.
+  In between, the latest are shown again, and the line below says so.
+
+- The four numbers lead to what is behind them.
+- **Detections, last 14 days** shows each day by severity. Select a day to see its detections.
+- **Needs attention** lists the most serious open detections.
+- **Inventory to review** lists servers that nobody approved, and tools that changed.
+
+## Live activity
+
+![Live activity with one call open](images/activity-drawer.png)
+
+Every tool call, newest first. Filter by agent, server or decision. **Pause** holds the list while you read,
+and counts what is new.
+
+A row opens the details: the arguments and the answer without secrets, how long it took, what else happened in
+the session, and detections about it.
+
+## Detections
+
+![The list of detections with one open](images/detections-drawer.png)
+
+The list starts with what is open and most serious. The details say what happened, show the excerpt and the
+calls that prove it, and advise what to do. The buttons decide on one detection, and the boxes select several
+at once. [What each rule means](detections.md).
+
+## Cases
+
+![A case with its summary, detections and timeline](images/case.png)
+
+A case is for what takes longer than a moment. It goes through these steps, which can be skipped:
+
+| Step | Meaning |
+|---|---|
+| New | Nobody has looked yet |
+| Triage | Somebody finds out whether it is real |
+| Investigating | What happened, and how far did it go? |
+| Contained | It cannot get worse |
+| Resolved | Done. Its open detections are resolved as well |
+| Closed | Filed. Only a resolved case can be closed |
+
+On the board, drag a case to the next column, or choose the step in its menu. Within a case, write the summary
+and notes, choose who works on it, and follow the timeline. Notes cannot be changed later, so that they can
+be relied on. **Export report** saves all of it as Markdown or PDF.
+
+Serious detections with high confidence open a case by themselves. Further ones about the same agent within an
+hour join it.
+
+## Inventory
+
+![Two versions of a tool's definition side by side](images/inventory-diff.png)
+
+All agents, servers and tools that Gatehold has seen.
+
+- **Approve** a server after reading what its tools say. This also approves its tools as they are now.
+- **Block** a server to cut it off. Wrappers follow within about three seconds.
+- **Compare versions** shows how a tool's definition changed. Characters that people cannot see are shown as
+  their number.
+
+## Policies
+
+![A policy and what it would have done](images/policy-test.png)
+
+The rules about what agents may do. The editor checks what you write, and the test shows what it would have
+done to the calls of the last seven days. [How to write them](policies.md).
+
+## Integrations
+
+Where Gatehold sends what it finds. Nothing is sent until you add something here.
+[How to set it up](integrations.md).
+
+## Settings
+
+Your password and passkeys, people and their roles, the [AI analyst](analyst.md), how long data is kept, and
+the audit log.
+
+## Keyboard shortcuts
+
+| Key | What it does |
+|---|---|
+| `⌘K`, `Ctrl+K` or `/` | Search, and go to any page |
+| `g` then `o` `a` `d` `c` `i` `p` `n` `s` | Overview, activity, detections, cases, inventory, policies, integrations, settings |
+| `j` `k` `Enter` | Go through a list, and open a row |
+| `x` | Select a row |
+| `e` | Escalate a detection to a case |
+| `p` | Pause live activity |
+| `Esc` | Close the details |

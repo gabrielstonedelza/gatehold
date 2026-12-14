@@ -2,7 +2,7 @@
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Command } from "cmdk";
-import { Bot, Boxes, FolderKanban, type LucideIcon, Server, ShieldAlert, Wrench } from "lucide-react";
+import { BookOpen, Bot, Boxes, Compass, FolderKanban, type LucideIcon, Server, ShieldAlert, Wrench } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Dialog } from "radix-ui";
 import { type ReactNode, useDeferredValue, useState } from "react";
@@ -11,6 +11,7 @@ import { call, keyOf, query } from "@/lib/api";
 import { useCan } from "@/lib/me";
 import type { Found } from "@/lib/types";
 
+import { useTour } from "../tour";
 import { PAGES } from "./nav";
 
 const KINDS: Record<Found["kind"], [LucideIcon, (id: string) => string]> = {
@@ -46,7 +47,8 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
         <Dialog.Content
           aria-modal="true"
           aria-describedby={undefined}
-          className="fade-in fixed top-[12vh] left-1/2 z-50 w-[calc(100%-32px)] max-w-xl -translate-x-1/2 overflow-hidden rounded-card border border-strong bg-elevated shadow-overlay"
+          // Closes at once: opened again quickly, it would still have the old text.
+          className="palette-in fixed top-[12vh] left-1/2 z-50 w-[calc(100%-32px)] max-w-xl -translate-x-1/2 overflow-hidden rounded-card border border-strong bg-elevated shadow-overlay"
         >
           <Dialog.Title className="sr-only">Search or run a command</Dialog.Title>
           <Search onClose={onClose} />
@@ -72,11 +74,14 @@ function Search({ onClose }: { onClose: () => void }) {
     onClose();
     router.push(href);
   };
+  const { start } = useTour();
   const matches = (name: string) => name.toLowerCase().includes(text.trim().toLowerCase());
   const pages = PAGES.filter(({ name }) => matches(name));
   const commands = [
     { name: "Connect an agent or server", icon: Boxes, href: "/inventory?connect=1", show: true },
     { name: "Write a policy", icon: KINDS.tool[0], href: "/policies?new=1", show: canWrite },
+    { name: "Read the documentation", icon: BookOpen, href: "/docs", show: true },
+    { name: "Take the tour", icon: Compass, href: "/overview", show: true, before: start },
   ].filter((one) => one.show && matches(one.name));
   const results = wanted.length > 1 ? (found.data ?? []) : [];
 
@@ -117,8 +122,8 @@ function Search({ onClose }: { onClose: () => void }) {
         )}
         {commands.length > 0 && (
           <Command.Group heading="Commands" className={GROUP}>
-            {commands.map(({ name, icon, href }) => (
-              <Item key={href} value={href} icon={icon} onSelect={() => go(href)}>
+            {commands.map(({ name, icon, href, before }) => (
+              <Item key={name} value={name} icon={icon} onSelect={() => { before?.(); go(href); }}>
                 {name}
               </Item>
             ))}

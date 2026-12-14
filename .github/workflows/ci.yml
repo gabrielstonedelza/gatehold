@@ -58,6 +58,8 @@ jobs:
       - run: npm ci
       # Known vulnerabilities in what is shipped.
       - run: npm audit --omit=dev --audit-level=high
+      # The guides in the console are those in docs/.
+      - run: npm run docs && git diff --exit-code
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build

@@ -5,6 +5,8 @@ const config: NextConfig = {
   // Without this, Next.js may pick up a package.json from a parent directory.
   outputFileTracingRoot: import.meta.dirname,
   poweredByHeader: false,
+  // Where the landing page was at first.
+  redirects: async () => [{ source: "/welcome", destination: "/", permanent: false }],
   headers: async () => [
     {
       source: "/:path*",

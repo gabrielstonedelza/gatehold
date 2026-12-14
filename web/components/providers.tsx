@@ -10,9 +10,10 @@ import { ApiError } from "@/lib/api";
 import { ToastProvider } from "./ui/toast";
 
 function toLogin() {
-  if (/^\/(login|invite)/.test(location.pathname)) return;
+  // These are for everyone.
+  if (/^\/($|login|invite|docs)/.test(location.pathname)) return;
   const here = location.pathname + location.search;
-  location.assign(here === "/" ? "/login" : `/login?next=${encodeURIComponent(here)}`);
+  location.assign(here === "/overview" ? "/login" : `/login?next=${encodeURIComponent(here)}`);
 }
 
 export function Providers({ nonce, children }: { nonce: string; children: ReactNode }) {

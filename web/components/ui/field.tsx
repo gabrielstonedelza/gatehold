@@ -7,7 +7,7 @@ import { type ComponentProps, type ReactNode, useId } from "react";
 import { cn } from "@/lib/cn";
 
 const INPUT =
-  "w-full rounded-control border border-strong bg-base px-3 text-sm text-primary disabled:opacity-60";
+  "w-full rounded-control border border-strong bg-base px-3 text-sm text-primary transition-colors hover:border-muted disabled:opacity-60";
 
 export function Input({ className, ...props }: ComponentProps<"input">) {
   return <input className={cn(INPUT, "h-9", className)} {...props} />;
@@ -63,7 +63,7 @@ export function Checkbox(props: ComponentProps<typeof RadixCheckbox.Root>) {
       className="flex size-4 items-center justify-center rounded-[4px] border border-strong bg-base text-base-bg data-[state=checked]:border-accent data-[state=checked]:bg-accent data-[state=indeterminate]:border-accent data-[state=indeterminate]:bg-accent"
       {...props}
     >
-      <RadixCheckbox.Indicator>
+      <RadixCheckbox.Indicator className="check">
         {props.checked === "indeterminate" ? (
           <Minus size={12} strokeWidth={3} />
         ) : (

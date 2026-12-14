@@ -59,4 +59,5 @@ Start your agent and ask it to list the files in the folder. The call appears un
 and **Detections** shows GH-07: nobody has approved this server yet. Review its tools under
 **Inventory**, and approve it.
 
-Nothing is blocked until you say so. Next, write a [policy](policies.md).
+Nothing is blocked until you say so. The console can now show you around, and [Your first week](first-week.md)
+leads from here to a first policy that blocks.

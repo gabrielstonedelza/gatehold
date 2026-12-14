@@ -77,7 +77,7 @@ export function Dialog({ open, onClose, title, description, children, footer, wi
           aria-modal="true"
           {...(description ? {} : { "aria-describedby": undefined })}
           className={cn(
-            "fade-in fixed top-1/2 left-1/2 z-50 flex max-h-[90dvh] w-[calc(100%-32px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-card border border-strong bg-elevated shadow-overlay outline-none",
+            "dialog-in fixed top-1/2 left-1/2 z-50 flex max-h-[90dvh] w-[calc(100%-32px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-card border border-strong bg-elevated shadow-overlay outline-none",
             wide ? "max-w-6xl" : "max-w-lg",
           )}
         >
@@ -134,7 +134,7 @@ export function Tooltip({ text, children }: { text: ReactNode; children: ReactNo
       <RadixTooltip.Portal>
         <RadixTooltip.Content
           sideOffset={6}
-          className="z-60 max-w-sm rounded-control border border-strong bg-elevated px-2.5 py-1.5 text-xs text-primary shadow-overlay"
+          className="pop z-60 max-w-sm rounded-control border border-strong bg-elevated px-2.5 py-1.5 text-xs text-primary shadow-overlay"
         >
           {text}
         </RadixTooltip.Content>
@@ -143,7 +143,7 @@ export function Tooltip({ text, children }: { text: ReactNode; children: ReactNo
   );
 }
 
-const PANEL = "fade-in z-50 rounded-card border border-strong bg-elevated shadow-overlay";
+const PANEL = "pop z-50 rounded-card border border-strong bg-elevated shadow-overlay";
 
 export function Menu({ trigger, children, ...props }: { trigger: ReactNode } & ComponentProps<typeof DropdownMenu.Content>) {
   return (
@@ -162,7 +162,7 @@ export function MenuItem({ danger, ...props }: ComponentProps<typeof DropdownMen
   return (
     <DropdownMenu.Item
       className={cn(
-        "flex items-center gap-2.5 rounded-control px-2.5 py-1.5 text-table outline-none data-disabled:opacity-50 data-highlighted:bg-hover",
+        "flex items-center gap-2.5 rounded-control px-2.5 py-1.5 text-table outline-none transition-colors data-disabled:opacity-50 data-highlighted:bg-hover",
         danger ? "text-severity-critical" : "text-primary",
       )}
       {...props}

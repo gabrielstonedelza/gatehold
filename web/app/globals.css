@@ -109,14 +109,195 @@
   }
 }
 
+@keyframes slide-out {
+  to {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+@keyframes check {
+  from {
+    transform: scale(0);
+  }
+  60% {
+    transform: scale(1.25);
+  }
+}
+
+@keyframes grow-x {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes ring {
+  from {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  to {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+
+@keyframes bell {
+  20% {
+    transform: rotate(14deg);
+  }
+  40% {
+    transform: rotate(-12deg);
+  }
+  60% {
+    transform: rotate(8deg);
+  }
+  80% {
+    transform: rotate(-5deg);
+  }
+}
+
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes watch {
+  50% {
+    transform: translateX(2.5px);
+  }
+}
+
+@keyframes drift {
+  50% {
+    transform: translate3d(4%, 6%, 0) scale(1.08);
+  }
+}
+
 .arrive {
-  animation: arrive 600ms ease-out;
+  animation: arrive 900ms ease-out;
 }
 .slide-in {
-  animation: slide-in 150ms ease-out;
+  animation: slide-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.slide-in[data-state="closed"] {
+  animation: slide-out 140ms ease-in forwards;
 }
 .fade-in {
-  animation: fade-in 150ms ease-out;
+  animation: fade-in 180ms ease-out;
+}
+.fade-in[data-state="closed"] {
+  animation: fade-out 120ms ease-in forwards;
+}
+.rise {
+  animation: rise 480ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+.pop {
+  animation: pop 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transform-origin: var(--radix-popper-transform-origin, center);
+}
+.pop[data-state="closed"] {
+  animation: fade-out 100ms ease-in forwards;
+}
+.check {
+  animation: check 260ms ease-out;
+}
+.grow-x {
+  animation: grow-x 700ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  transform-origin: left;
+}
+.ring-out {
+  animation: ring 2s ease-out infinite;
+}
+.bell {
+  animation: bell 700ms ease-in-out;
+}
+.shimmer {
+  background: linear-gradient(90deg, var(--bg-hover) 35%, var(--border-strong) 50%, var(--bg-hover) 65%) 0 0 / 200% 100%;
+  animation: shimmer 1.6s linear infinite;
+}
+.watch {
+  animation: watch 5s ease-in-out infinite;
+}
+.drift {
+  animation: drift 16s ease-in-out infinite;
+}
+.lift {
+  transition:
+    transform 180ms ease-out,
+    border-color 180ms ease-out,
+    background-color 180ms ease-out;
+}
+.lift:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-strong);
+}
+
+/* Centred with a transform of its own, which an animated one would replace. */
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
+}
+.dialog-in {
+  animation: dialog-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.palette-in {
+  animation: pop 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.dialog-in[data-state="closed"] {
+  animation: fade-out 120ms ease-in forwards;
+}
+
+/* The parts of a page or list come in one after another. */
+.stagger > * {
+  animation: rise 560ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+.stagger > :nth-child(2) {
+  animation-delay: 80ms;
+}
+.stagger > :nth-child(3) {
+  animation-delay: 160ms;
+}
+.stagger > :nth-child(4) {
+  animation-delay: 240ms;
+}
+.stagger > :nth-child(5) {
+  animation-delay: 320ms;
+}
+.stagger > :nth-child(n + 6) {
+  animation-delay: 400ms;
+}
+
+/* Comes in while scrolling. Browsers that cannot do that show it at once. */
+@supports (animation-timeline: view()) {
+  .reveal {
+    animation: rise linear backwards;
+    animation-timeline: view();
+    animation-range: entry 0% entry 60%;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -126,6 +307,31 @@
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* Uncovers a line from its beginning to its end. */
+@keyframes trace {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+.trace {
+  animation: trace 1400ms cubic-bezier(0.4, 0, 0.2, 1) 300ms backwards;
+}
+/* Something serious is open. */
+@keyframes beacon {
+  50% {
+    box-shadow: 0 0 22px -4px var(--severity-critical);
+    border-color: var(--severity-critical);
+  }
+}
+.beacon {
+  animation:
+    rise 560ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards,
+    beacon 3s ease-in-out 1s infinite;
 }
 
 /* A case is saved as PDF by printing its page. */
@@ -154,7 +360,283 @@
     --decision-alert: #735600;
     --decision-block: #b3162a;
   }
-  .no-print {
+  /* Also a menu that is still closing, such as the one with which printing was chosen. */
+  .no-print,
+  [data-radix-popper-content-wrapper] {
     display: none !important;
+  }
+}
+
+/* The landing page. */
+[data-paused] *,
+[data-paused] ::before,
+[data-paused] ::after {
+  animation-play-state: paused !important;
+}
+.lattice {
+  background-image:
+    linear-gradient(var(--border-subtle) 1px, transparent 1px),
+    linear-gradient(90deg, var(--border-subtle) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse 75% 60% at 50% 30%, black, transparent);
+  animation: lattice 5s linear infinite;
+}
+@keyframes lattice {
+  to {
+    background-position: 0 56px;
+  }
+}
+@keyframes entrance {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+    filter: blur(6px);
+  }
+}
+.entrance > * {
+  animation: entrance 800ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+.entrance > :nth-child(2) {
+  animation-delay: 140ms;
+}
+.entrance > :nth-child(3) {
+  animation-delay: 280ms;
+}
+.entrance > :nth-child(n + 4),
+.entrance.late > * {
+  animation-delay: 420ms;
+}
+.progress {
+  animation: grow-x 3600ms linear;
+  transform-origin: left;
+}
+.progress.slow {
+  animation-duration: 5200ms;
+}
+@keyframes land {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+}
+.land {
+  animation: land 500ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+@keyframes slam {
+  0% {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(0.985);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--decision-block) 60%, transparent);
+  }
+  100% {
+    transform: none;
+    box-shadow: 0 0 0 26px transparent;
+  }
+}
+.slam {
+  animation: slam 800ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+@keyframes sweep {
+  from {
+    background-size: 0% 100%;
+  }
+}
+.sweep {
+  background: linear-gradient(var(--severity-high-chip), var(--severity-high-chip)) 0 0 / 100% 100% no-repeat;
+  box-decoration-break: clone;
+  animation: sweep 1100ms ease-out 400ms backwards;
+}
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.beam {
+  animation: turn 12s linear infinite;
+}
+@keyframes blip {
+  to {
+    r: 20px;
+    opacity: 0;
+  }
+}
+.blip {
+  animation: blip 1300ms ease-out both;
+}
+@keyframes insert {
+  from {
+    max-width: 0;
+    padding-inline: 0;
+    opacity: 0;
+  }
+  60% {
+    opacity: 1;
+    box-shadow: 0 0 28px var(--accent);
+  }
+  to {
+    max-width: 160px;
+  }
+}
+.insert {
+  display: inline-block;
+  overflow: hidden;
+  max-width: 160px;
+  padding-inline: 6px;
+  vertical-align: middle;
+  animation: insert 1200ms cubic-bezier(0.2, 0.8, 0.2, 1) 500ms backwards;
+}
+/* Stands up while it is scrolled into view. */
+@supports (animation-timeline: view()) {
+  @keyframes tilt {
+    from {
+      transform: perspective(1400px) rotateX(18deg) scale(0.92);
+    }
+  }
+  .tilt {
+    animation: tilt linear backwards;
+    animation-timeline: view();
+    animation-range: entry 10% entry 100%;
+    transform-origin: bottom;
+  }
+}
+
+/* The guides under /docs, which are made from Markdown. */
+html {
+  scroll-padding-top: 80px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+.doc {
+  font-size: 15px;
+  line-height: 26px;
+
+  > * + * {
+    margin-top: 16px;
+  }
+  h2,
+  h3 {
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+  h2 {
+    margin-top: 44px;
+    font-size: 20px;
+    line-height: 28px;
+  }
+  h3 {
+    margin-top: 28px;
+    font-size: 16px;
+  }
+  :is(h2, h3) a:hover {
+    text-decoration: underline;
+    text-decoration-color: var(--accent);
+    text-underline-offset: 4px;
+  }
+  :is(p, li, td, blockquote) a {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  :is(p, li, td, blockquote) a:hover {
+    color: var(--accent-hover);
+  }
+  strong {
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+  ul,
+  ol {
+    padding-left: 24px;
+  }
+  ul {
+    list-style: disc;
+  }
+  ol {
+    list-style: decimal;
+  }
+  li + li {
+    margin-top: 6px;
+  }
+  code {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+  }
+  :not(pre) > code {
+    padding: 2px 5px;
+    border-radius: 4px;
+    background: var(--bg-elevated);
+  }
+  .code {
+    position: relative;
+  }
+  .code button {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    padding: 2px 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font-size: 12px;
+    line-height: 20px;
+  }
+  .code button:hover {
+    background: var(--bg-hover);
+  }
+  pre {
+    overflow-x: auto;
+    padding: 14px 80px 14px 16px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    background: var(--bg-surface);
+    line-height: 22px;
+  }
+  pre code {
+    overflow-wrap: normal;
+  }
+  blockquote {
+    padding: 14px 18px;
+    border-left: 3px solid var(--accent);
+    border-radius: 0 10px 10px 0;
+    background: var(--accent-subtle);
+  }
+  blockquote p + p {
+    margin-top: 8px;
+  }
+  .scroll {
+    overflow-x: auto;
+  }
+  table {
+    width: 100%;
+    font-size: 14px;
+    line-height: 22px;
+    text-align: left;
+  }
+  th {
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 500;
+  }
+  th,
+  td {
+    padding: 9px 20px 9px 0;
+    border-bottom: 1px solid var(--border-subtle);
+    vertical-align: top;
+  }
+  img {
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
   }
 }

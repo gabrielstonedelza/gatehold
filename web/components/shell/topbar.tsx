@@ -30,7 +30,7 @@ function Notifications() {
           aria-label={unread ? "Notifications, some unread" : "Notifications"}
           onClick={() => setSeen(newest)}
         >
-          <Bell size={18} strokeWidth={1.75} />
+          <Bell key={newest} size={18} strokeWidth={1.75} className={cn(unread && "bell")} />
           {unread && <span className="absolute top-1 right-1 size-2 rounded-full bg-accent ring-2 ring-surface" />}
         </Button>
       }
@@ -62,6 +62,7 @@ export function Topbar({ onSearch }: { onSearch: () => void }) {
     <header className="no-print sticky top-0 z-20 flex h-14 items-center gap-4 border-b border-subtle bg-surface px-6 max-sm:gap-2 max-sm:px-4">
       <button
         onClick={onSearch}
+        data-tour="search"
         className="flex h-9 w-full max-w-md min-w-0 items-center gap-2.5 rounded-control border border-strong bg-base px-3 text-left text-muted hover:bg-hover"
       >
         <Search size={16} strokeWidth={1.75} className="shrink-0" />
@@ -77,11 +78,13 @@ export function Topbar({ onSearch }: { onSearch: () => void }) {
                 : "Calls are recorded and checked, but no policy blocks them. Open policies."
             }
           >
-            <Link href="/policies" className="rounded-full"><ModeChip mode={mode} /></Link>
+            <Link href="/policies" data-tour="mode" className="rounded-full"><ModeChip mode={mode} /></Link>
           </Tooltip>
         )}
-        <span role="status" className="flex items-center gap-2 text-table">
-          <span className={cn("size-2 rounded-full", connected ? "bg-success" : "border-2 border-muted")} />
+        <span role="status" data-tour="live" className="flex items-center gap-2 text-table">
+          <span className={cn("relative size-2 rounded-full", connected ? "bg-success" : "border-2 border-muted")}>
+            {connected && <span className="ring-out absolute inset-0 rounded-full bg-success" />}
+          </span>
           <span className="max-sm:sr-only">{connected ? "Live" : "Connecting"}</span>
         </span>
         <Notifications />

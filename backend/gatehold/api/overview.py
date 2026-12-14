@@ -37,6 +37,11 @@ class Day(BaseModel):
     severities: dict[Severity, int]
 
 
+class Hour(BaseModel):
+    calls: int = 0
+    blocked: int = 0
+
+
 class BusyAgent(BaseModel):
     id: str
     name: str
@@ -61,6 +66,8 @@ class Overview(BaseModel):
     active_agents: int
     calls: int
     blocked: int
+    hours: list[Hour]
+    """The last 24 hours, oldest first."""
     days: list[Day]
     attention: list[DetectionView]
     agents: list[BusyAgent]
@@ -93,7 +100,11 @@ def get_overview(_: Viewer, db: Db, request: Request) -> Overview:
 
     counts = store.events.count_calls(since)
     per_agent: dict[str, list[int]] = {}
-    for (agent_id, decision), number in counts.items():
+    hours = [Hour() for _ in range(24)]
+    for (agent_id, decision, index), number in counts.items():
+        hour = hours[min(index, 23)]  # a clock that is ahead
+        hour.calls += number
+        hour.blocked += number if decision is Decision.BLOCK else 0
         total = per_agent.setdefault(agent_id, [0, 0])
         total[0] += number
         total[1] += number if decision is Decision.BLOCK else 0
@@ -161,6 +172,7 @@ def get_overview(_: Viewer, db: Db, request: Request) -> Overview:
         ).one(),
         calls=sum(counts.values()),
         blocked=sum(blocked for _, blocked in per_agent.values()),
+        hours=hours,
         days=[Day(day=on, severities=severities) for on, severities in daily.items()],
         attention=[
             DetectionView.model_validate(row)

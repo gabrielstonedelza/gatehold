@@ -1,0 +1,50 @@
+# Configuration
+
+Gatehold runs without any configuration. To change something, set environment variables, or the same names in lower case without the prefix in
+`~/.gatehold/config.toml` (or the file named by `GATEHOLD_CONFIG`). Environment variables win.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `GATEHOLD_DATA_DIR` | `~/.gatehold/data` | SQLite database and Parquet events |
+| `GATEHOLD_HOST` | `127.0.0.1` | Listen address. With anything but loopback, the server uses TLS |
+| `GATEHOLD_PORT` | `7470` | Listen port |
+| `GATEHOLD_TLS_CERT`, `GATEHOLD_TLS_KEY` | unset | PEM files. Set both. Without them, a server that others can reach makes its own certificate |
+| `GATEHOLD_SERVER_CERTIFICATE` | unset | For `gatehold wrap` on another machine: the server's certificate, if that machine does not trust it |
+| `GATEHOLD_ALLOW_INSECURE_BIND` | `false` | Allow a non-loopback address without TLS |
+| `GATEHOLD_ALLOWED_HOSTS` | `["localhost", "127.0.0.1"]` | Accepted `Host` headers |
+| `GATEHOLD_SERVERS` | `{}` | Remote MCP servers: names and URLs |
+| `GATEHOLD_CATALOG` | built in | File that replaces the catalog of sources and destinations |
+| `GATEHOLD_POLICIES` | unset | YAML file with policies, or a directory of such files |
+| `GATEHOLD_POLICY_ON_FAILURE` | `auto` | `open` lets calls through while policies cannot be checked, `closed` refuses them, `auto` refuses them if any policy was enforced |
+| `GATEHOLD_CONSOLE_URL` | `http://localhost:7471` | Where people open the console. With `https`, cookies are only sent encrypted |
+| `GATEHOLD_RETENTION_DAYS` | `30` | Days of events to keep |
+| `GATEHOLD_SERVER_URL` | from host and port | Where `gatehold wrap` finds the server |
+| `GATEHOLD_INGEST_TOKEN` | created in the data directory | Lets `gatehold wrap` submit events |
+| `GATEHOLD_ADMIN_TOKEN` | created in the data directory | Gives full access to the API |
+| `GATEHOLD_ENCRYPTION_KEY` | kept in the system's keyring | Encrypts stored credentials. At least 32 characters |
+| `GATEHOLD_EXPORT_DIR` | `exports` in the data directory | Where exporters write files |
+| `GATEHOLD_ANALYST_URL` | that of the provider | Address for requests to the AI provider |
+| `GATEHOLD_LOG_LEVEL` | `info` | `debug`, `info`, `warning` or `error` |
+| `GATEHOLD_LOG_FORMAT` | `console` | `console` or `json` |
+
+The console reads `GATEHOLD_API_URL` (default `http://127.0.0.1:7470`).
+
+With Docker, write the variables into `.env` next to `compose.yaml`, then run `docker compose up --detach`.
+Compose passes on the ones that its file names: `GATEHOLD_INGEST_TOKEN`, `GATEHOLD_ADMIN_TOKEN`,
+`GATEHOLD_ENCRYPTION_KEY`, `GATEHOLD_ANALYST_URL`, `GATEHOLD_SERVERS`, `GATEHOLD_POLICY_ON_FAILURE`,
+`GATEHOLD_CONSOLE_URL` and `GATEHOLD_ALLOWED_HOSTS`. Add others to `deploy/docker-compose.yml`.
+
+## Example file
+
+```toml
+# ~/.gatehold/config.toml
+retention_days = 90
+policies = "/etc/gatehold/policies"
+policy_on_failure = "closed"
+
+[servers]
+github = "https://api.githubcopilot.com/mcp/"
+```
+
+A misspelled name is an error, so that a setting is never ignored silently. `[servers]` has to come last,
+because everything after it belongs to it.

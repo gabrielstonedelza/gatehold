@@ -14,7 +14,6 @@ import sys
 import threading
 from collections.abc import Iterator, Sequence
 from pathlib import PurePath
-from types import FrameType
 
 import structlog
 
@@ -136,6 +135,27 @@ def _policies(settings: Settings, server_id: str) -> Source:
         return _unknown
 
 
+def _forward_signals(child: subprocess.Popen[bytes]) -> None:
+    """Pass on requests to stop.
+
+    Python runs signal handlers between two steps of the main thread. A signal that arrives just
+    before that thread begins to wait for the server's output would be noticed only after the next
+    output. So a thread of its own reads them from a pipe, into which they are written at once.
+    """
+    source, target = os.pipe()
+    os.set_blocking(target, False)
+    signal.set_wakeup_fd(target, warn_on_full_buffer=False)
+
+    def forward() -> None:
+        while numbers := os.read(source, 16):
+            for number in numbers:
+                child.send_signal(number)
+
+    threading.Thread(target=forward, name="gatehold-signals", daemon=True).start()
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, lambda _number, _frame: None)
+
+
 def wrap(settings: Settings, command: Sequence[str], name: str | None = None) -> int:
     """Run the server until it exits, and return its exit status."""
     executable = shutil.which(command[0])
@@ -173,11 +193,7 @@ def wrap(settings: Settings, command: Sequence[str], name: str | None = None) ->
     assert child.stdin is not None and child.stdout is not None  # noqa: S101 (narrows the types)
     child_stdin = child.stdin
 
-    def forward_signal(number: int, _frame: FrameType | None) -> None:
-        child.send_signal(number)
-
-    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(number, forward_signal)
+    _forward_signals(child)
 
     def relay_input() -> None:
         try:

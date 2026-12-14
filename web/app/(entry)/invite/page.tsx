@@ -26,7 +26,7 @@ export default function Invite() {
         onSubmit={async (values) => {
           await call<Me>("auth/accept-invite", { method: "POST", json: values });
           client.clear();
-          router.replace("/");
+          router.replace("/overview");
         }}
       >
         <Field label="Code">
