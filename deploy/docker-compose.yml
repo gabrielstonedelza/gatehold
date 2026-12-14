@@ -26,6 +26,8 @@ services:
       # Needed to store credentials of exporters, or the key of an AI provider. Keep a copy.
       GATEHOLD_ENCRYPTION_KEY:
       GATEHOLD_ANALYST_URL:
+      # Nothing that was recorded goes to another computer. See docs/privacy.md.
+      GATEHOLD_LOCAL_ONLY: ${GATEHOLD_LOCAL_ONLY:-true}
       GATEHOLD_SERVERS:
       GATEHOLD_POLICY_ON_FAILURE: ${GATEHOLD_POLICY_ON_FAILURE:-auto}
       GATEHOLD_POLICIES: /policies

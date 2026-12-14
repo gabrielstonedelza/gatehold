@@ -24,6 +24,7 @@ Gatehold runs without any configuration. To change something, set environment va
 | `GATEHOLD_ENCRYPTION_KEY` | kept in the system's keyring | Encrypts stored credentials. At least 32 characters |
 | `GATEHOLD_EXPORT_DIR` | `exports` in the data directory | Where exporters write files |
 | `GATEHOLD_ANALYST_URL` | that of the provider | Address for requests to the AI provider |
+| `GATEHOLD_LOCAL_ONLY` | `true` | Refuse to send the record to another computer. See [Privacy](privacy.md#the-lock) |
 | `GATEHOLD_LOG_LEVEL` | `info` | `debug`, `info`, `warning` or `error` |
 | `GATEHOLD_LOG_FORMAT` | `console` | `console` or `json` |
 
@@ -31,7 +32,7 @@ The console reads `GATEHOLD_API_URL` (default `http://127.0.0.1:7470`).
 
 With Docker, write the variables into `.env` next to `compose.yaml`, then run `docker compose up --detach`.
 Compose passes on the ones that its file names: `GATEHOLD_INGEST_TOKEN`, `GATEHOLD_ADMIN_TOKEN`,
-`GATEHOLD_ENCRYPTION_KEY`, `GATEHOLD_ANALYST_URL`, `GATEHOLD_SERVERS`, `GATEHOLD_POLICY_ON_FAILURE`,
+`GATEHOLD_ENCRYPTION_KEY`, `GATEHOLD_ANALYST_URL`, `GATEHOLD_LOCAL_ONLY`, `GATEHOLD_SERVERS`, `GATEHOLD_POLICY_ON_FAILURE`,
 `GATEHOLD_CONSOLE_URL` and `GATEHOLD_ALLOWED_HOSTS`. Add others to `deploy/docker-compose.yml`.
 
 ## Example file

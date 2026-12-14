@@ -27,6 +27,7 @@ from gatehold.api import (
     live,
     overview,
     policies,
+    privacy,
 )
 from gatehold.api.limits import ApiLimits
 from gatehold.api.passkeys import Passkeys
@@ -86,7 +87,11 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.analyst = Analyst(store, settings, detections.find_evidence)
         assert settings.export_dir is not None  # noqa: S101 (Settings fills it in)
         dispatcher = Dispatcher(
-            store.exporters, store.outbox, settings.export_dir, settings.console_origin
+            store.exporters,
+            store.outbox,
+            settings.export_dir,
+            settings.console_origin,
+            local_only=settings.local_only,
         )
         app.state.dispatcher = dispatcher
         await dispatcher.reload()
@@ -131,6 +136,7 @@ def create_app(settings: Settings) -> FastAPI:
         events.router,
         events.calls,
         overview.router,
+        privacy.router,
         live.router,
         exporters.router,
         exporters.once,

@@ -113,6 +113,7 @@ def test_nothing_works_without_a_key(client: TestClient, provider: HttpReceiver)
         "model": None,
         "include_content": False,
         "address": None,
+        "locked": False,
     }
     for wanted in (
         {"task": "explain_detection", "about": detection["id"]},
@@ -308,6 +309,22 @@ def test_an_unreachable_provider(settings: Settings) -> None:
             failed = send(client, preview(client, "ask", "What happened?"))
             assert failed.status_code == 502
             assert "could not be reached" in failed.json()["detail"]
+
+
+@pytest.mark.parametrize("status", [302, 307, 308])
+def test_a_provider_cannot_pass_the_record_on(
+    client: TestClient, provider: HttpReceiver, status: int
+) -> None:
+    with http_receiver() as elsewhere:
+        elsewhere.answer = lambda _: (200, claude("Got it."))
+        provider.location = f"{elsewhere.url}/v1/messages"
+        provider.answer = lambda _: (status, {})
+        for name, model in (("anthropic", "claude-opus-5-5"), ("openai", "gpt-6.3-astra")):
+            configure(client, provider=name, model=model)
+            failed = send(client, preview(client, "ask", "What happened?"))
+            assert failed.status_code == 502
+            assert "refused" in failed.json()["detail"]
+        assert not elsewhere.requests
 
 
 def test_openai(client: TestClient, provider: HttpReceiver) -> None:

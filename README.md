@@ -8,8 +8,10 @@ calls). [GATEHOLD_SPEC.md](GATEHOLD_SPEC.md) is the full specification and build
 **Status:** Phase 9 (Hardening and release). Gatehold relays and records MCP traffic, keeps an
 inventory of agents, servers and tools, reports threats, blocks what your policies forbid, and has a
 console in which people work on cases. It can send what it finds to a SIEM. It blocks nothing, and sends
-nothing anywhere, until you tell it to.
+nothing to another computer, until you tell it to.
 
+[What Gatehold is](docs/what-is-gatehold.md) explains the problem, the mission and the purpose.
+[Privacy](docs/privacy.md): what it records stays on your computer, and there is no telemetry.
 [The threat model](docs/threat-model.md) says what Gatehold protects against and what it does not.
 
 ## Run

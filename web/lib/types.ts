@@ -261,6 +261,31 @@ export type AnalystState = {
   model: string | null;
   include_content: boolean;
   address: string | null;
+  /** The server keeps everything on its computer, and the provider is not on it. */
+  locked: boolean;
+};
+export type PrivacyWay = {
+  kind: "exporter" | "analyst" | "server";
+  name: string;
+  host: string | null;
+  here: boolean;
+  state: "on" | "off" | "locked";
+};
+export type PrivacyState = {
+  local_only: boolean;
+  retention_days: number;
+  data_dir: string;
+  kept: {
+    message_bytes: number;
+    oldest_messages: string | null;
+    database_bytes: number;
+    agents: number;
+    detections: number;
+    cases: number;
+    people: number;
+    audit_entries: number;
+  };
+  ways: PrivacyWay[];
 };
 export type AnalystTask = "summarize_case" | "explain_detection" | "ask";
 export type AnalystPreview = { id: string; url: string; body: Record<string, unknown> };

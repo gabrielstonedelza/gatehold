@@ -5,6 +5,7 @@ import {
   LayoutDashboard,
   type LucideIcon,
   Plug,
+  LockKeyhole,
   ScrollText,
   Settings,
   ShieldAlert,
@@ -19,5 +20,6 @@ export const PAGES: { href: string; name: string; icon: LucideIcon; key: string 
   { href: "/inventory", name: "Inventory", icon: Boxes, key: "i" },
   { href: "/policies", name: "Policies", icon: ScrollText, key: "p" },
   { href: "/integrations", name: "Integrations", icon: Plug, key: "n" },
+  { href: "/privacy", name: "Privacy", icon: LockKeyhole, key: "v" },
   { href: "/settings", name: "Settings", icon: Settings, key: "s" },
 ];

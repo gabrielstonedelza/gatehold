@@ -18,10 +18,12 @@ offered, and shows which one it was. `GATEHOLD_ANALYST_URL` sends requests to a 
 
 ## Use it
 
-1. Under **Settings**, **AI analyst**, choose the provider and model, and enter the key.
-2. Open a detection and select **Explain with AI**, or open a case and select **Summarize with AI**. On
+1. Set `GATEHOLD_LOCAL_ONLY=false` and start the server again. Until then it refuses to send anything to
+   another computer. [Privacy](privacy.md#the-lock) explains it.
+2. Under **Settings**, **AI analyst**, choose the provider and model, and enter the key.
+3. Open a detection and select **Explain with AI**, or open a case and select **Summarize with AI**. On
    **Live activity**, select **Ask a question**.
-3. Read the request. Nothing has been sent yet.
-4. Send it, and check the answer against the evidence.
+4. Read the request. Nothing has been sent yet.
+5. Send it, and check the answer against the evidence.
 
 To stop, select **Delete the key**. Summaries that were written stay.

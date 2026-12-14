@@ -26,3 +26,6 @@ next-env.d.ts
 
 .DS_Store
 test-results/
+
+# The narrated walkthrough and everything that makes it. Only for the owner.
+/walkthrough/

@@ -66,7 +66,7 @@ class Store:
             cases=Cases(write),
             live=live,
             outbox=outbox,
-            exporters=Exporters(database, write, outbox, vault),
+            exporters=Exporters(database, write, outbox, vault, local_only=settings.local_only),
             analyst=AnalystStore(database, write, vault),
             _write=write,
         )

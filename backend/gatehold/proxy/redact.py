@@ -145,6 +145,16 @@ def _marker(kind: str, secret: str) -> str:
     return f"«redacted:{kind}:{hint}»"
 
 
+def _without_last_word(text: str) -> str:
+    """Up to 4096 characters of it. Not a pattern, which would be tried from every character, and
+    take a minute for a long text without spaces."""
+    end = len(text)
+    first = max(0, end - 4096)
+    while end > first and not text[end - 1].isspace():
+        end -= 1
+    return text[:end]
+
+
 @dataclass
 class Redactor:
     """Redacts one message, collecting the kinds of secret found."""
@@ -181,7 +191,7 @@ class Redactor:
         if not text.isascii() or any(needed in lower for needed in _SENSITIVE_NEEDED):
             text = _ASSIGNMENT.sub(self._replace_assignment, text)
         # The cut may have left the start of a secret, too short to recognise, at the end.
-        return re.sub(r"\S{1,4096}\Z", "", text) if cut else text
+        return _without_last_word(text) if cut else text
 
     def _replace(self, kind: str, match: re.Match[str]) -> str:
         self.kinds.add(kind)

@@ -1,6 +1,7 @@
 "use client";
 
 import { CircleAlert, MoreHorizontal, Plus } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 
 import { ExporterForm, TYPES } from "@/components/exporter-form";
@@ -43,7 +44,7 @@ function Exporters({ onEdit }: { onEdit: (exporter: Exporter) => void }) {
     <Loaded query={found}>
       {(exporters) =>
         exporters.length === 0 ? (
-          <Card><Empty title="No exporters yet"><p>Send detections, cases and messages to a webhook, to a SIEM over syslog, to Splunk, or to a file. Nothing leaves Gatehold until you add one.</p></Empty></Card>
+          <Card><Empty title="No exporters yet"><p>Send detections, cases and messages to a webhook, to a SIEM over syslog, to Splunk, or to a file. Nothing leaves Gatehold until you add one. To reach another computer, the server has to be <Link href="/privacy" className="rounded-control text-accent underline underline-offset-4 hover:text-accent-hover">unlocked</Link> first.</p></Empty></Card>
         ) : (
           <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
             {exporters.map((one) => <ExporterCard key={one.id} exporter={one} onEdit={() => onEdit(one)} />)}

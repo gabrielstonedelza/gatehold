@@ -2,6 +2,7 @@
 
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, CircleCheck, MoreHorizontal, Trash2, UserPlus } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 
 import { Tag } from "@/components/chips";
@@ -282,7 +283,13 @@ function Analyst() {
       <Card title="AI analyst">
         <Loaded query={found}>
           {(state) =>
-            isAdmin ? (
+            state.locked ? (
+              <div className="space-y-3">
+                <p className="text-primary">Off. This server keeps everything on this computer, and an AI provider is on another one.</p>
+                <p>Whoever runs the server can allow it with GATEHOLD_LOCAL_ONLY=false. <Link href="/privacy" className="rounded-control text-accent underline underline-offset-4 hover:text-accent-hover">What that means</Link></p>
+                {isAdmin && state.configured && <AnalystKey />}
+              </div>
+            ) : isAdmin ? (
               // Starts again after a change, so that it always shows what is stored.
               <AnalystForm key={JSON.stringify(state)} state={state} />
             ) : (
@@ -303,12 +310,32 @@ function Analyst() {
   );
 }
 
+function AnalystKey() {
+  const [removing, setRemoving] = useState(false);
+  const remove = useAction(() => call("analyst", { method: "DELETE" }), { said: "Key deleted. The AI analyst is off." });
+  return (
+    <>
+      <Button size="sm" className="mt-4" onClick={() => setRemoving(true)}>Delete the key</Button>
+      {removing && (
+        <Confirm
+          open
+          danger
+          onClose={() => setRemoving(false)}
+          title="Delete the key?"
+          description="The AI analyst is off until somebody adds a key again. Summaries that were written stay."
+          action="Delete"
+          pending={remove.isPending}
+          onConfirm={() => remove.mutate(undefined, { onSettled: () => setRemoving(false) })}
+        />
+      )}
+    </>
+  );
+}
+
 function AnalystForm({ state }: { state: AnalystState }) {
   const toast = useToast();
   const client = useQueryClient();
   const [provider, setProvider] = useState<AnalystProvider>(state.provider ?? "anthropic");
-  const [removing, setRemoving] = useState(false);
-  const remove = useAction(() => call("analyst", { method: "DELETE" }), { said: "Key deleted. The AI analyst is off." });
   const same = state.configured && provider === state.provider;
   return (
     <>
@@ -347,19 +374,7 @@ function AnalystForm({ state }: { state: AnalystState }) {
         </Field>
         <Toggle name="include_content" label="Send recorded content as well" hint="Arguments and results of calls, excerpts and notes. Answers are better with it, but it may hold private text." defaultChecked={state.include_content} />
       </EntryForm>
-      {state.configured && <Button size="sm" className="mt-4" onClick={() => setRemoving(true)}>Delete the key</Button>}
-      {removing && (
-        <Confirm
-          open
-          danger
-          onClose={() => setRemoving(false)}
-          title="Delete the key?"
-          description="The AI analyst is off until somebody adds a key again. Summaries that were written stay."
-          action="Delete"
-          pending={remove.isPending}
-          onConfirm={() => remove.mutate(undefined, { onSettled: () => setRemoving(false) })}
-        />
-      )}
+      {state.configured && <AnalystKey />}
     </>
   );
 }

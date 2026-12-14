@@ -162,7 +162,7 @@ test("the tour leads through every page, and the checklist knows what is done", 
   }
   // It goes on after a reload.
   await page.reload();
-  await expect(tour).toContainText("8 of 11");
+  await expect(tour).toContainText("8 of 12");
   await tour.getByRole("button", { name: "Back" }).click();
   await expect(page).toHaveURL(/\/policies$/);
   await tour.press("Escape");
@@ -398,6 +398,23 @@ test("integrations: add a webhook, test it, and see when it fails", async () => 
   await page.getByRole("menuitem", { name: "Delete" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   await expect(page.getByText("No exporters yet")).toBeVisible();
+});
+
+test("privacy: shows every way out, and the lock holds", async () => {
+  await page.goto("/privacy");
+  await expect(page.getByRole("heading", { name: "Locked to this computer" })).toBeVisible();
+  await expect(page.getByText(/None are set up/)).toBeVisible();
+  await page.waitForTimeout(1500);
+  await accessible(page, "privacy");
+
+  await page.goto("/integrations");
+  await page.getByRole("button", { name: "Add exporter" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("Elsewhere");
+  await dialog.getByLabel("Address").fill("https://hooks.example.com/x");
+  await dialog.getByRole("button", { name: "Add exporter" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("This server keeps everything on this computer");
+  await page.keyboard.press("Escape");
 });
 
 test("AI analyst: off until there is a key, and sends only what was shown", async () => {
