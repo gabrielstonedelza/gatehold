@@ -72,6 +72,13 @@ class Ruling:
     policy: str | None = None
     message: str = ""
     """For the agent, if the call is blocked."""
+    ref: str | None = None
+    """The id of the event that records the call, which the agent is told if it is blocked."""
+    profile_decision: str | None = None
+    """What the agent's profile says, whether or not that was enforced."""
+    matched_rule_id: str | None = None
+    tags: tuple[str, ...] = ()
+    """What the steps before the policies noticed, such as a tool that waits for approval."""
 
 
 class Event(BaseModel):
@@ -97,6 +104,13 @@ class Event(BaseModel):
     latency_ms: float | None = None
     policy_decision: Decision = Decision.ALLOW
     sensitivity_tags: list[str] = []
+    # What each step of the decision found (addendum 01, section 3.0). Missing in older events.
+    profile_decision: str | None = None
+    matched_rule_id: str | None = None
+    grant_id: str | None = None
+    approval_request_id: str | None = None
+    quarantine_action: str | None = None
+    cap_triggered: str | None = None
 
 
 class Severity(StrEnum):

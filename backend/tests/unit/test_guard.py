@@ -40,10 +40,12 @@ def test_blocked_call_gets_an_error_with_the_reason() -> None:
     assert result.blocked and result.reply
     reply = json.loads(result.reply)
     assert reply["id"] == "abc"
+    ref = result.rulings[0].ref
+    assert ref
     assert reply["error"] == {
         "code": -32001,
-        "message": "Gatehold blocked this call (policy: no-delete).",
-        "data": {"policy": "no-delete"},
+        "message": f"Gatehold blocked this call (policy: no-delete). Reference: {ref}",
+        "data": {"policy": "no-delete", "ref": ref},
     }
     assert not check(message("read")).blocked
 

@@ -22,6 +22,16 @@ class Effect(StrEnum):
     DENY = "deny"
 
 
+class ToolApprovalMode(StrEnum):
+    """What happens to tools that no administrator approved, as they are now."""
+
+    OFF = "off"
+    MONITOR = "monitor"
+    """Calls to them raise alerts."""
+    ENFORCE = "enforce"
+    """Calls to them are blocked, and agents are not told about them."""
+
+
 class ToolApprovalState(StrEnum):
     PENDING = "pending"
     APPROVED = "approved"

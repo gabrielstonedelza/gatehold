@@ -8,6 +8,11 @@ export type Mode = "monitor" | "enforce";
 export type Role = "viewer" | "analyst" | "admin";
 export type ServerStatus = "approved" | "unapproved" | "blocked";
 export type ToolState = "new" | "approved" | "changed";
+export type ToolApprovalState = "pending" | "approved" | "rejected";
+export type ToolApprovalMode = "off" | "monitor" | "enforce";
+export type ProfileMode = "learning" | "monitor" | "enforce";
+export type Effect = "allow" | "require_approval" | "deny";
+export type RiskLevel = "low" | "medium" | "high" | "critical";
 export type DetectionStatus = "open" | "false_positive" | "resolved";
 export const CASE_STATUSES = [
   "new",
@@ -64,6 +69,62 @@ export type Agent = {
   last_seen: string;
   enrolled?: boolean | null;
 };
+/** As the list of agents gives them. */
+export type AgentRow = Agent & {
+  profile_mode: ProfileMode | null;
+  owner_email: string | null;
+  risk_level: RiskLevel | null;
+  needs_owner: boolean;
+};
+export type ArgRule = {
+  matches?: string;
+  one_of?: (string | number | boolean)[];
+  path_prefix?: string[];
+  domain?: string[];
+  max_length?: number;
+};
+export type ProfileRule = {
+  id?: string;
+  effect: Effect;
+  server: string;
+  tools: string[];
+  args?: Record<string, ArgRule>;
+  data_scopes?: string[];
+  destinations?: string[];
+  approval_timeout_s?: number;
+};
+export type AgentProfile = {
+  agent_id: string;
+  mode: ProfileMode;
+  version: number;
+  updated_at: string;
+  from_file: boolean;
+  replayed: boolean;
+  rules: ProfileRule[];
+};
+export type ProfileReplay = {
+  digest: string;
+  calls: number;
+  allowed: number;
+  denied: number;
+  approval: number;
+  not_checked: number;
+  truncated: boolean;
+  samples: { event_id: string; ts: string; server: string; tool: string; arguments: string; effect: Effect; rule_id: string | null }[];
+};
+export type RegisterEntry = {
+  agent_id: string;
+  owner_user_id: string | null;
+  owner_email: string | null;
+  purpose: string;
+  business_unit: string;
+  risk_level: RiskLevel | null;
+  data_categories: string[];
+  review_due_at: string | null;
+  last_reviewed_at: string | null;
+  needs_owner: boolean;
+  review_overdue: boolean;
+};
 export type Server = {
   id: string;
   name: string;
@@ -81,6 +142,7 @@ export type Tool = {
   desc_hash: string;
   version: number;
   state: ToolState;
+  approval: ToolApprovalState;
   first_seen: string;
   changed_at: string;
   last_seen: string;
@@ -114,6 +176,8 @@ export type McpEvent = {
   latency_ms: number | null;
   policy_decision: Decision;
   sensitivity_tags: string[];
+  profile_decision?: Effect | null;
+  matched_rule_id?: string | null;
 };
 export type FullEvent = McpEvent & { args_redacted: string | null; result_redacted: string | null };
 export type Call = McpEvent & {
@@ -226,6 +290,8 @@ export type Overview = {
     server: string;
     ts: string;
   }[];
+  agents_without_owner: number;
+  tools_awaiting_approval: number;
 };
 export type Found = {
   kind: "agent" | "server" | "tool" | "detection" | "case";
@@ -261,7 +327,7 @@ export type Verification = {
   last_hash: string;
 };
 
-export type Subject = "detections" | "cases" | "messages";
+export type Subject = "detections" | "cases" | "messages" | "register";
 export type ExporterType = "webhook" | "hec" | "cef" | "jsonl";
 export type Exporter = {
   id: string;

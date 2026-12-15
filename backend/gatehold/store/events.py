@@ -35,11 +35,21 @@ _COLUMNS = {
     "latency_ms": "DOUBLE",
     "policy_decision": "VARCHAR",
     "sensitivity_tags": "VARCHAR[]",
+    "profile_decision": "VARCHAR",
+    "matched_rule_id": "VARCHAR",
+    "grant_id": "VARCHAR",
+    "approval_request_id": "VARCHAR",
+    "quarantine_action": "VARCHAR",
+    "cap_triggered": "VARCHAR",
 }
-_SELECT = (
-    f"SELECT DISTINCT ON (id) {', '.join(_COLUMNS)} "  # noqa: S608 (constants only)
-    "FROM read_parquet(?, hive_partitioning = false)"
+# Every column, even when all the files read were written before it was added: those read it
+# as empty. ``union_by_name`` alone only fills columns that some of the files have.
+_EMPTY = ", ".join(f"NULL::{kind} AS {column}" for column, kind in _COLUMNS.items())
+_FILES = (
+    "(SELECT * FROM read_parquet(?, hive_partitioning = false, union_by_name = true) "  # noqa: S608
+    f"UNION ALL BY NAME SELECT {_EMPTY} WHERE false)"
 )
+_SELECT = f"SELECT DISTINCT ON (id) {', '.join(_COLUMNS)} FROM {_FILES}"  # noqa: S608
 
 MERGE_MIN_FILES = 20
 MERGE_MAX_BYTES = 16 * 1024 * 1024
@@ -182,7 +192,7 @@ class EventStore:
                 if files:
                     rows = db.execute(
                         "SELECT DISTINCT id, ts, agent_id "  # noqa: S608 (constants only)
-                        "FROM read_parquet(?, hive_partitioning = false) "
+                        f"FROM {_FILES} "
                         f"WHERE {where} ORDER BY ts DESC, id LIMIT ?",
                         [files, *(v for _, values in tests for v in values), limit - len(found)],
                     ).fetchall()
@@ -203,9 +213,9 @@ class EventStore:
             if not files:
                 return counts
             rows = db.execute(
-                "SELECT agent_id, policy_decision, date_diff('second', ?, ts) // 3600, "
+                "SELECT agent_id, policy_decision, date_diff('second', ?, ts) // 3600, "  # noqa: S608
                 "count(DISTINCT id) "
-                "FROM read_parquet(?, hive_partitioning = false) "
+                f"FROM {_FILES} "
                 "WHERE ts >= ? AND method = 'tools/call' AND direction = 'request' "
                 "GROUP BY ALL",
                 [first.replace(tzinfo=None), files, first.replace(tzinfo=None)],
@@ -279,7 +289,7 @@ class EventStore:
             if not files:
                 return CallQuery(0, [], [])
             found = (
-                "WITH files AS (SELECT * FROM read_parquet(?, hive_partitioning = false)), "  # noqa: S608
+                f"WITH files AS (SELECT * FROM {_FILES}), "  # noqa: S608
                 f"found AS (SELECT DISTINCT ON (id) * FROM files WHERE {' AND '.join(tests)}) "
             )
             (total,) = db.execute(

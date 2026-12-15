@@ -100,6 +100,9 @@ def test_blocked_when_enforced_and_reported_when_monitoring(
     )
     live_settings = Settings()
     run_gatehold(live_settings)
+    with api(live_settings) as client:
+        # Only policies here: calls to tools that nobody approved would be alerts, too.
+        assert client.put("/access", json={"tool_approval_mode": "off"}).is_success
 
     async def use() -> list[str]:
         session = wrapped(mode) if transport == "stdio" else over_http(live_settings, mode)
@@ -121,6 +124,50 @@ def test_blocked_when_enforced_and_reported_when_monitoring(
     with api(live_settings) as client:
         (event,) = client.get("/events", params={"decision": "block"}).json()
     assert "policy:no-outside" in event["sensitivity_tags"]
+
+
+@pytest.mark.parametrize("transport", ["stdio", "http"])
+def test_an_enforced_profile_refuses_what_it_does_not_allow(
+    transport: str,
+    live_settings: Settings,
+    run_gatehold: Run,
+    upstream_port: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(
+        "GATEHOLD_SERVERS", json.dumps({"t": f"http://127.0.0.1:{upstream_port}/mcp"})
+    )
+    live_settings = Settings()
+    run_gatehold(live_settings)
+    rules = [
+        {"effect": "allow", "tools": ["echo"], "args": {"text": {"matches": "@connectdevs\\.dev$"}}}
+    ]
+
+    def enforce() -> None:
+        with api(live_settings) as client:
+            deadline = time.monotonic() + 15
+            while not (agents := client.get("/agents").json()) and time.monotonic() < deadline:
+                time.sleep(0.1)
+            path = f"/agents/{agents[0]['id']}/profile"
+            assert client.get(path).json()["mode"] == "learning"
+            assert client.post(f"{path}/replay", json={"rules": rules}).is_success
+            saved = client.put(path, json={"mode": "enforce", "rules": rules})
+            assert saved.is_success, saved.text
+
+    async def use() -> None:
+        session = wrapped("legacy") if transport == "stdio" else over_http(live_settings, "legacy")
+        async with session:
+            # Learning: nothing is refused.
+            assert await echo(session, OUTSIDE) == OUTSIDE
+            await anyio.to_thread.run_sync(enforce)
+            with anyio.fail_after(10):
+                while (answer := await echo(session, OUTSIDE)) == OUTSIDE:  # noqa: ASYNC110
+                    await anyio.sleep(0.2)
+            assert "the profile of 'T' does not allow 'echo'" in answer
+            assert "Reference: " in answer
+            assert await echo(session, INSIDE) == INSIDE
+
+    anyio.run(use)
 
 
 def test_changes_reach_running_agents_and_stay_in_force_when_the_server_is_gone(

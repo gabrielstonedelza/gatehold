@@ -122,7 +122,14 @@ def test_snapshot_follows_every_change(client: TestClient, settings: Settings) -
     def snapshot(**headers: str) -> Any:
         return client.get("/api/policies/snapshot?server_id=s", headers={**ingest, **headers})
 
-    assert snapshot().json() == {"policies": [], "server_status": "unapproved", "tools": {}}
+    first = snapshot().json()
+    assert {name: first[name] for name in ("policies", "server_status", "tools")} == {
+        "policies": [],
+        "server_status": "unapproved",
+        "tools": {},
+    }
+    assert first["tool_approval"] == "monitor"
+    assert first["scopes"]["secrets"][0] == "secret:*"
     Agent(client).list_tools(tool())
     listed = snapshot().json()["tools"]["search"]
     assert "approved" not in listed

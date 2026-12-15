@@ -5,8 +5,9 @@ left, and select **Take the tour**.
 
 ## On every page
 
-- **ENFORCE or MONITOR,** at the top: whether any policy can block calls. MONITOR means that Gatehold only
-  watches.
+- **ENFORCE or MONITOR,** at the top: whether anything can block calls: a policy,
+  [tool approval](agents.md#tool-approval) or an agent's [profile](agents.md#profiles). MONITOR means that
+  Gatehold only watches.
 - **Live:** new activity arrives by itself. **Connecting** means that the console has lost the server.
 - **The bell:** open detections of critical and high severity.
 - **The search field:** finds agents, servers, tools, detections and cases, and leads to every page.
@@ -24,6 +25,8 @@ Answers three questions: is anything wrong, what is going on, and what needs you
 - **Detections, last 14 days** shows each day by severity. Select a day to see its detections.
 - **Needs attention** lists the most serious open detections.
 - **Inventory to review** lists servers that nobody approved, and tools that changed.
+- It counts tools that wait for [approval](agents.md#tool-approval) and agents without an
+  [owner](agents.md#the-agent-register).
 
 ## Live activity
 

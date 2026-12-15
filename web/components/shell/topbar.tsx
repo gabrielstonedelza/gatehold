@@ -74,8 +74,8 @@ export function Topbar({ onSearch }: { onSearch: () => void }) {
           <Tooltip
             text={
               mode === "enforce"
-                ? "At least one policy blocks calls. Open policies."
-                : "Calls are recorded and checked, but no policy blocks them. Open policies."
+                ? "Calls can be blocked: by a policy, by tool approval or by an agent's profile. Open policies."
+                : "Calls are recorded and checked, but nothing blocks them. Open policies."
             }
           >
             <Link href="/policies" data-tour="mode" className="rounded-full"><ModeChip mode={mode} /></Link>

@@ -59,7 +59,7 @@ class ExporterChange(BaseModel):
     config: dict[str, Any]
     """With a ``type``. When changing an exporter, fields that are left out stay as they are."""
     enabled: bool = True
-    subjects: Annotated[list[Subject], Field(min_length=1, max_length=3)] = [
+    subjects: Annotated[list[Subject], Field(min_length=1, max_length=len(Subject))] = [
         Subject.DETECTIONS,
         Subject.CASES,
     ]
@@ -253,6 +253,10 @@ def export(
     """What is stored, one entry per line, in the same form as exporters send it."""
     store: Store = request.app.state.store
     console = request.app.state.settings.console_origin
+    if what is Subject.REGISTER:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "The digest is only sent, not kept."
+        )
 
     def lines() -> Iterator[str]:
         for kind, ts, data in _rows(store, what, since):

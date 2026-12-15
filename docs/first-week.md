@@ -59,6 +59,8 @@ answer, so write what it, or its user, should do instead.
 
 ## After that
 
+- Each agent has been learning since its first call. When you know what one needs, give it a
+  [profile](agents.md#from-learning-to-enforcing) that allows only that, and an owner in the register.
 - Look at the **Overview** once a day. If the first number is zero, you are done.
 - Send serious detections to where you will see them: [Send to other systems](integrations.md).
 - Invite colleagues: [People and access](people.md).

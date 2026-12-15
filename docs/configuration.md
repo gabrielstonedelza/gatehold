@@ -15,6 +15,7 @@ Gatehold runs without any configuration. To change something, set environment va
 | `GATEHOLD_SERVERS` | `{}` | Remote MCP servers: names and URLs |
 | `GATEHOLD_CATALOG` | built in | File that replaces the catalog of sources and destinations |
 | `GATEHOLD_POLICIES` | unset | YAML file with policies, or a directory of such files |
+| `GATEHOLD_PROFILES` | unset | Directory of agent profiles in YAML, one a file. See [Agents](agents.md#profiles) |
 | `GATEHOLD_POLICY_ON_FAILURE` | `auto` | `open` lets calls through while policies cannot be checked, `closed` refuses them, `auto` refuses them if any policy was enforced |
 | `GATEHOLD_CONSOLE_URL` | `http://localhost:7471` | Where people open the console. With `https`, cookies are only sent encrypted |
 | `GATEHOLD_RETENTION_DAYS` | `30` | Days of events to keep |

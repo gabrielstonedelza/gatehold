@@ -52,6 +52,8 @@ def link(subject: Subject, item_id: str, console: str) -> str:
         return f"{console}/activity?open={item_id.removesuffix('.r')}"
     if subject is Subject.CASES:
         return f"{console}/cases/{item_id}"
+    if subject is Subject.REGISTER:
+        return f"{console}/inventory"
     return f"{console}/detections?open={item_id}"
 
 

@@ -4,20 +4,34 @@ import hashlib
 import json
 from collections.abc import Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import structlog
 from sqlalchemy import Engine
 from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
+from gatehold.control import ProfileMode, ToolApprovalMode, ToolApprovalState
 from gatehold.events import ServerStatus
 from gatehold.policy.guard import Snapshot, ToolHashes
 from gatehold.policy.model import Conditions, Policy, PolicyError, Scope, parse
 from gatehold.store import audit
 from gatehold.store.inventory import NotFoundError
-from gatehold.store.models import AuditLog, McpServer, PolicyTest, Tool
+from gatehold.store.models import (
+    AgentProfile,
+    AuditLog,
+    McpServer,
+    PolicyTest,
+    Tool,
+    ToolApproval,
+    ToolVersion,
+)
 from gatehold.store.models import Policy as PolicyRow
 from gatehold.store.writer import Writer
+
+if TYPE_CHECKING:
+    from gatehold.policy.profiles import Profiles
+    from gatehold.store.options import Options
 
 log = structlog.get_logger(__name__)
 
@@ -49,6 +63,8 @@ class Policies:
         self._fingerprint: tuple[tuple[str, int, int], ...] | None = None
         self._version = 0
         self._snapshots: dict[str, Snapshot] = {}
+        self.profiles: Profiles | None = None
+        self.options: Options | None = None
         self.problem: str | None = None
         """Why the policy files as they are now are not in force."""
         if path is not None:
@@ -131,6 +147,18 @@ class Policies:
 
     def names_from_files(self) -> set[str]:
         return {policy.name for policy in self._from_files}
+
+    def enforcing(self) -> bool:
+        """Whether anything can refuse a call: a policy, tool approval or an agent's profile."""
+        if any(policy.enforces for policy in self.all()):
+            return True
+        if self.options is not None and self.options.tool_approval is ToolApprovalMode.ENFORCE:
+            return True
+        with DbSession(self._database) as db:
+            found = db.exec(
+                select(AgentProfile.agent_id).where(AgentProfile.mode == ProfileMode.ENFORCE)
+            ).first()
+        return found is not None
 
     def all(self) -> list[Policy]:
         """In order of name, which decides whose message is shown if several block a call."""
@@ -224,13 +252,28 @@ class Policies:
         with DbSession(self._database) as db:
             server = db.get(McpServer, server_id)
             tools = db.exec(select(Tool).where(Tool.server_id == server_id)).all()
+            rejected: dict[str, list[str]] = {}
+            for tool_id, desc_hash in db.exec(
+                select(ToolApproval.tool_id, ToolVersion.desc_hash)
+                .where(ToolApproval.tool_version_id == ToolVersion.id)
+                .where(ToolApproval.state == ToolApprovalState.REJECTED)
+                .where(col(ToolApproval.tool_id).in_([tool.id for tool in tools]))
+            ):
+                rejected.setdefault(tool_id, []).append(desc_hash)
             snapshot = Snapshot(
                 policies=self.all(),
                 server_status=server.status if server else ServerStatus.UNAPPROVED,
                 tools={
-                    tool.name: ToolHashes(current=tool.desc_hash, approved=tool.approved_hash)
+                    tool.name: ToolHashes(
+                        current=tool.desc_hash,
+                        approved=tool.approved_hash,
+                        rejected=sorted(rejected.get(tool.id, [])),
+                    )
                     for tool in tools
                 },
+                tool_approval=self.options.tool_approval if self.options else ToolApprovalMode.OFF,
+                profiles=self.profiles.for_server(db, server_id) if self.profiles else {},
+                scopes=self.profiles.scopes if self.profiles else {},
             )
         if version == self._version:  # otherwise something changed while this was read
             cache[server_id] = snapshot

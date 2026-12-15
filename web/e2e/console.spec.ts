@@ -159,7 +159,7 @@ test("overview answers what is wrong, what happens and what needs attention", as
 test("the tour leads through every page, and the checklist knows what is done", async () => {
   await page.goto("/overview");
   const started = page.getByRole("region", { name: "Getting started" });
-  await expect(started).toContainText("2 of 5 done");
+  await expect(started).toContainText("1 of 5 done");
   await started.getByRole("button", { name: /Take the tour/ }).click();
   const tour = page.getByRole("dialog", { name: "Tour" });
   await expect(tour).toBeFocused();
@@ -179,7 +179,7 @@ test("the tour leads through every page, and the checklist knows what is done", 
   await tour.press("Escape");
   await expect(tour).toBeHidden();
   await page.goto("/overview");
-  await expect(started).toContainText("3 of 5 done");
+  await expect(started).toContainText("2 of 5 done");
   await expect(started.getByRole("link", { name: /Approve a server/ })).toBeVisible();
 });
 
@@ -313,7 +313,8 @@ test("inventory: review a changed tool, approve and block servers", async () => 
 
 test("policies: checked, then tested, and only then enforced", async () => {
   await page.goto("/policies");
-  await page.getByRole("button", { name: "New policy" }).click();
+  // There are none yet: the empty page offers to write one, as does the header.
+  await page.getByRole("button", { name: "New policy" }).first().click();
   const editor = page.getByLabel("Policy as YAML");
   await editor.fill("name: no-mail\naction: explode\n");
   await expect(page.getByText(/no-mail: /)).toBeVisible();

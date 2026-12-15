@@ -179,6 +179,46 @@ class _Body:
         return [body] if body.strip() else []
 
 
+async def _answer_with_tools(
+    upstream: httpx2.Response,
+    conversation: Conversation,
+    guard: Guard,
+    recorder: Recorder,
+    streaming: bool,
+) -> Response:
+    """An answer to ``tools/list``, from which tools that the agent may not use are removed.
+    It is read whole, as it is short and has to be changed."""
+    try:
+        body = bytearray()
+        async for chunk in upstream.aiter_raw():
+            body += chunk
+            if len(body) > MAX_RECORDED_BYTES:
+                refusal = "Gatehold blocked a list of tools too long to check."
+                return JSONResponse(
+                    {"jsonrpc": "2.0", "id": None, "error": {"code": -32001, "message": refusal}},
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                )
+    finally:
+        await upstream.aclose()
+    if streaming:
+        reader = _EventStream()
+        messages = reader.feed(bytes(body)) + reader.feed(b"\n\n")
+        content = b"".join(
+            b"data: " + guard.answer(message, conversation) + b"\n\n" for message in messages
+        )
+    else:
+        messages = [bytes(body)] if body.strip() else []
+        content = guard.answer(bytes(body), conversation)
+    for message in messages:
+        recorder.record(conversation, message, from_agent=False)
+    response = Response(content, status_code=upstream.status_code)
+    response.raw_headers = [
+        *_forwardable(upstream.headers, "date", "server", "content-length"),
+        (b"content-length", str(len(content)).encode()),
+    ]
+    return response
+
+
 def _forwardable(headers: httpx2.Headers, *also_drop: str) -> list[tuple[bytes, bytes]]:
     named = {name.strip().lower() for name in headers.get("connection", "").split(",")}
     drop = _HOP_BY_HOP | named | set(also_drop)
@@ -282,9 +322,10 @@ async def proxy(name: str, request: Request) -> Response:
         )
     if not session:
         # The answer to ``initialize`` is what starts a session.
-        name_given = conversation.client_name
+        name_given, asked = conversation.client_name, conversation.asked_for_tools
         conversation = find(upstream.headers.get("mcp-session-id"))
         conversation.client_name = conversation.client_name or name_given
+        conversation.asked_for_tools |= asked
         if body:
             recorder.record(conversation, body, from_agent=True, rulings=check.rulings)
 
@@ -292,6 +333,8 @@ async def proxy(name: str, request: Request) -> Response:
     reader = _EventStream() if content_type == "text/event-stream" else _Body()
     streaming = content_type == "text/event-stream"
     readable = content_type in ("text/event-stream", "application/json")
+    if conversation.asked_for_tools and readable:
+        return await _answer_with_tools(upstream, conversation, guard, recorder, streaming)
 
     async def stream() -> AsyncIterator[bytes]:
         try:

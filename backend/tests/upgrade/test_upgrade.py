@@ -1,6 +1,7 @@
 """Upgrading from the last release: a database and event files that version 0.1.0 wrote, with
 activity, accounts, approvals, a policy, detections and a case."""
 
+import json
 import shutil
 from pathlib import Path
 
@@ -9,7 +10,10 @@ from sqlmodel import Session as DbSession
 from sqlmodel import col, func, select
 
 from gatehold.config import Settings
-from gatehold.control import ProfileMode, ToolApprovalState
+from gatehold.control import ProfileMode, ToolApprovalMode, ToolApprovalState
+from gatehold.events import Transport
+from gatehold.policy.guard import Guard
+from gatehold.proxy.conversation import Conversation
 from gatehold.store import audit
 from gatehold.store.models import (
     Agent,
@@ -105,3 +109,30 @@ def test_people_keep_their_accounts(upgraded: Store) -> None:
     # The administrator set a password; the others were invited and have not yet.
     assert [bool(user.password_hash) for user in users] == [True, False, False]
     assert upgraded.accounts.exist()
+
+
+def test_nothing_is_blocked_after_the_upgrade(upgraded: Store) -> None:
+    """Profiles learn, tool approval only watches: every call the old release saw still passes."""
+    assert upgraded.options.tool_approval is ToolApprovalMode.MONITOR
+    with DbSession(upgraded.database) as db:
+        names = {agent.id: agent.name for agent in db.exec(select(Agent))}
+    guard = Guard(upgraded.policies.snapshot, "auto")
+    calls = [event for event in upgraded.events.recent(500) if event.method == "tools/call"]
+    assert {event.agent_id for event in calls} == set(names)
+    for event in calls:
+        conversation = Conversation(
+            server_id=event.server_id,
+            server_name=event.server_id,
+            transport=Transport.STDIO,
+            target="run",
+            host="laptop",
+            client_name=names[event.agent_id],
+            enrolled_as=(event.agent_id, names[event.agent_id]),
+        )
+        params: dict[str, object] = {"name": event.tool_name, "arguments": {}}
+        raw = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
+        check = guard.check(raw.encode(), conversation)
+        assert not check.blocked, event
+        (ruling,) = check.rulings
+        # The profile was asked, and only learned.
+        assert ruling.profile_decision == "deny"

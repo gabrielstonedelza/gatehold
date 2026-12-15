@@ -15,7 +15,7 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp_types import Implementation
 
 from gatehold.config import Settings
-from gatehold.events import Direction
+from gatehold.events import Decision, Direction
 from tests.integration.conftest import SERVER, EventReader, use_policies
 
 GATEHOLD = str(Path(sys.executable).with_name("gatehold"))
@@ -64,7 +64,9 @@ def test_agent_works_normally_and_is_recorded(
     request, response = calls[:2]
     assert request.args_redacted and "«redacted:github_token:VcXz»" in request.args_redacted
     assert response.result_redacted and "«redacted:github_token:VcXz»" in response.result_redacted
-    assert request.sensitivity_tags == ["secret:github_token"]
+    # Nobody approved the tool yet: after an upgrade that is only reported.
+    assert request.sensitivity_tags == ["tool:pending", "secret:github_token"]
+    assert request.policy_decision is Decision.ALERT
     assert response.latency_ms is not None and 0 < response.latency_ms < 5000
     assert request.bytes_out > 0 and response.bytes_in > 0
     assert {event.agent_id.rsplit("-", 1)[0] for event in calls} == {"test-client"}

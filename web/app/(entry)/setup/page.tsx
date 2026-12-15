@@ -22,6 +22,7 @@ const STEPS = ["Administrator", "Second factor", "Mode", "Connect", "First call"
 export default function Setup() {
   const state = useApi<AuthState>("auth/state");
   const [step, setStep] = useState(1);
+  const [mode, setMode] = useState<Mode>("monitor");
   return (
     <Loaded query={state}>
       {({ setup_needed, passkeys_possible }) => (
@@ -32,9 +33,9 @@ export default function Setup() {
           ) : (
             <LoggedIn>
               {step === 1 && <SecondFactorStep possible={passkeys_possible} next={() => setStep(2)} />}
-              {step === 2 && <ModeStep next={() => setStep(3)} />}
+              {step === 2 && <ModeStep next={(chosen) => { setMode(chosen); setStep(3); }} />}
               {step === 3 && <ConnectStep next={() => setStep(4)} />}
-              {step === 4 && <FirstCall back={() => setStep(3)} />}
+              {step === 4 && <FirstCall mode={mode} back={() => setStep(3)} />}
             </LoggedIn>
           )}
         </>
@@ -135,15 +136,6 @@ function SecondFactorStep({ possible, next }: { possible: boolean; next: () => v
   );
 }
 
-/** Blocks little: only tools that someone approved and that were then changed. */
-const STARTER = {
-  name: "block-changed-tools",
-  mode: "enforce",
-  conditions: { tool_state: ["changed"] },
-  action: "block",
-  message: "Gatehold blocked this call: the tool has changed since it was approved.",
-};
-
 const MODES: { mode: Mode; name: string; about: string }[] = [
   {
     mode: "monitor",
@@ -153,23 +145,20 @@ const MODES: { mode: Mode; name: string; about: string }[] = [
   {
     mode: "enforce",
     name: "Enforce",
-    about: "Also block calls to tools that changed after you approved them. Other policies can follow.",
+    about: "Also block new and changed tools until you approve them. Agents do not see them until then.",
   },
 ];
 
-function ModeStep({ next }: { next: () => void }) {
+function ModeStep({ next }: { next: (mode: Mode) => void }) {
   const [mode, setMode] = useState<Mode>("monitor");
   const save = useAction(
     async () => {
-      if (mode === "enforce") {
-        // There are no recorded calls yet that it could be tested on.
-        await call(`policies/${STARTER.name}?allow_untested=true`, { method: "PUT", text: JSON.stringify(STARTER) });
-      }
+      await call("access", { method: "PUT", json: { tool_approval_mode: mode } });
     },
-    { done: next },
+    { done: () => next(mode) },
   );
   return (
-    <Step title="Choose how to start" about="You can change this at any time under Policies.">
+    <Step title="Choose how to start" about="You can change this at any time under Inventory.">
       <fieldset className="mb-5 space-y-3">
         <legend className="sr-only">Mode</legend>
         {MODES.map((one) => (
@@ -202,12 +191,19 @@ function ConnectStep({ next }: { next: () => void }) {
   );
 }
 
-function FirstCall({ back }: { back: () => void }) {
+function FirstCall({ mode, back }: { mode: Mode; back: () => void }) {
   const router = useRouter();
   const { start } = useTour();
   const first = useApi<Call[]>("calls?limit=1", { refresh: 2000 }).data?.[0];
   return (
-    <Step title="See the first call" about="Ask your agent to do something that needs the server, such as listing files.">
+    <Step
+      title="See the first call"
+      about={
+        mode === "enforce"
+          ? "Ask your agent to do something that needs the server. Its tools wait for your approval under Inventory, Tools: until then the agent does not see them."
+          : "Ask your agent to do something that needs the server, such as listing files."
+      }
+    >
       <div role="status" className="mb-5 rounded-control border border-subtle bg-base p-4">
         {first ? (
           <p className="flex items-center gap-3 text-primary">

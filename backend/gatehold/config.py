@@ -78,6 +78,9 @@ class Settings(BaseSettings):
 
     policies: Path | None = None
     """A YAML file with policies, or a directory of such files. Changes are picked up."""
+    profiles: Path | None = None
+    """A directory of agent profiles, one YAML file each. Changes are picked up, and profiles
+    from files cannot be changed in the console."""
     policy_on_failure: Literal["auto", "open", "closed"] = "auto"
     """Whether calls go through (``open``) or not (``closed``) while policies cannot be checked.
     ``auto`` is ``closed`` if any policy was blocking calls until then."""

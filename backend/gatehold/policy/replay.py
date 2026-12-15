@@ -9,9 +9,11 @@ from pydantic import BaseModel
 from sqlmodel import Session as DbSession
 from sqlmodel import select
 
+from gatehold.control import Effect
 from gatehold.engine.analyze import Analysis, Analyzer
 from gatehold.events import Decision, Direction, Event, PolicyMode, ServerStatus
 from gatehold.policy.model import Call, Policy, ToolState, agent_names, decide
+from gatehold.policy.profile import Profile
 from gatehold.proxy.redact import PARTIAL_TAG, Redactor
 from gatehold.store.models import Agent, McpServer, Tool
 from gatehold.store.store import Store
@@ -171,4 +173,87 @@ def test_policies(
                     )
                 )
     result.policies = [PolicyResult(policy=name, decided=n) for name, n in counts.items()]
+    return result
+
+
+class ProfileSample(BaseModel):
+    event_id: str
+    ts: datetime
+    server: str
+    tool: str
+    arguments: str
+    effect: Effect
+    rule_id: str | None
+    """None if no rule allowed the call."""
+
+
+class ProfileResult(BaseModel):
+    digest: str
+    """Send this back when switching the profile to enforce."""
+    calls: int
+    allowed: int
+    denied: int
+    """Calls that enforcing the profile would have blocked."""
+    approval: int
+    """Calls that would have waited for a person's approval."""
+    not_checked: int
+    truncated: bool
+    samples: list[ProfileSample]
+    """The newest calls that it would have stopped."""
+
+
+def test_profile(
+    store: Store,
+    analyzer: Analyzer,
+    agent_id: str,
+    profile: Profile,
+    scopes: dict[str, list[str]],
+    *,
+    since: datetime,
+) -> ProfileResult:
+    """What enforcing the profile would have done to the agent's recorded calls."""
+    ids = store.events.search(
+        limit=MAX_CALLS + 1,
+        method="tools/call",
+        direction=Direction.REQUEST,
+        agent_id=agent_id,
+        since=since,
+    )
+    inventory = _Inventory(store)
+    result = ProfileResult(
+        digest=profile.digest,
+        calls=0,
+        allowed=0,
+        denied=0,
+        approval=0,
+        not_checked=0,
+        truncated=len(ids) > MAX_CALLS,
+        samples=[],
+    )
+    for event, call in _calls(store, analyzer, inventory, ids[:MAX_CALLS]):
+        result.calls += 1
+        if call is None:
+            result.not_checked += 1
+            continue
+        verdict = profile.judge(call, scopes)
+        if verdict.effect is Effect.ALLOW:
+            result.allowed += 1
+            continue
+        if verdict.effect is Effect.DENY:
+            result.denied += 1
+        else:
+            result.approval += 1
+        if len(result.samples) < MAX_SAMPLES:
+            server = inventory.servers.get(event.server_id)
+            result.samples.append(
+                ProfileSample(
+                    event_id=event.id,
+                    ts=event.ts,
+                    server=server.name if server else event.server_id,
+                    tool=event.tool_name or "",
+                    arguments=json.dumps(call.arguments, ensure_ascii=False)[:300],
+                    effect=verdict.effect,
+                    rule_id=verdict.rule.id if verdict.rule else None,
+                )
+            )
     return result

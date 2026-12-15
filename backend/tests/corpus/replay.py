@@ -18,6 +18,7 @@ from sqlmodel import SQLModel, select
 from gatehold.config import Settings
 from gatehold.engine.engine import Engine
 from gatehold.events import EventBatch, Transport
+from gatehold.policy.profiles import Profiles
 from gatehold.policy.store import Policies
 from gatehold.proxy.conversation import Conversation, Message
 from gatehold.store.accounts import Accounts
@@ -37,7 +38,9 @@ from gatehold.store.models import (
     Tool,
     ToolUse,
 )
+from gatehold.store.options import Options
 from gatehold.store.outbox import Outbox
+from gatehold.store.register import Register
 from gatehold.store.store import Store
 from gatehold.store.tokens import ApiTokens, EnrollmentTokens
 from gatehold.store.vault import Vault
@@ -156,6 +159,9 @@ class _Run:
             accounts=Accounts(database, write, vault),
             api_tokens=ApiTokens(database, write),
             enrollment=EnrollmentTokens(database, write),
+            profiles=Profiles(database, write, {}),
+            options=Options(database, write),
+            register=Register(database, write),
             cases=Cases(write),
             live=live,
             outbox=outbox,

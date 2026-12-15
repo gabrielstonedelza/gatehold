@@ -9,11 +9,13 @@ import structlog
 from pydantic import ValidationError
 from sqlalchemy import Engine as Database
 from sqlalchemy import delete
-from sqlmodel import col
+from sqlmodel import col, select
 
 from gatehold.config import Settings
+from gatehold.engine.catalog import Catalog
 from gatehold.engine.engine import Engine
-from gatehold.events import EventBatch
+from gatehold.events import EventBatch, new_id
+from gatehold.policy.profiles import Profiles
 from gatehold.policy.store import Policies
 from gatehold.store import audit
 from gatehold.store.accounts import Accounts
@@ -24,13 +26,28 @@ from gatehold.store.events import EventStore, summary
 from gatehold.store.exporters import Exporters
 from gatehold.store.inventory import Inventory, NotFoundError
 from gatehold.store.live import Live
-from gatehold.store.models import Activity, Detection, DetectionStatus, ProcessedBatch
+from gatehold.store.models import (
+    Activity,
+    Agent,
+    AgentRegister,
+    Detection,
+    DetectionStatus,
+    ProcessedBatch,
+    Subject,
+    User,
+    now,
+)
+from gatehold.store.options import Options
 from gatehold.store.outbox import Outbox
+from gatehold.store.register import Register
 from gatehold.store.tokens import ApiTokens, EnrollmentTokens
 from gatehold.store.vault import Vault
 from gatehold.store.writer import Writer
 
 log = structlog.get_logger(__name__)
+
+DIGEST_AT = "register_digest_at"
+DIGEST_EVERY = timedelta(days=7)
 
 
 @dataclass(frozen=True)
@@ -43,6 +60,9 @@ class Store:
     accounts: Accounts
     api_tokens: ApiTokens
     enrollment: EnrollmentTokens
+    profiles: Profiles
+    options: Options
+    register: Register
     cases: Cases
     live: Live
     outbox: Outbox
@@ -59,10 +79,21 @@ class Store:
         write = Writer(database, live, outbox)
         vault = Vault(settings)
         policies = Policies(database, write, settings.policies)
+        inventory = Inventory(write, policies.invalidate)
+        profiles = Profiles(
+            database,
+            write,
+            Catalog.load(settings.catalog).scopes,
+            settings.profiles,
+            policies.invalidate,
+        )
+        options = Options(database, write, policies.invalidate)
+        policies.profiles, policies.options = profiles, options
+        inventory.on_new_agent = profiles.ensure
         return cls(
             database=database,
             events=EventStore(settings.events_dir),
-            inventory=Inventory(write, policies.invalidate),
+            inventory=inventory,
             engine=Engine(),
             policies=policies,
             accounts=Accounts(
@@ -74,6 +105,9 @@ class Store:
             ),
             api_tokens=ApiTokens(database, write),
             enrollment=EnrollmentTokens(database, write),
+            profiles=profiles,
+            options=options,
+            register=Register(database, write),
             cases=Cases(write),
             live=live,
             outbox=outbox,
@@ -103,7 +137,7 @@ class Store:
             self.outbox.add_messages(db, batch.events, batch.sessions)
         if self.live.watched:
             self.live.publish([("event", summary(event)) for event in batch.events])
-        if changes:
+        if changes or self.inventory.new_agents:
             self.policies.invalidate()
 
     def set_detection_status(
@@ -118,6 +152,42 @@ class Store:
             audit.record(
                 db, actor, "detection.set_status", f"detection:{detection_id}", status=status.value
             )
+
+    def review_register(self) -> None:
+        """Detections for overdue reviews, and once a week, for exporters that want it, the agents
+        that nobody owns."""
+        at = now()
+        with self._write() as db:
+            self.engine.check_register(db, at)
+            last = self.options.get(DIGEST_AT)
+            if not self.outbox.wants(Subject.REGISTER) or (
+                last and datetime.fromisoformat(last) > at - DIGEST_EVERY
+            ):
+                return
+            active = {user.id for user in db.exec(select(User).where(User.active))}
+            unowned = [
+                {"id": agent.id, "name": agent.name, "last_seen": agent.last_seen.isoformat()}
+                for agent, entry in db.exec(
+                    select(Agent, AgentRegister).join(
+                        AgentRegister, col(AgentRegister.agent_id) == Agent.id, isouter=True
+                    )
+                )
+                if entry is None or entry.owner_user_id not in active
+            ]
+            if unowned:
+                self.outbox.add_digest(
+                    db,
+                    {
+                        "id": new_id(),
+                        "ts": at.isoformat(),
+                        "title": f"{len(unowned)} agents without an owner",
+                        "summary": "Agents nobody answers for: "
+                        + ", ".join(agent["name"] for agent in unowned[:20]),
+                        "severity": "info",
+                        "agents": unowned,
+                    },
+                )
+            self.options.put(db, DIGEST_AT, at.isoformat())
 
     def forget(self, retention_days: int) -> None:
         """Delete bookkeeping that is no longer needed."""

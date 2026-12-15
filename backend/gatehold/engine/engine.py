@@ -28,6 +28,8 @@ from gatehold.events import Confidence, Decision, Direction, Event, EventBatch, 
 from gatehold.store.inventory import ToolChange
 from gatehold.store.models import (
     Activity,
+    Agent,
+    AgentRegister,
     Case,
     CaseStatus,
     Detection,
@@ -157,6 +159,7 @@ class _Finding:
     tool_name: str | None = None
     lasting: bool = False
     """About a state, and so reported once and not daily."""
+    tool_approval_id: str | None = None
 
 
 def _since(reported: datetime | None, now: datetime, window: timedelta) -> bool:
@@ -441,6 +444,36 @@ class Engine:
 
     # --- GH-07
 
+    def check_register(self, db: DbSession, at: datetime) -> None:
+        """An agent whose review is overdue is no longer known to be governed. Reported once for
+        each date that passed."""
+        overdue = db.exec(
+            select(AgentRegister, Agent)
+            .where(AgentRegister.agent_id == Agent.id)
+            .where(col(AgentRegister.review_due_at) < at)
+        ).all()
+        for entry, agent in overdue:
+            assert entry.review_due_at is not None  # noqa: S101 (narrows the type)
+            due = entry.review_due_at.date().isoformat()
+            self._save(
+                db,
+                _Finding(
+                    class_code="GH-07",
+                    rule="GH-07.review_overdue",
+                    severity=Severity.INFO,
+                    confidence=Confidence.HIGH,
+                    title=f"Review of {agent.name} is overdue",
+                    explanation=f"The agent register says that {agent.name} was to be reviewed "
+                    f"by {due}. Check who owns it, what it is for and what it may do, then mark "
+                    "it as reviewed.",
+                    ts=at,
+                    subject=f"{agent.id} {due}",
+                    agent_id=agent.id,
+                    lasting=True,
+                ),
+                None,
+            )
+
     def _check_servers(self, db: DbSession, batch: EventBatch) -> Iterator[_Finding]:
         for info in batch.sessions:
             server = db.get(McpServer, info.server_id)
@@ -539,6 +572,7 @@ class Engine:
                 server_id=tool.server_id,
                 tool_name=tool.name,
                 lasting=True,
+                tool_approval_id=change.approval_id if code == "GH-02" else None,
             )
 
         text = _definition_text(tool)
@@ -725,6 +759,7 @@ class Engine:
                 server_id=finding.server_id,
                 session_id=finding.session_id,
                 tool_name=finding.tool_name,
+                tool_approval_id=finding.tool_approval_id,
             )
             log.warning(
                 "detection",

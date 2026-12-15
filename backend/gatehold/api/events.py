@@ -35,6 +35,8 @@ class EventView(BaseModel):
     latency_ms: float | None
     policy_decision: Decision
     sensitivity_tags: list[str]
+    profile_decision: str | None = None
+    matched_rule_id: str | None = None
 
 
 class Answer(BaseModel):

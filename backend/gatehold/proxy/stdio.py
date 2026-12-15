@@ -108,7 +108,7 @@ def _relay_server(
     for line in _lines(source):
         # A blocked server may still answer what it was asked before, but not ask anything.
         if not (guard.blocks_server(conversation.server_id) and b'"method"' in line):
-            output.write(line)
+            output.write(guard.answer(line, conversation))
         if recorder and not line.isspace():
             recorder.record(conversation, line, from_agent=False)
 

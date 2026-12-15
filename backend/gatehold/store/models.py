@@ -103,6 +103,8 @@ class Subject(StrEnum):
     DETECTIONS = "detections"
     CASES = "cases"
     MESSAGES = "messages"
+    REGISTER = "register"
+    """A weekly digest of agents without an owner."""
 
 
 class Provider(StrEnum):
@@ -560,3 +562,12 @@ class QuarantineEvent(SQLModel, table=True):
     server_id: str = Field(foreign_key="mcpserver.id")
     action: QuarantineAction = Field(sa_type=StrEnumType(QuarantineAction))
     original_hash: str
+
+
+class Option(SQLModel, table=True):
+    """A setting that is changed in the console rather than in the configuration."""
+
+    key: str = Field(primary_key=True)
+    value: str
+    updated_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    updated_by: str | None = None

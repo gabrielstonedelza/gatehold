@@ -31,13 +31,29 @@ Until Gatehold is set up, the API answers 503 to everyone without the administra
 
 | Request | Purpose |
 |---|---|
-| `GET /api/agents` | Agents |
+| `GET /api/agents?needs_owner=true` | Agents, with their profile mode and owner |
 | `GET /api/servers?status=unapproved` | Servers, optionally by status |
 | `GET /api/servers/{id}` | One server with its tools, its agents and its current `revision` |
 | `PATCH /api/servers/{id}` | `{"status": "approved", "revision": "..."}`, or `blocked` or `unapproved` |
 | `GET /api/tools?state=changed` | Tools, most recently changed first. States: `new`, `approved`, `changed` |
 | `GET /api/tools/{id}` | One tool with all versions of its definition |
-| `POST /api/tools/{id}/approve` | `{"desc_hash": "..."}` accepts a changed definition |
+| `POST /api/tools/{id}/approve` | `{"desc_hash": "...", "note": "..."}` approves this definition |
+| `POST /api/tools/{id}/reject` | `{"desc_hash": "...", "note": "..."}` rejects it |
+| `GET /api/tool-approvals?state=pending` | Tools by approval: `pending`, `approved` or `rejected` |
+| `GET /api/access`, `PUT /api/access` | `{"tool_approval_mode": "monitor"}`, or `off` or `enforce` |
+
+## Profiles and the register
+
+| Request | Purpose |
+|---|---|
+| `GET /api/agents/{id}/profile`, `PUT /api/agents/{id}/profile` | The profile, as JSON: `{"mode": "...", "rules": [...]}` |
+| `GET /api/agents/{id}/profile.yaml`, `PUT /api/agents/{id}/profile.yaml` | The profile as YAML |
+| `POST /api/agents/{id}/profile/replay` | `{"rules": [...], "days": 7}`: what these rules would have decided. Analysts and administrators |
+| `GET /api/agents/{id}/profile/suggestions` | `allow` rules for the tools the agent used |
+| `GET /api/agents/{id}/register`, `PUT /api/agents/{id}/register` | Owner, purpose, business unit, data categories, risk level, next review |
+| `POST /api/agents/{id}/register/reviewed` | The agent was reviewed today |
+
+See [Agents](agents.md) for what they mean. Enforcing a profile, or tool approval, asks for step-up.
 
 The `revision` proves that you saw the current tools: if one changed while you were looking, the request is
 refused.

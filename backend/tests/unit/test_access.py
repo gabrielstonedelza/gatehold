@@ -64,6 +64,19 @@ ACCESS: dict[str, str] = {
     "GET /api/tools": VIEWER,
     "GET /api/tools/{tool_id}": VIEWER,
     "POST /api/tools/{tool_id}/approve": ADMIN,
+    "POST /api/tools/{tool_id}/reject": ADMIN,
+    "GET /api/tool-approvals": VIEWER,
+    "GET /api/access": VIEWER,
+    "PUT /api/access": ADMIN,
+    "GET /api/agents/{agent_id}/profile": VIEWER,
+    "PUT /api/agents/{agent_id}/profile": ADMIN,
+    "GET /api/agents/{agent_id}/profile.yaml": VIEWER,
+    "PUT /api/agents/{agent_id}/profile.yaml": ADMIN,
+    "POST /api/agents/{agent_id}/profile/replay": ANALYST,
+    "GET /api/agents/{agent_id}/profile/suggestions": VIEWER,
+    "GET /api/agents/{agent_id}/register": VIEWER,
+    "PUT /api/agents/{agent_id}/register": ADMIN,
+    "POST /api/agents/{agent_id}/register/reviewed": ADMIN,
     "GET /api/detections": VIEWER,
     "GET /api/detections/rules": VIEWER,
     "GET /api/detections/{detection_id}": VIEWER,
@@ -124,7 +137,18 @@ STEP_UP = {
 
 def send(browser: TestClient, endpoint: str, **more: Any) -> int:
     method, path = endpoint.split()
-    names = ("server", "tool", "detection", "case", "event", "user", "passkey", "exporter", "token")
+    names = (
+        "server",
+        "tool",
+        "detection",
+        "case",
+        "event",
+        "user",
+        "passkey",
+        "exporter",
+        "token",
+        "agent",
+    )
     for name in names:
         path = path.replace(f"{{{name}_id}}", "nothing")
     path = path.replace("{name}", "nothing")

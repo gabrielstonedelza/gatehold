@@ -110,6 +110,7 @@ and five active days.
 | `GH-07.unapproved_server` | Nobody approved this server | Medium, or low until you approve a first one |
 | `GH-07.blocked_server` | An agent tried to use a blocked server | High |
 | `GH-07.unapproved_tool` | An approved server offers a tool that it did not have then | Low |
+| `GH-07.review_overdue` | The [agent register](agents.md#the-agent-register) says the agent should have been reviewed by now | Info |
 
 **What to do:** find out who added it and why. Review its tools, then approve or block it.
 

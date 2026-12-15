@@ -48,15 +48,22 @@ def make_id(name: str, *identity: str) -> str:
     return f"{slug}-{digest.hexdigest()[:8]}"
 
 
+def definition_hash(tool: dict[str, Any]) -> str:
+    """Identifies a tool's definition as a server lists it. ``_meta`` is not part of what the
+    agent is told."""
+    tool = {key: value for key, value in tool.items() if key != "_meta"}
+    canonical = json.dumps(tool, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
 def _tools(result: Any) -> list[ToolDefinition]:
     listed = result.get("tools") if isinstance(result, dict) else None
     tools = []
     for tool in listed if isinstance(listed, list) else []:
         if not isinstance(tool, dict) or not isinstance(tool.get("name"), str):
             continue
-        # ``_meta`` is not part of what the agent is told.
+        desc_hash = definition_hash(tool)
         tool = {key: value for key, value in tool.items() if key != "_meta"}
-        canonical = json.dumps(tool, sort_keys=True, separators=(",", ":"))
         safe = Redactor().value(tool)
         schema = safe.pop("inputSchema", None)
         description = safe.pop("description", None)
@@ -66,7 +73,7 @@ def _tools(result: Any) -> list[ToolDefinition]:
                 description=description if isinstance(description, str) else "",
                 input_schema=schema if isinstance(schema, dict) else {},
                 other=safe,
-                desc_hash=hashlib.sha256(canonical.encode()).hexdigest(),
+                desc_hash=desc_hash,
             )
         )
     return tools
@@ -118,6 +125,8 @@ class Conversation:
     enrolled_as: tuple[str, str] | None = None
     """The agent's id and name from its enrollment token, which win over what it says."""
     enrolled: bool | None = None
+    asked_for_tools: set[str] = field(default_factory=set)
+    """The ids of the agent's ``tools/list`` requests, as JSON, until they are answered."""
     _pending: OrderedDict[tuple[bool, str], _Pending] = field(default_factory=OrderedDict)
 
     @property
@@ -186,7 +195,7 @@ class Conversation:
     ) -> Event:
         if not isinstance(item, dict):
             raise TypeError("not a JSON-RPC message")
-        event_id = new_id()
+        event_id = ruling.ref or new_id()
         redactor = Redactor()
         method = item.get("method")
         if isinstance(method, str):
@@ -220,7 +229,7 @@ class Conversation:
                 method,
                 tool,
                 args=args,
-                tags=[*redactor.tags, *analysis.tags],
+                tags=[*ruling.tags, *redactor.tags, *analysis.tags],
                 ruling=ruling,
             )
         if "result" not in item and "error" not in item:
@@ -311,4 +320,6 @@ class Conversation:
             latency_ms=latency_ms,
             policy_decision=ruling.decision,
             sensitivity_tags=tags,
+            profile_decision=ruling.profile_decision,
+            matched_rule_id=ruling.matched_rule_id,
         )

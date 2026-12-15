@@ -129,6 +129,13 @@ class Outbox:
         ]
         self._add(db, Subject.MESSAGES, "message", items)
 
+    def wants(self, subject: Subject) -> bool:
+        return subject in self._wanted
+
+    def add_digest(self, db: DbSession, data: dict[str, Any]) -> None:
+        if Subject.REGISTER in self._wanted:
+            self._add(db, Subject.REGISTER, "register.digest", [data])
+
     def announce(self) -> None:
         with self._lock:
             listeners = list(self._listeners)

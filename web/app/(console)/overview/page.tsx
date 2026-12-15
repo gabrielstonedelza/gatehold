@@ -85,7 +85,7 @@ function Content({ data }: { data: Overview }) {
           name="Blocked calls"
           value={data.blocked}
           trend={data.hours.map((hour) => hour.blocked)}
-          about={data.mode === "monitor" ? "Last 24 hours. No policy blocks calls now." : "Last 24 hours"}
+          about={data.mode === "monitor" ? "Last 24 hours. Nothing blocks calls now." : "Last 24 hours"}
           href={`/activity?decision=block&${recent}`}
         />
       </div>

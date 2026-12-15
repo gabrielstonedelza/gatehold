@@ -1,19 +1,31 @@
-"""Decides about messages on their way from an agent to a server, before they are passed on."""
+"""Decides about messages on their way from an agent to a server, before they are passed on.
+
+Every tool call goes through the same steps (addendum 01, section 3.0), and the first that blocks
+decides. Each step's outcome is recorded with the call:
+
+1. A server that an administrator blocked.
+2. Enrollment, which the proxies check before anything reaches this.
+4. Tool approval: calls to tools that no administrator approved as they are now.
+5. The agent's profile.
+6. Policies.
+"""
 
 import json
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any, Literal
 
 import structlog
 from pydantic import BaseModel
 
+from gatehold.control import Effect, ProfileMode, ToolApprovalMode, ToolApprovalState
 from gatehold.engine.analyze import Analysis
-from gatehold.events import Decision, Ruling, ServerStatus, client_type
+from gatehold.events import Decision, Ruling, ServerStatus, client_type, new_id
 from gatehold.policy.model import ALLOWED, Call, Policy, ToolState, agent_names, decide
-from gatehold.proxy.conversation import Conversation
+from gatehold.policy.profile import Profile
+from gatehold.proxy.conversation import Conversation, definition_hash
 from gatehold.proxy.redact import Redactor
 
 log = structlog.get_logger(__name__)
@@ -31,6 +43,17 @@ class ToolHashes(BaseModel):
     current: str
     approved: str | None = None
     """Not set, and left out when sent to wrappers, if the tool was never approved."""
+    rejected: list[str] = []
+    """Definitions that an administrator rejected."""
+
+    def state(self, seen: str | None) -> ToolApprovalState:
+        """Of the definition the agent was told, or else the current one."""
+        definition = seen or self.current
+        if definition == self.approved:
+            return ToolApprovalState.APPROVED
+        if definition in self.rejected:
+            return ToolApprovalState.REJECTED
+        return ToolApprovalState.PENDING
 
 
 class Snapshot(BaseModel):
@@ -39,16 +62,33 @@ class Snapshot(BaseModel):
     policies: list[Policy]
     server_status: ServerStatus
     tools: dict[str, ToolHashes]
+    tool_approval: ToolApprovalMode = ToolApprovalMode.OFF
+    profiles: dict[str, Profile] = {}
+    """By agent id. Only the rules that can apply to this server."""
+    scopes: dict[str, list[str]] = {}
+    """Data scopes, with the tags each stands for."""
 
     @property
     def enforcing(self) -> bool:
-        return self.server_status is ServerStatus.BLOCKED or any(p.enforces for p in self.policies)
+        return (
+            self.server_status is ServerStatus.BLOCKED
+            or self.tool_approval is ToolApprovalMode.ENFORCE
+            or any(p.enforces for p in self.policies)
+            or any(p.mode is ProfileMode.ENFORCE for p in self.profiles.values())
+        )
 
     @property
     def idle(self) -> bool:
-        return self.server_status is not ServerStatus.BLOCKED and not any(
-            policy.enabled for policy in self.policies
+        return (
+            self.server_status is not ServerStatus.BLOCKED
+            and self.tool_approval is ToolApprovalMode.OFF
+            and not self.profiles
+            and not any(policy.enabled for policy in self.policies)
         )
+
+    @property
+    def hides_tools(self) -> bool:
+        return self.tool_approval is ToolApprovalMode.ENFORCE
 
 
 Source = Callable[[str], Snapshot]
@@ -102,24 +142,35 @@ class Check:
 PASS = Check()
 
 
-def _error(request_id: Any, message: str, policy: str | None) -> dict[str, Any]:
+def _error(request_id: Any, message: str, ruling: Ruling | None = None) -> dict[str, Any]:
     error: dict[str, Any] = {"code": BLOCKED_CODE, "message": message}
-    if policy:
-        error["data"] = {"policy": policy}
+    data = {}
+    if ruling and ruling.policy:
+        data["policy"] = ruling.policy
+    if ruling and ruling.matched_rule_id:
+        data["rule"] = ruling.matched_rule_id
+    if ruling and ruling.ref:
+        # Searchable in the console: it is the id of the event that records the call.
+        data["ref"] = ruling.ref
+        error["message"] = f"{message} Reference: {ruling.ref}"
+    if data:
+        error["data"] = data
     return {"jsonrpc": "2.0", "id": request_id, "error": error}
 
 
 def _refuse(items: list[dict[str, Any]], rulings: list[Ruling]) -> Check:
     """Messages that were sent together are refused together."""
     first = next(ruling for ruling in rulings if ruling.decision is Decision.BLOCK)
-    errors = [
-        _error(item["id"], ruling.message or f"Not sent. {first.message}", ruling.policy)
-        for item, ruling in zip(items, rulings, strict=True)
-        if "method" in item and "id" in item
-    ]
     blocked = [
-        ruling if ruling.decision is Decision.BLOCK else Ruling(Decision.BLOCK, first.policy)
+        ruling
+        if ruling.decision is Decision.BLOCK
+        else replace(ruling, decision=Decision.BLOCK, policy=first.policy, message="")
         for ruling in rulings
+    ]
+    errors = [
+        _error(item["id"], ruling.message or f"Not sent. {first.message}", ruling)
+        for item, ruling in zip(items, blocked, strict=True)
+        if "method" in item and "id" in item
     ]
     reply = json.dumps(errors if len(items) > 1 else errors[0]).encode() if errors else None
     return Check(tuple(blocked), blocked=True, reply=reply)
@@ -166,12 +217,15 @@ class Guard:
             return Check(
                 (Ruling(Decision.BLOCK, None, message),),
                 blocked=True,
-                reply=json.dumps(_error(None, message, None)).encode(),
+                reply=json.dumps(_error(None, message)).encode(),
             )
         if not items:
             return PASS
         if snapshot.server_status is ServerStatus.BLOCKED:
-            return _refuse(items, [Ruling(Decision.BLOCK, None, refusal)] * len(items))
+            return _refuse(
+                items,
+                [Ruling(Decision.BLOCK, None, refusal, ref=_ref(item)) for item in items],
+            )
         rulings = [self._rule(item, conversation, snapshot) for item in items]
         if any(ruling.decision is Decision.BLOCK for ruling in rulings):
             return _refuse(items, rulings)
@@ -180,18 +234,23 @@ class Guard:
     @staticmethod
     def _rule(item: dict[str, Any], conversation: Conversation, snapshot: Snapshot) -> Ruling:
         conversation.identify(item)
-        if item.get("method") != "tools/call":
+        method = item.get("method")
+        if method == "tools/list" and "id" in item and snapshot.hides_tools:
+            conversation.asked_for_tools.add(json.dumps(item["id"]))
+        if method != "tools/call":
             return ALLOWED
         params = item["params"]
         tool, arguments = params["name"], params.get("arguments")
 
         hashes = snapshot.tools.get(tool)
         # What this agent was last told, which the server may not have heard of yet.
-        current = conversation.listed.get(tool) or (hashes and hashes.current)
+        seen = conversation.listed.get(tool)
+        current = seen or (hashes and hashes.current)
         if hashes is None or hashes.approved is None:
             state = ToolState.NEW
         else:
             state = ToolState.APPROVED if hashes.approved == current else ToolState.CHANGED
+        approval = hashes.state(seen) if hashes else ToolApprovalState.PENDING
 
         name = conversation.agent_name
         call = Call(
@@ -203,7 +262,86 @@ class Guard:
             tool_state=state,
             examine=partial(examine, conversation, tool, arguments),
         )
-        return decide(snapshot.policies, call)
+        found = Ruling(Decision.ALLOW, ref=new_id())
+        alert = False
+
+        # 4. Tool approval
+        if (
+            approval is not ToolApprovalState.APPROVED
+            and (mode := snapshot.tool_approval) is not ToolApprovalMode.OFF
+        ):
+            found = replace(found, tags=(f"tool:{approval.value}",))
+            if mode is ToolApprovalMode.ENFORCE:
+                why = (
+                    "an administrator rejected it"
+                    if approval is ToolApprovalState.REJECTED
+                    else "it waits for an administrator's approval"
+                )
+                message = f"Gatehold blocked this call to '{tool}': {why}."
+                return replace(found, decision=Decision.BLOCK, message=message)
+            alert = True
+
+        # 5. The agent's profile, which in learning mode only records what it would do.
+        if profile := snapshot.profiles.get(conversation.agent_id):
+            verdict = profile.judge(call, snapshot.scopes)
+            found = replace(
+                found,
+                profile_decision=verdict.effect.value,
+                matched_rule_id=verdict.rule.id if verdict.rule else None,
+            )
+            if verdict.effect is not Effect.ALLOW:
+                if profile.mode is ProfileMode.ENFORCE:
+                    message = (
+                        f"Gatehold blocked this call: the profile of '{name}' does not allow "
+                        f"'{tool}' on '{conversation.server_name}'."
+                        if verdict.effect is Effect.DENY
+                        else f"Gatehold blocked this call: the profile of '{name}' requires a "
+                        f"person's approval for '{tool}'."
+                    )
+                    return replace(found, decision=Decision.BLOCK, message=message)
+                alert = alert or profile.mode is ProfileMode.MONITOR
+
+        # 6. Policies
+        ruling = decide(snapshot.policies, call)
+        decision = ruling.decision
+        if decision is Decision.ALLOW and alert:
+            decision = Decision.ALERT
+        return replace(found, decision=decision, policy=ruling.policy, message=ruling.message)
+
+    def answer(self, raw: bytes, conversation: Conversation) -> bytes:
+        """What the agent gets from the server: lists of tools leave out those that the agent
+        may not use. Anything else is passed on as it is."""
+        if not conversation.asked_for_tools or b'"tools"' not in raw:
+            return raw
+        try:
+            snapshot = self._source(conversation.server_id)
+            decoded = json.loads(raw)
+        except Exception:
+            return raw
+        items = decoded if isinstance(decoded, list) else [decoded]
+        changed = False
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            key = json.dumps(item.get("id"))
+            if key not in conversation.asked_for_tools:
+                continue
+            conversation.asked_for_tools.discard(key)
+            result = item.get("result")
+            if not isinstance(result, dict):
+                continue
+            listed = result.get("tools")
+            if not snapshot.hides_tools or not isinstance(listed, list):
+                continue
+            kept = [tool for tool in listed if _approved(tool, snapshot)]
+            if len(kept) != len(listed):
+                result["tools"] = kept
+                changed = True
+        if not changed:
+            return raw
+        text = json.dumps(decoded if isinstance(decoded, list) else items[0], ensure_ascii=False)
+        end = raw[len(raw.rstrip()) :]
+        return text.encode() + end
 
     def _failed(self, raw: bytes, error: Exception) -> Check:
         closed = self._on_failure == "closed" or (
@@ -226,11 +364,23 @@ class Guard:
         try:
             items = _read(raw)
         except (ValueError, RecursionError):
-            reply = json.dumps(_error(None, message, None)).encode()
+            reply = json.dumps(_error(None, message)).encode()
             return Check((ruling,), blocked=True, reply=reply)
         if not any(item.get("method") == "tools/call" for item in items):
             return PASS
-        return _refuse(items, [ruling] * len(items))
+        return _refuse(items, [replace(ruling, ref=_ref(item)) for item in items])
+
+
+def _ref(item: dict[str, Any]) -> str | None:
+    return new_id() if item.get("method") == "tools/call" else None
+
+
+def _approved(tool: Any, snapshot: Snapshot) -> bool:
+    if not isinstance(tool, dict) or not isinstance(tool.get("name"), str):
+        return False
+    hashes = snapshot.tools.get(tool["name"])
+    seen = definition_hash(tool)
+    return hashes is not None and hashes.state(seen) is ToolApprovalState.APPROVED
 
 
 def examine(conversation: Conversation, tool: str, arguments: Any) -> tuple[Analysis, bool]:

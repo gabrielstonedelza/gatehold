@@ -79,9 +79,8 @@ def get_snapshot(server_id: str, request: Request, policies: Stored) -> Response
 @router.get("", response_model_exclude_none=True)
 def list_policies(_: Viewer, policies: Stored) -> PolicyList:
     found = policies.all()
-    enforcing = any(policy.enforces for policy in found)
     return PolicyList(
-        mode=PolicyMode.ENFORCE if enforcing else PolicyMode.MONITOR,
+        mode=PolicyMode.ENFORCE if policies.enforcing() else PolicyMode.MONITOR,
         problem=policies.problem,
         policies=[_view(policies, policy) for policy in found],
     )

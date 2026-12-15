@@ -15,6 +15,7 @@ from gatehold import __version__
 from gatehold.analyst.analyst import Analyst
 from gatehold.api import (
     accounts,
+    agents,
     analyst,
     audit,
     cases,
@@ -61,6 +62,7 @@ async def _maintain(store: Store, settings: Settings) -> None:
             await to_thread.run_sync(store.collect_spool, settings.spool_dir)
             await to_thread.run_sync(store.events.maintain, settings.retention_days)
             await to_thread.run_sync(store.forget, max(settings.retention_days, 8))
+            await to_thread.run_sync(store.review_register)
         except Exception:
             log.exception("maintenance_failed")
         await asyncio.sleep(MAINTENANCE_SECONDS)
@@ -70,6 +72,7 @@ async def _watch_policies(store: Store) -> None:
     while True:
         await asyncio.sleep(POLICY_SECONDS)
         await to_thread.run_sync(store.policies.reload)
+        await to_thread.run_sync(store.profiles.reload)
 
 
 def create_app(settings: Settings) -> FastAPI:
@@ -143,6 +146,7 @@ def create_app(settings: Settings) -> FastAPI:
         tokens.enrollment,
         audit.router,
         inventory.router,
+        agents.router,
         detections.router,
         cases.router,
         policies.router,
