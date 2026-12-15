@@ -6,6 +6,7 @@ import Link from "next/link";
 import { type FormEvent, useEffect, useState } from "react";
 
 import { ProfileModeChip, Tag } from "@/components/chips";
+import { AiDraft, Templates } from "@/components/profile-extras";
 import { Card, Empty, Loaded, Problem } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/field";
@@ -69,6 +70,7 @@ function Editor({ profile }: { profile: AgentProfile }) {
         <p>{MODES[profile.mode].about} {profile.mode !== "learning" && "A call that no rule allows is denied; when several apply, the strictest decides."}</p>
         <p className="mt-1 text-xs text-muted">
           Version {profile.version}, changed {fullTime(profile.updated_at)}.
+          {profile.template_id && ` Started from the ${profile.template_id} template.`}
           {profile.from_file && " Defined in a file on the server, so it can only be changed there."}
         </p>
       </Card>
@@ -86,6 +88,8 @@ function Editor({ profile }: { profile: AgentProfile }) {
             ),
           },
           { id: "yaml", name: "YAML", content: <Yaml key={profile.version} profile={profile} canEdit={canEdit} /> },
+          { id: "templates", name: "Templates", content: <Templates profile={profile} canEdit={canEdit} /> },
+          { id: "ai", name: "AI draft", content: <AiDraft profile={profile} canEdit={canEdit} change={change} /> },
         ]}
       />
       {trying && (

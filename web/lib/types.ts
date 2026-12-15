@@ -95,7 +95,7 @@ export type KillSwitch = {
   released_at: string | null;
 };
 export type ApprovalState = "pending" | "approved" | "denied" | "expired";
-export type ApprovalDecision = "approve_once" | "approve_session" | "deny" | "deny_and_kill";
+export type ApprovalDecision = "approve_once" | "approve_session" | "approve_hour" | "deny" | "deny_and_kill";
 export type ApprovalRequest = {
   id: string;
   ts: string;
@@ -182,6 +182,8 @@ export type AgentProfile = {
   updated_at: string;
   from_file: boolean;
   replayed: boolean;
+  /** The template that its rules started from. */
+  template_id?: string | null;
   rules: ProfileRule[];
 };
 export type ProfileReplay = {
@@ -468,7 +470,7 @@ export type PrivacyState = {
   };
   ways: PrivacyWay[];
 };
-export type AnalystTask = "summarize_case" | "explain_detection" | "ask";
+export type AnalystTask = "summarize_case" | "explain_detection" | "ask" | "suggest_profile";
 export type AnalystPreview = { id: string; url: string; body: Record<string, unknown> };
 export type AnalystResult = {
   query: Record<string, string | boolean | string[]> & { about: "calls" | "detections" };
@@ -485,5 +487,82 @@ export type AnalystReply = {
   citations: { kind: "detection" | "event"; id: string }[];
   dropped: number;
   result: AnalystResult | null;
+  /** For a profile: the rules drafted, each with why. Nothing is applied. */
+  draft: { rule: ProfileRule; rationale: string }[] | null;
+  /** For a profile: what learning mode suggests without AI. */
+  suggestion: ProfileRule[] | null;
   label: string;
+};
+
+/** Temporary access (addendum 01, A8). */
+export type Grant = {
+  id: string;
+  agent_id: string;
+  rule: ProfileRule;
+  starts_at: string;
+  expires_at: string;
+  reason: string;
+  approved_by: string;
+  approval_request_id: string | null;
+  revoked_at: string | null;
+  revoked_by: string | null;
+  active: boolean;
+};
+
+/** Attack simulation (addendum 01, A12). */
+export type Scenario = { id: string; name: string; classes: string[]; atlas: string[] };
+export type ScenarioResult = {
+  id: string;
+  name: string;
+  classes: string[];
+  atlas: string[];
+  detected: boolean;
+  found: string[];
+  blocked: boolean;
+  held: boolean;
+  stopped_by: { server: string; tool: string; policy: string | null; rule: string | null; message: string } | null;
+  gap: string | null;
+};
+export type SimulationResults = {
+  agent: string | null;
+  total: number;
+  blocked: number;
+  detected: number;
+  coverage: number;
+  detection: number;
+  atlas: Record<string, { scenarios: number; detected: number; blocked: number }>;
+  /** Not in lists of runs. */
+  scenarios?: ScenarioResult[];
+};
+export type SimulationRun = {
+  id: string;
+  ts: string;
+  scenario_ids: string[];
+  agent: string | null;
+  triggered_by: string;
+  results: SimulationResults;
+};
+
+/** Compliance evidence reports (addendum 01, A13). */
+export type ReportType = "nist_ai_rmf" | "iso_42001" | "owasp_llm" | "atlas_coverage" | "agent_register";
+export type ComplianceReport = {
+  id: string;
+  type: ReportType;
+  title: string;
+  period: string;
+  generated_at: string;
+  generated_by: string;
+  markdown?: string;
+};
+
+/** Profile templates (addendum 01, A14). */
+export type ProfileTemplate = {
+  id: string;
+  name: string;
+  description: string;
+  clients: string[];
+  risk: string[];
+  rules: ProfileRule[];
+  caps: { metric: CapMetric; window_s: number; limit: number }[];
+  approvals: number;
 };

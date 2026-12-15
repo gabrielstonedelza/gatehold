@@ -53,7 +53,7 @@ at once. [What each rule means](detections.md).
 Calls that wait for a person, with the time that is left before they are denied. It turns orange under 30
 seconds, and the number beside **Approvals** in the menu counts them. A row opens the arguments without
 secrets, why the call waits, and what else the session did. Analysts and administrators choose **Approve
-once**, **Approve for session**, **Deny** or **Deny and kill session**; `a` approves the current one once and
+once**, **Approve for session**, **Approve for 1 hour**, **Deny** or **Deny and kill session**; `a` approves the current one once and
 `d` denies it. [How approvals work](control.md#approval-requests).
 
 ## Cases
@@ -82,12 +82,14 @@ hour join it.
 
 Every agent, with its owner, risk, [profile](agents.md#profiles) mode, the calls its profile denied in the
 last 24 hours, its [usage caps](control.md#usage-caps), and whether a kill switch stops it. An agent's page
-has its profile, its latest calls, its entry in the register and its caps.
+has its profile, its latest calls, its [temporary access](agents.md#temporary-access), its entry in the
+register and its caps.
 
 The profile shows each rule as a sentence, grouped by server. **Suggested from learning** offers rules for
 what the agent has done so far, to accept or reject. **Switch to enforce** first shows what the rules would
 have done to the agent's calls of the last week, and enforces them only when you confirm. The **YAML** tab
-shows the same profile as a file.
+shows the same profile as a file. **Templates** starts a profile from a [template](agents.md#templates),
+and **AI draft** asks the [AI analyst](agents.md#drafted-by-ai) for one.
 
 ## Inventory
 
@@ -102,6 +104,8 @@ All servers and tools that Gatehold has seen.
 - **Tool approval** lists tools that wait for an administrator, with detections about them.
 - The **Pin** column shows whether what a server is made of is [pinned](control.md#server-pins). A server's
   details confirm and enforce its pins.
+- **Export AI-BOM** saves the [inventory of agents, servers and tools](compliance.md#ai-bom) as CycloneDX or
+  CSV.
 
 ## Policies
 
@@ -109,6 +113,18 @@ All servers and tools that Gatehold has seen.
 
 The rules about what agents may do. The editor checks what you write, and the test shows what it would have
 done to the calls of the last seven days. [How to write them](policies.md).
+
+## Simulation
+
+Replays known attacks against the rules in force now, and shows how many would be stopped, what would get
+through and why, and which MITRE ATLAS techniques are covered. **Create rule** beside a gap opens the
+policy editor, or the agent's profile when the run was for an agent. [About simulation](compliance.md#simulation).
+
+## Compliance
+
+Evidence reports for NIST AI RMF, ISO/IEC 42001, the OWASP Top 10 for LLM applications and MITRE ATLAS,
+and the agent register, for a period you choose. A report opens as a page to print or save as PDF, or to
+download as Markdown. [About the reports](compliance.md#reports).
 
 ## Integrations
 
@@ -134,7 +150,7 @@ administrators, [agent enrollment](people.md#enrolling-agents). **Access control
 | Key | What it does |
 |---|---|
 | `⌘K`, `Ctrl+K` or `/` | Search, and go to any page |
-| `g` then `o` `a` `d` `r` `c` `e` `i` `p` `n` `v` `s` | Overview, activity, detections, approvals, cases, agents, inventory, policies, integrations, privacy, settings |
+| `g` then `o` `a` `d` `r` `c` `e` `i` `p` `m` `l` `n` `v` `s` | Overview, activity, detections, approvals, cases, agents, inventory, policies, simulation, compliance, integrations, privacy, settings |
 | `a`, `d` | In Approvals: approve the current call once, or deny it |
 | `j` `k` `Enter` | Go through a list, and open a row |
 | `x` | Select a row |

@@ -167,7 +167,16 @@ class Profiles:
             known = ", ".join(sorted(self.scopes)) or "none"
             raise ProfileError(f"no such data scope: {', '.join(unknown)}. Known: {known}")
 
-    def put(self, agent_id: str, profile: Profile, *, actor: str, from_file: bool = False) -> None:
+    def put(
+        self,
+        agent_id: str,
+        profile: Profile,
+        *,
+        actor: str,
+        from_file: bool = False,
+        template: str | None = None,
+    ) -> None:
+        """``template`` is the template the rules came from. Otherwise the one before is kept."""
         self.check(profile)
         with self._write() as db:
             row = db.exec(select(AgentProfile).where(AgentProfile.agent_id == agent_id)).first()
@@ -183,6 +192,8 @@ class Profiles:
                 row.created_by = FROM_FILE
             elif row.created_by is None:
                 row.created_by = actor
+            if template is not None:
+                row.template_id = template
             db.add(row)
             audit.record(
                 db,
@@ -191,6 +202,7 @@ class Profiles:
                 f"agent:{agent_id}",
                 mode=profile.mode.value,
                 before=before.value,
+                template=template,
                 version=row.version,
                 rules=[
                     rule.model_dump(mode="json", exclude_none=True, exclude={"id"})

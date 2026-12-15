@@ -63,6 +63,8 @@ class ApprovalDecision(StrEnum):
     APPROVE_ONCE = "approve_once"
     APPROVE_SESSION = "approve_session"
     """This tool, for the rest of the session."""
+    APPROVE_HOUR = "approve_hour"
+    """This tool on this server for an hour, as a temporary grant (A8)."""
     DENY = "deny"
     DENY_AND_KILL = "deny_and_kill"
     """Also stops the whole session with a kill switch."""
@@ -129,3 +131,13 @@ class TokenScope(StrEnum):
     READ = "read"
     WRITE = "write"
     ADMIN = "admin"
+
+
+class ReportType(StrEnum):
+    """Compliance evidence reports (addendum 01, A13)."""
+
+    NIST_AI_RMF = "nist_ai_rmf"
+    ISO_42001 = "iso_42001"
+    OWASP_LLM = "owasp_llm"
+    ATLAS_COVERAGE = "atlas_coverage"
+    AGENT_REGISTER = "agent_register"

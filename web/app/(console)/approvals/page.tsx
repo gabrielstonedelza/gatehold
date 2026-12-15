@@ -1,10 +1,11 @@
 "use client";
 
-import { Check, CheckCheck, Power, X } from "lucide-react";
+import { Check, CheckCheck, Clock, Power, X } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { DecisionChip, Tag } from "@/components/chips";
+import { Countdown } from "@/components/countdown";
 import { type Columns, columnsOf, DataTable, RowButton } from "@/components/data-table";
 import { Age, Content, Empty, Fact, Facts, Loaded, Page, Section } from "@/components/layout";
 import { Button } from "@/components/ui/button";
@@ -12,7 +13,6 @@ import { Select } from "@/components/ui/field";
 import { Confirm, Drawer } from "@/components/ui/overlay";
 import { useToast } from "@/components/ui/toast";
 import { call, query, useAction, useApi } from "@/lib/api";
-import { cn } from "@/lib/cn";
 import { fullTime, time, visible, words } from "@/lib/format";
 import { useCan } from "@/lib/me";
 import type { ApprovalDecision, ApprovalRequest, ApprovalState } from "@/lib/types";
@@ -21,30 +21,14 @@ import { useUrl } from "@/lib/url";
 const SAID: Record<ApprovalDecision, string> = {
   approve_once: "Approved once.",
   approve_session: "Approved for this session.",
+  approve_hour: "Approved for an hour: the agent has a temporary grant for this tool.",
   deny: "Denied.",
   deny_and_kill: "Denied, and the session is stopped.",
 };
 const URGENT_S = 30;
 
-/** The current time, once a second. */
-function useNow(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const tick = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(tick);
-  }, []);
-  return now;
-}
-
-function Countdown({ until }: { until: string }) {
-  const now = useNow();
-  const left = Math.max(0, Math.round((new Date(until).getTime() - now) / 1000));
-  const text = left >= 3600 ? `${Math.floor(left / 3600)} h ${Math.floor((left % 3600) / 60)} min` : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
-  return (
-    <span className={cn("font-mono tabular-nums", left < URGENT_S ? "font-semibold text-severity-high" : "text-primary")} title={`Denied at ${fullTime(until)} unless someone decides`}>
-      {left === 0 ? "Expiring" : text}
-    </span>
-  );
+function Expires({ until }: { until: string }) {
+  return <Countdown until={until} urgent={URGENT_S} title={`Denied at ${fullTime(until)} unless someone decides`} />;
 }
 
 function StateChip({ request }: { request: ApprovalRequest }) {
@@ -85,7 +69,7 @@ export default function Approvals() {
       column.accessor("reason", { header: "Why", cell: ({ row }) => <span className="block max-w-md truncate">{visible(row.original.reason)}</span> }),
       column.accessor("expires_at", {
         header: state === "pending" ? "Time left" : "Outcome",
-        cell: ({ row }) => (row.original.state === "pending" ? <Countdown until={row.original.expires_at} /> : <StateChip request={row.original} />),
+        cell: ({ row }) => (row.original.state === "pending" ? <Expires until={row.original.expires_at} /> : <StateChip request={row.original} />),
       }),
       column.accessor("ts", { header: "Asked", cell: ({ row }) => <Age ts={row.original.ts} /> }),
     ]);
@@ -170,6 +154,7 @@ function RequestDrawer({ id, onClose, act, pending }: DrawerProps) {
           <>
             <Button variant="primary" disabled={pending} onClick={() => act(request, "approve_once")}><Check size={16} strokeWidth={1.75} /> Approve once</Button>
             <Button disabled={pending} onClick={() => act(request, "approve_session")}><CheckCheck size={16} strokeWidth={1.75} /> Approve for session</Button>
+            <Button disabled={pending} onClick={() => act(request, "approve_hour")}><Clock size={16} strokeWidth={1.75} /> Approve for 1 hour</Button>
             <Button variant="danger" disabled={pending} onClick={() => act(request, "deny")}><X size={16} strokeWidth={1.75} /> Deny</Button>
             <Button variant="danger" disabled={pending} onClick={() => act(request, "deny_and_kill")}><Power size={16} strokeWidth={1.75} /> Deny and kill session</Button>
           </>
@@ -182,7 +167,7 @@ function RequestDrawer({ id, onClose, act, pending }: DrawerProps) {
             <Facts>
               <Fact name="Reference"><span className="font-mono">APR-{data.id}</span></Fact>
               <Fact name={data.state === "pending" ? "Time left" : "Outcome"}>
-                {data.state === "pending" ? <Countdown until={data.expires_at} /> : <StateChip request={data} />}
+                {data.state === "pending" ? <Expires until={data.expires_at} /> : <StateChip request={data} />}
               </Fact>
               <Fact name="Agent"><Link href={`/agents/${data.agent_id}`} className="rounded-control text-accent hover:underline">{data.agent}</Link></Fact>
               <Fact name="Server">{data.server}</Fact>

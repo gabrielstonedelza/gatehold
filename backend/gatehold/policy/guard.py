@@ -6,7 +6,7 @@ decides. Each step's outcome is recorded with the call:
 1. Kill switches, and a server that an administrator blocked.
 2. Enrollment, which the proxies check before anything reaches this.
 4. Tool approval: calls to tools that no administrator approved as they are now.
-5. The agent's profile.
+5. The agent's profile, and the grants that it has for now (A8), which allow beyond it.
 6. Policies.
 8. Approval: a call that a profile or policy holds for a person. The guard only says so; the
    proxies hold the call (``gatehold.proxy.approval``).
@@ -17,6 +17,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from functools import partial
 from typing import Any, Literal
 
@@ -37,7 +38,7 @@ from gatehold.engine.analyze import Analysis
 from gatehold.events import ApprovalNeed, Decision, Ruling, ServerStatus, client_type, new_id
 from gatehold.policy.caps import Cap, Exceeded
 from gatehold.policy.model import ALLOWED, Call, Policy, ToolState, agent_names, decide
-from gatehold.policy.profile import Profile
+from gatehold.policy.profile import Profile, Rule
 from gatehold.policy.quarantine import quarantine
 from gatehold.proxy.conversation import Conversation, definition_hash
 from gatehold.proxy.redact import Redactor
@@ -104,6 +105,18 @@ class Switch(BaseModel):
         return f"Gatehold stopped this: a kill switch is engaged for {whom}.{reason}"
 
 
+class GrantRule(BaseModel):
+    """A grant in force, or yet to come (addendum 01, A8)."""
+
+    id: str
+    rule: Rule
+    starts_at: datetime
+    expires_at: datetime
+
+    def applies(self, call: Call, scopes: dict[str, list[str]], moment: datetime) -> bool:
+        return self.starts_at <= moment < self.expires_at and self.rule.applies_to(call, scopes)
+
+
 class Snapshot(BaseModel):
     """Everything needed to decide about the calls to one server."""
 
@@ -117,6 +130,8 @@ class Snapshot(BaseModel):
     """By agent id. Only the rules that can apply to this server."""
     scopes: dict[str, list[str]] = {}
     """Data scopes, with the tags each stands for."""
+    grants: dict[str, list[GrantRule]] = {}
+    """By agent id. Only those whose rules can apply to this server."""
     caps: list[Cap] = []
     """Usage caps that are enabled."""
     quarantine: QuarantineAction | None = None
@@ -240,6 +255,13 @@ def _refuse(items: list[dict[str, Any]], rulings: list[Ruling]) -> Check:
     ]
     reply = json.dumps(errors if len(items) > 1 else errors[0]).encode() if errors else None
     return Check(tuple(blocked), blocked=True, reply=reply)
+
+
+def _granted(snapshot: Snapshot, agent_id: str, call: Call) -> GrantRule | None:
+    if not (grants := snapshot.grants.get(agent_id)):
+        return None
+    moment = datetime.now(UTC)
+    return next((grant for grant in grants if grant.applies(call, snapshot.scopes, moment)), None)
 
 
 class Guard:
@@ -384,7 +406,16 @@ class Guard:
                 profile_decision=verdict.effect.value,
                 matched_rule_id=verdict.rule.id if verdict.rule else None,
             )
-            if verdict.effect is Effect.DENY and profile.mode is ProfileMode.ENFORCE:
+            if verdict.effect is not Effect.ALLOW and (
+                grant := _granted(snapshot, conversation.agent_id, call)
+            ):
+                found = replace(
+                    found,
+                    profile_decision=Effect.ALLOW.value,
+                    matched_rule_id=grant.rule.id,
+                    grant_id=grant.id,
+                )
+            elif verdict.effect is Effect.DENY and profile.mode is ProfileMode.ENFORCE:
                 message = (
                     f"Gatehold blocked this call: the profile of '{name}' does not allow "
                     f"'{tool}' on '{conversation.server_name}'."

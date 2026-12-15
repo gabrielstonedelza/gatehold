@@ -17,6 +17,7 @@ from gatehold.control import (
     PolicyAction,
     ProfileMode,
     QuarantineAction,
+    ReportType,
     RequestState,
     RiskLevel,
     SwitchScope,
@@ -573,3 +574,44 @@ class Option(SQLModel, table=True):
     value: str
     updated_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
     updated_by: str | None = None
+
+
+class Grant(SQLModel, table=True):
+    """An extra rule for an agent, for a while (addendum 01, A8). Its effect is always allow."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    agent_id: str = Field(foreign_key="agent.id", index=True)
+    rule: dict[str, Any] = Field(sa_type=JSON)
+    """The same shape as a profile rule."""
+    starts_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    expires_at: datetime = Field(sa_type=UTCDateTime, index=True)
+    reason: str
+    approved_by: str
+    approval_request_id: str | None = None
+    """Set if a person approved a held call for an hour."""
+    revoked_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    revoked_by: str | None = None
+
+
+class SimulationRun(SQLModel, table=True):
+    """Attack scenarios replayed through the decision pipeline (addendum 01, A12)."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    ts: datetime = Field(default_factory=now, sa_type=UTCDateTime, index=True)
+    scenario_ids: list[str] = Field(default_factory=list, sa_type=JSON)
+    agent: str | None = None
+    results: dict[str, Any] = Field(default_factory=dict, sa_type=JSON)
+    triggered_by: str
+
+
+class Report(SQLModel, table=True):
+    """A compliance evidence report that was generated (addendum 01, A13)."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    type: ReportType = Field(sa_type=StrEnumType(ReportType))
+    period: str
+    """``<from>..<to>``, as dates."""
+    generated_at: datetime = Field(default_factory=now, sa_type=UTCDateTime, index=True)
+    generated_by: str
+    file_path: str
+    """Relative to the data directory."""

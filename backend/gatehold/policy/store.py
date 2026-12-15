@@ -19,9 +19,10 @@ from gatehold.control import (
     ToolApprovalState,
 )
 from gatehold.events import ServerStatus
-from gatehold.policy.guard import Snapshot, Switch, ToolHashes
+from gatehold.policy.guard import GrantRule, Snapshot, Switch, ToolHashes
 from gatehold.policy.model import Conditions, Policy, PolicyError, Scope, parse
 from gatehold.store import audit
+from gatehold.store.grants import rule_of
 from gatehold.store.inventory import NotFoundError
 from gatehold.store.models import (
     AgentProfile,
@@ -38,6 +39,7 @@ from gatehold.store.writer import Writer
 if TYPE_CHECKING:
     from gatehold.policy.profiles import Profiles
     from gatehold.store.caps import UsageCaps
+    from gatehold.store.grants import Grants
     from gatehold.store.options import Options
     from gatehold.store.switches import KillSwitches
 
@@ -74,6 +76,7 @@ class Policies:
         self.switches: KillSwitches | None = None
         self.caps: UsageCaps | None = None
         self.profiles: Profiles | None = None
+        self.grants: Grants | None = None
         self.options: Options | None = None
         self.problem: str | None = None
         """Why the policy files as they are now are not in force."""
@@ -302,6 +305,20 @@ class Policies:
                 tool_approval=self.options.tool_approval if self.options else ToolApprovalMode.OFF,
                 profiles=self.profiles.for_server(db, server_id) if self.profiles else {},
                 scopes=self.profiles.scopes if self.profiles else {},
+                grants={
+                    agent_id: [
+                        GrantRule(
+                            id=grant.id,
+                            rule=rule_of(grant),
+                            starts_at=grant.starts_at,
+                            expires_at=grant.expires_at,
+                        )
+                        for grant in found
+                    ]
+                    for agent_id, found in self.grants.for_server(db, server_id).items()
+                }
+                if self.grants
+                else {},
                 caps=self.caps.enabled() if self.caps else [],
                 quarantine=self.options.quarantine_for(server_id) if self.options else None,
                 exceeded=self.caps.exceeded() if self.caps else [],

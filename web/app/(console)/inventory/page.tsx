@@ -1,6 +1,6 @@
 "use client";
 
-import { Ban, Plug, ShieldCheck } from "lucide-react";
+import { Ban, Download, Plug, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -14,7 +14,7 @@ import { definition, DefinitionDiff } from "@/components/definition-diff";
 import { Age, Content, Empty, Fact, Facts, Loaded, Page, Section } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/field";
-import { Confirm, Dialog, Drawer } from "@/components/ui/overlay";
+import { Confirm, Dialog, Drawer, Menu, MenuItem } from "@/components/ui/overlay";
 import { Tabs } from "@/components/ui/tabs";
 import { call, query, useAction, useApi } from "@/lib/api";
 import { fullTime, plural, visible, words } from "@/lib/format";
@@ -34,11 +34,22 @@ export default function Inventory() {
   }, [tab, router]);
   const close = () => url.set({ open: null });
   const open = url.get("open");
+  const canExport = useCan("analyst");
   return (
     <Page
       title="Inventory"
       about={<>Every MCP server and tool that Gatehold has seen. Agents are under <Link href="/agents" className="rounded-control text-accent underline">Agents</Link>.</>}
-      actions={<Button onClick={() => url.set({ connect: "1" })}><Plug size={16} strokeWidth={1.75} /> Connect</Button>}
+      actions={
+        <div className="flex flex-wrap gap-2">
+          {canExport && (
+            <Menu align="end" trigger={<Button><Download size={16} strokeWidth={1.75} /> Export AI-BOM</Button>}>
+              <MenuItem asChild><a href="/api/aibom" download><Download size={16} strokeWidth={1.75} /> CycloneDX 1.6 JSON</a></MenuItem>
+              <MenuItem asChild><a href="/api/aibom?format=csv" download><Download size={16} strokeWidth={1.75} /> CSV</a></MenuItem>
+            </Menu>
+          )}
+          <Button onClick={() => url.set({ connect: "1" })}><Plug size={16} strokeWidth={1.75} /> Connect</Button>
+        </div>
+      }
     >
       <Tabs
         label="Inventory"

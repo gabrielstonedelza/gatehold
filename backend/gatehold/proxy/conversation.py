@@ -336,6 +336,7 @@ class Conversation:
             sensitivity_tags=tags,
             profile_decision=ruling.profile_decision,
             matched_rule_id=ruling.matched_rule_id,
+            grant_id=ruling.grant_id,
             approval_request_id=ruling.approval_request_id,
             cap_triggered=ruling.cap_triggered,
             quarantine_action=quarantine[0] if quarantine else None,

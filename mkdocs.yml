@@ -44,6 +44,7 @@ nav:
       - Detections: detections.md
       - Send to other systems: integrations.md
       - AI analyst: analyst.md
+      - Simulation and compliance: compliance.md
       - People and access: people.md
   - Run:
       - Run and maintain: operate.md

@@ -30,6 +30,7 @@ call until a person decides. Analysts and administrators decide in the console o
 |---|---|
 | `approve_once` | This call goes through, and the same call again within 10 minutes |
 | `approve_session` | This tool, for the rest of the session |
+| `approve_hour` | This tool on this server for an hour, for all sessions of the agent, as a [grant](agents.md#temporary-access) |
 | `deny` | The agent gets an error that says a person denied it |
 | `deny_and_kill` | Denied, and a kill switch stops the session |
 

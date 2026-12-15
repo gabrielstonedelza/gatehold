@@ -21,11 +21,17 @@ class Subject(StrEnum):
     DETECTIONS = "detections"
     CASES = "cases"
     MESSAGES = "messages"
+    AIBOM = "aibom"
+    """The inventory of agents, servers and tools (addendum 01, A9)."""
 
 
 class ExportFormat(StrEnum):
     JSONL = "jsonl"
     CEF = "cef"
+    CYCLONEDX = "cyclonedx"
+    """Only for the AI-BOM, and its default."""
+    CSV = "csv"
+    """Only for the AI-BOM."""
 
 
 app = typer.Typer(
@@ -235,16 +241,20 @@ def export(
         Subject, typer.Argument(help="What to export.", show_choices=True)
     ] = Subject.DETECTIONS,
     days: Annotated[int, typer.Option(min=1, max=3650, help="How far to go back.")] = 30,
-    format: Annotated[ExportFormat, typer.Option(help="One entry per line either way.")] = (
-        ExportFormat.JSONL
-    ),
+    format: Annotated[
+        ExportFormat | None,
+        typer.Option(
+            help="jsonl or cef for records, one entry per line; cyclonedx or csv for the AI-BOM."
+        ),
+    ] = None,
     output: Annotated[
         Path | None, typer.Option("--output", "-o", help="A new file. Printed if not given.")
     ] = None,
 ) -> None:
-    """Write out detections, cases or messages that are stored.
+    """Write out detections, cases or messages that are stored, or the AI-BOM.
 
-    To send new ones to other systems as they happen, add an exporter in the console.
+    The AI-BOM lists agents, MCP servers, tools, pins and profiles as CycloneDX 1.6 JSON or CSV.
+    To send new records to other systems as they happen, add an exporter in the console.
     """
     import contextlib
     import os
@@ -254,7 +264,18 @@ def export(
 
     settings = _load_settings()
     since = datetime.now(UTC) - timedelta(days=days)
-    query = {"what": what.value, "since": since.isoformat(), "format": format.value}
+    path, query = "/api/export", {"what": what.value, "since": since.isoformat()}
+    bom = (ExportFormat.CYCLONEDX, ExportFormat.CSV)
+    if what is Subject.AIBOM:
+        format = format or ExportFormat.CYCLONEDX
+        if format not in bom:
+            raise _fail("The AI-BOM is written as cyclonedx or csv.")
+        path, query = "/api/aibom", {"format": format.value}
+    else:
+        format = format or ExportFormat.JSONL
+        if format in bom:
+            raise _fail(f"{format.value} is only for the AI-BOM.")
+        query["format"] = format.value
     try:
         token = settings.load_cli_token()
     except OSError as error:
@@ -274,7 +295,7 @@ def export(
             httpx2.Client(verify=settings.ssl_context(), trust_env=False, timeout=300) as client,
             client.stream(
                 "GET",
-                f"{settings.local_url}/api/export",
+                f"{settings.local_url}{path}",
                 params=query,
                 headers={"Authorization": f"Bearer {token}"},
             ) as response,
@@ -352,6 +373,51 @@ def kill(
                 typer.echo(f"Engaged {engaged.json()['id']}: {scope} {target or ''}".rstrip())
     except httpx2.HTTPError as error:
         raise _fail(f"Gatehold is not reachable at {settings.local_url}: {error}") from None
+
+
+@app.command()
+def simulate(
+    scenario: Annotated[
+        str, typer.Option(help="all, a class such as GH-03, or one scenario such as GH-03-02.")
+    ] = "all",
+    agent: Annotated[
+        str | None,
+        typer.Option(help="Decide as this agent would be, by name or id: its profile applies."),
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the results as JSON.")] = False,
+) -> None:
+    """Replay attack scenarios through what is in force now, and report what would be stopped.
+
+    A dry run: the servers are made up, their answers come from the scenarios, and nothing is
+    recorded apart from the result. Fails if any scenario would not be blocked.
+    """
+    import json
+
+    import httpx2
+
+    settings = _load_settings()
+    try:
+        token = settings.load_cli_token()
+    except OSError as error:
+        raise _fail(f"Cannot read {error.filename}: {error.strerror}") from None
+    try:
+        with httpx2.Client(
+            base_url=f"{settings.local_url}/api",
+            verify=settings.ssl_context(),
+            trust_env=False,
+            timeout=600,
+            headers={"Authorization": f"Bearer {token}"},
+        ) as client:
+            response = client.post("/simulations", json={"scenario": scenario, "agent": agent})
+            _check(response)
+    except httpx2.HTTPError as error:
+        raise _fail(f"Gatehold is not reachable at {settings.local_url}: {error}") from None
+    from gatehold.simulation.simulate import report
+
+    results = response.json()["results"]
+    typer.echo(json.dumps(results, indent=2) if as_json else report(results))
+    if results["blocked"] < results["total"]:
+        raise typer.Exit(1)
 
 
 def _check(response: Any) -> None:

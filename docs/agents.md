@@ -81,7 +81,41 @@ An `allow` rule allows a call only if every value of every argument it names pas
 | `monitor` | It is allowed with an alert |
 | `enforce` | It is refused |
 
-Until approvals arrive in a later release, `require_approval` refuses the call in `enforce` mode.
+In `enforce` mode, `require_approval` holds the call for a person, as described in
+[Approval requests](control.md#approval-requests).
+
+### Templates
+
+Instead of starting from nothing, start from a template. Each has rules, the calls that wait for a
+person, and recommended caps:
+
+| Template | For |
+|---|---|
+| `coding-agent` | Claude Code, Cursor and the like: code and shell, with destructive commands held |
+| `support-agent` | Tickets and the knowledge base, no shell or files |
+| `research-readonly` | Search and reading only. The fallback when nothing else fits |
+| `ops-agent-restricted` | Infrastructure tools, with every change held for a person |
+| `data-analyst-readonly` | Read-only queries, nothing that writes |
+
+On the agent's page, **Profile**, **Templates** shows them, with the one Gatehold suggests from the
+client and the risk level in the register. Applying one replaces the profile's rules and puts it in
+`learning` mode, so nothing is refused until you test and enforce it. It needs an administrator, and is
+refused while the profile is enforced or comes from a file. With **Also add its caps**, the recommended
+caps are added for the agent; they alert and block nothing. The API is `GET /api/templates`,
+`GET /api/agents/{id}/template` for the suggestion, and `POST /api/agents/{id}/template` with
+`{"template_id": "coding-agent", "caps": true}`.
+
+### Drafted by AI
+
+With the [AI analyst](analyst.md) on, **Profile**, **AI draft** asks the model for the fewest rules
+that cover what the agent did in the last 7, 14 or 30 days, each with a reason. It is shown next to the
+suggestions from learning: `+` only in the draft, `−` only in the suggestion. Nothing is applied: you
+add the rules you want, one at a time.
+
+What is sent: the agent's name, client, purpose, risk and data categories, its servers and their tools,
+and for each tool it used the number of calls and denials, the detection tags, and the names of the
+arguments. Argument values only if the administrator allows content to be sent. Secrets that Gatehold
+recognizes are removed either way.
 
 ### From learning to enforcing
 
@@ -96,6 +130,22 @@ Until approvals arrive in a later release, `require_approval` refuses the call i
 **Files:** name a directory in `GATEHOLD_PROFILES`. Each YAML file holds one profile, for the agent in its
 `agent:` field or else the agent named like the file. A profile from a file cannot be changed in the
 console. A file with a mistake leaves the previous profiles in force, and `/api/health` reports it.
+
+## Temporary access
+
+A grant allows calls beyond an agent's profile for a while: from 15 minutes to 7 days, with a reason
+that goes in the audit log. When it expires, the profile decides again. A grant only gets past the
+profile. Policies, caps, kill switches, blocked servers and tool approval still apply.
+
+- On the agent's page, **Grants**, choose the server, the tools and how long, and give a reason. Revoke
+  it there before it expires.
+- On a held call, **Approve for 1 hour** lets it through and grants the agent that tool on that server
+  for an hour.
+
+Calls that went through because of a grant say so in **Live activity**, with the grant's id. Analysts
+and administrators can grant and revoke. The API is `GET` and `POST /api/agents/{id}/grants`, with
+`{"rule": {"effect": "allow", "server": "github", "tools": ["merge_*"]}, "minutes": 60, "reason": "…"}`,
+and `POST /api/grants/{id}/revoke`.
 
 ## Tool approval
 

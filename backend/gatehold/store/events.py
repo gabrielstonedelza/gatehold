@@ -65,6 +65,18 @@ def _connect() -> duckdb.DuckDBPyConnection:
 
 
 @dataclass(frozen=True)
+class ToolUsage:
+    server_id: str
+    tool: str
+    calls: int
+    denied: int
+    """By the profile, whether or not that was enforced."""
+    tags: list[str]
+    samples: list[str]
+    """Redacted arguments, JSON text that may be cut off."""
+
+
+@dataclass(frozen=True)
 class CallQuery:
     total: int
     found: list[tuple[str, datetime, str]]
@@ -246,6 +258,36 @@ class EventStore:
                 [files, first.replace(tzinfo=None)],
             ).fetchall()
         return {agent_id: number for agent_id, number in rows}
+
+    def tool_usage(self, agent_id: str, since: datetime, samples: int = 3) -> list[ToolUsage]:
+        """What one agent called since then, by server and tool, with a few redacted arguments."""
+        first = since.astimezone(UTC)
+        with self._lock, _connect() as db:
+            files = [
+                str(path)
+                for day in self._root.glob("date=*")
+                if day.name.removeprefix("date=") >= first.date().isoformat()
+                for path in day.glob(f"agent={agent_id}/*.parquet")
+            ]
+            if not files:
+                return []
+            rows = db.execute(
+                "SELECT server_id, tool_name, count(DISTINCT id), "  # noqa: S608
+                "count(DISTINCT id) FILTER (WHERE profile_decision = 'deny'), "
+                "list_sort(list_distinct(flatten(list(sensitivity_tags)))), "
+                "list(DISTINCT args_redacted)[1:?] "
+                f"FROM {_FILES} "
+                "WHERE ts >= ? AND agent_id = ? AND method = 'tools/call' "
+                "AND direction = 'request' AND tool_name IS NOT NULL "
+                "GROUP BY ALL ORDER BY ALL",
+                [samples, files, first.replace(tzinfo=None), agent_id],
+            ).fetchall()
+        return [
+            ToolUsage(
+                server_id, tool, calls, denied, list(tags or []), [a for a in args or [] if a]
+            )
+            for server_id, tool, calls, denied, tags, args in rows
+        ]
 
     def query_calls(
         self,

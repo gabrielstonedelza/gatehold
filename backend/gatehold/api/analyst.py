@@ -4,8 +4,16 @@ from typing import Annotated, Any, NoReturn
 
 from anyio import to_thread
 from fastapi import APIRouter, HTTPException, Request, status
-from pydantic import AfterValidator, BaseModel, ConfigDict, StringConstraints
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_serializer,
+)
 
+from gatehold.analyst import profile as profiles
 from gatehold.analyst import question
 from gatehold.analyst.analyst import Analyst as Service
 from gatehold.analyst.analyst import GoneError, OffError, Task
@@ -14,6 +22,7 @@ from gatehold.analyst.providers import ADDRESSES, ProviderError
 from gatehold.api.auth import Admin, Analyst, StepUp, Viewer
 from gatehold.exporters.model import Secret
 from gatehold.local import LOCKED
+from gatehold.policy.profile import Rule
 from gatehold.store.analyst import AnalystPlan
 from gatehold.store.exporters import InvalidError
 from gatehold.store.inventory import NotFoundError
@@ -61,7 +70,9 @@ class Wanted(BaseModel):
 
     task: Task
     about: Annotated[str, StringConstraints(max_length=1000), AfterValidator(_not_blank)]
-    """The id of the case or detection, or the question."""
+    """The id of the case, detection or agent, or the question."""
+    days: Annotated[int, Field(ge=7, le=30)] = 14
+    """For a profile: how many days of the agent's calls to draft it from."""
 
 
 class Preview(BaseModel):
@@ -90,7 +101,18 @@ class Reply(BaseModel):
     """Claims left out because they cited no evidence."""
     result: question.Result | None = None
     """For a question that can be answered. Each row is the evidence for itself."""
+    draft: list[profiles.Drafted] | None = None
+    """For a profile: the rules drafted, each with why. Nothing is applied."""
+    suggestion: list[Rule] | None = None
+    """For a profile: what learning mode suggests without AI, to compare the draft with."""
     label: str = LABEL
+
+    @field_serializer("suggestion")
+    def _suggestion(self, rules: list[Rule] | None) -> list[dict[str, Any]] | None:
+        # As profiles are written: a rule refuses fields that are given as null.
+        if rules is None:
+            return None
+        return [rule.model_dump(mode="json", exclude_none=True) for rule in rules]
 
 
 def _conflict(error: Exception) -> NoReturn:
@@ -155,7 +177,9 @@ def preview(wanted: Wanted, principal: Analyst, request: Request) -> Preview:
     """Prepare a request. Nothing is sent yet."""
     analyst: Service = request.app.state.analyst
     try:
-        prepared = analyst.prepare(wanted.task, wanted.about, actor=principal.actor)
+        prepared = analyst.prepare(
+            wanted.task, wanted.about, actor=principal.actor, days=wanted.days
+        )
     except OffError as error:
         _conflict(error)
     except NotFoundError:
@@ -184,6 +208,20 @@ async def send(wanted: Send, principal: Analyst, request: Request) -> Reply:
         except question.BadQueryError as error:
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(error)) from None
         return Reply(task=prepared.task, model=answer.model, result=result)
+
+    if prepared.task is Task.SUGGEST_PROFILE:
+        agent_id = prepared.target.removeprefix("agent:")
+        try:
+            drafted = profiles.parse(answer.text, store.profiles.scopes)
+        except ValueError as error:
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(error)) from None
+        return Reply(
+            task=prepared.task,
+            model=answer.model,
+            draft=drafted.rules,
+            dropped=drafted.dropped,
+            suggestion=await to_thread.run_sync(store.profiles.suggest, agent_id),
+        )
 
     cited = cite(answer.text, prepared.refs)
     if prepared.task is Task.SUMMARIZE_CASE:

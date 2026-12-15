@@ -464,6 +464,102 @@ test("policies: checked, then tested, and only then enforced", async () => {
   await expect(toggle).not.toBeChecked();
 });
 
+test("temporary access: approved for an hour, granted by hand, and revoked", async () => {
+  const id = await askApproval("deploy_site");
+  await page.goto("/approvals");
+  await page.getByRole("button", { name: "deploy_site" }).click();
+  await drawer().getByRole("button", { name: "Approve for 1 hour" }).click();
+  await expect(page.getByText(/Approved for an hour/)).toBeVisible();
+  await expect.poll(() => approvalState(id)).toBe("approved");
+
+  await page.goto("/agents");
+  await page.getByRole("link", { name: /^e2e-agent/ }).click();
+  await page.getByRole("tab", { name: "Grants" }).click();
+  const grants = page.getByRole("listitem").filter({ hasText: "Allow deploy_site on shell" });
+  await expect(grants).toContainText("Approved for an hour from approval request");
+  await expect(grants.getByText(/^(1 h 0 min|59:\d\d)$/)).toBeVisible();
+
+  await page.getByLabel("Server").fill("shell");
+  await page.getByLabel("Tools").fill("run_*");
+  await page.getByLabel("For").selectOption("15");
+  await page.getByLabel("Reason").fill("Fixing the build");
+  await page.getByRole("button", { name: "Grant access" }).click();
+  await expect(page.getByText("Fixing the build. By")).toBeVisible();
+  await accessible(page, "agent-grants");
+
+  for (const name of ["Allow run_* on shell", "Allow deploy_site on shell"]) {
+    await page.getByRole("listitem").filter({ hasText: name }).getByRole("button", { name: "Revoke" }).click();
+    await page.getByRole("dialog", { name: "Revoke this grant?" }).getByRole("button", { name: "Revoke" }).click();
+    await expect(page.getByRole("listitem").filter({ hasText: name })).toHaveCount(0);
+  }
+  await expect(page.getByText("No grants in force")).toBeVisible();
+  await page.getByText("Show expired and revoked").click();
+  await expect(page.getByText(/Revoked by/)).toHaveCount(2);
+});
+
+test("templates: suggested for an agent, applied in learning mode", async () => {
+  await page.goto("/agents");
+  await page.getByRole("link", { name: /^claude-code/ }).click();
+  await page.getByRole("tab", { name: "Templates" }).click();
+  await expect(page.getByText(/Suggested for this agent: coding-agent/)).toBeVisible();
+  await accessible(page, "agent-templates");
+  const coding = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Coding agent" }) });
+  await coding.getByRole("button", { name: "Use this template" }).click();
+  const ask = page.getByRole("dialog", { name: "Use the Coding agent template?" });
+  await expect(ask).toContainText("learning mode");
+  await ask.getByText(/Also add its caps/).click();
+  await ask.getByRole("button", { name: "Use template" }).click();
+  await expect(page.getByText("Template applied, in learning mode.")).toBeVisible();
+  await expect(page.getByText("Started from the coding-agent template.")).toBeVisible();
+  await expect(page.getByText("Learning").first()).toBeVisible();
+  await expect(coding.getByText("In use")).toBeVisible();
+});
+
+test("inventory: the AI-BOM is CycloneDX", async () => {
+  await page.goto("/inventory");
+  await page.getByRole("button", { name: "Export AI-BOM" }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("menuitem", { name: "CycloneDX 1.6 JSON" }).click(),
+  ]);
+  const bom = JSON.parse(readFileSync(await download.path(), "utf8"));
+  expect(bom.bomFormat).toBe("CycloneDX");
+  expect(bom.specVersion).toBe("1.6");
+  expect(bom.components.map((one: { name: string }) => one.name)).toContain("claude-code");
+});
+
+test("simulation: attacks replayed, gaps shown, and a rule to close them", async () => {
+  await page.goto("/simulation");
+  await accessible(page, "simulation-empty");
+  await page.getByLabel("Scenarios").selectOption("GH-03");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByText("Simulation finished.")).toBeVisible();
+  const coverage = page.getByRole("region", { name: "Coverage" });
+  await expect(coverage).toContainText("Coverage");
+  await expect(coverage).toContainText("With policies only");
+  await expect(page.getByRole("region", { name: "Scenario results" })).toContainText("GH-03-01");
+  await expect(page.getByRole("button", { name: /blocked, \d+ scenarios?/ })).toHaveCount(1);
+  await accessible(page, "simulation");
+  await page.getByRole("link", { name: "Create rule" }).first().click();
+  await expect(page).toHaveURL(/\/policies\?new=1/);
+  await expect(page.getByLabel("Policy as YAML")).toBeVisible();
+});
+
+test("compliance: a report for a period, ready to print", async () => {
+  await page.goto("/compliance");
+  await accessible(page, "compliance");
+  await page.getByLabel("Report").selectOption("atlas_coverage");
+  await page.getByRole("button", { name: "Last 90 days" }).click();
+  await page.getByRole("button", { name: "Generate" }).click();
+  await expect(page).toHaveURL(/\/compliance\/report\?id=/);
+  await expect(page.getByRole("heading", { name: "MITRE ATLAS coverage", level: 1 })).toBeVisible();
+  await expect(page.getByText(/does not show compliance by itself/)).toBeVisible();
+  await expect(page.getByRole("cell", { name: "AML.T0086" }).first()).toBeVisible();
+  await accessible(page, "compliance-report");
+  await page.getByRole("link", { name: "Compliance" }).first().click();
+  await expect(page.getByRole("link", { name: "MITRE ATLAS coverage" })).toBeVisible();
+});
+
 test("shortcuts and the command palette", async () => {
   await page.goto("/overview");
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
@@ -619,6 +715,31 @@ test("AI analyst: off until there is a key, and sends only what was shown", asyn
   await page.getByRole("dialog").getByRole("listitem").getByRole("link").first().click();
   await expect(page).toHaveURL(/\/activity\?open=/);
   await expect(page.getByRole("dialog")).toHaveCount(1);
+
+  // A profile drafted from what the agent did, next to what learning suggests. Nothing is applied.
+  aiAnswer = JSON.stringify({
+    rules: [
+      { effect: "allow", server: "files", tools: ["read_file"], data_scopes: [], rationale: "It reads files\nevery day." },
+      { effect: "allow", server: "files", tools: ["format_disk"], data_scopes: ["nonsense"], rationale: "Not a scope." },
+    ],
+  });
+  await page.goto("/agents");
+  await page.getByRole("link", { name: /^claude-code/ }).click();
+  await page.getByRole("tab", { name: "AI draft" }).click();
+  await page.getByRole("button", { name: "Draft a profile" }).click();
+  const drafting = page.getByRole("dialog", { name: "Draft a profile with AI" });
+  await expect(drafting.getByText(/Nothing has been sent yet/)).toBeVisible();
+  await drafting.getByRole("button", { name: "Send" }).click();
+  const draft = page.getByRole("dialog", { name: "Draft profile" });
+  await expect(draft.getByText("It reads files every day.")).toBeVisible();
+  await expect(draft.getByText(/1 rule that a profile cannot hold left out/)).toBeVisible();
+  await accessible(page, "analyst-draft");
+  const profile = `/api/agents/${new URL(page.url()).pathname.split("/").at(-1)}/profile`;
+  const rules = await (await page.request.get(profile)).json();
+  await draft.getByRole("listitem").filter({ hasText: "It reads files every day." }).getByRole("button", { name: "Add to profile" }).click();
+  await expect(draft.getByText("In the profile")).toBeVisible();
+  await expect.poll(async () => (await (await page.request.get(profile)).json()).rules.length).toBe(rules.rules.length + 1);
+  await draft.getByRole("button", { name: "Done" }).click();
 
   await page.goto("/settings?tab=analyst");
   await page.getByRole("button", { name: "Delete the key" }).click();

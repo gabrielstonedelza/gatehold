@@ -27,6 +27,8 @@ from gatehold.store.cases import Cases
 from gatehold.store.database import open_database
 from gatehold.store.events import EventStore, summary
 from gatehold.store.exporters import Exporters
+from gatehold.store.governance import Reports, Simulations
+from gatehold.store.grants import Grants
 from gatehold.store.inventory import Inventory, NotFoundError
 from gatehold.store.live import Live
 from gatehold.store.models import (
@@ -69,6 +71,9 @@ class Store:
     options: Options
     register: Register
     switches: KillSwitches
+    grants: Grants
+    simulations: Simulations
+    reports: Reports
     caps: UsageCaps
     pins: Pins
     approvals: Approvals
@@ -103,12 +108,19 @@ class Store:
             live.publish([("switch", {})])
 
         switches = KillSwitches(database, write, switched)
+
+        def granted() -> None:
+            policies.invalidate()
+            live.publish([("grant", {})])
+
+        grants = Grants(database, write, granted)
+        policies.grants = grants
         caps = UsageCaps(database, write, policies.invalidate)
         policies.profiles, policies.options, policies.switches = profiles, options, switches
         policies.caps = caps
         inventory.on_new_agent = profiles.ensure
         engine = Engine(probing_denials=settings.probing_denials)
-        return cls(
+        store = cls(
             database=database,
             events=EventStore(settings.events_dir),
             inventory=inventory,
@@ -127,6 +139,9 @@ class Store:
             options=options,
             register=Register(database, write),
             switches=switches,
+            grants=grants,
+            simulations=Simulations(database, write),
+            reports=Reports(database, write),
             caps=caps,
             pins=Pins(database, write, engine),
             approvals=Approvals(
@@ -146,6 +161,8 @@ class Store:
             analyst=AnalystStore(database, write, vault),
             _write=write,
         )
+        store.approvals.grants = grants
+        return store
 
     def add(self, batch: EventBatch) -> None:
         """Store a batch and look for threats in it. If this fails halfway, the batch can be sent

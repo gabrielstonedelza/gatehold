@@ -49,6 +49,8 @@ class ProfileView(BaseModel):
     """Such a profile can only be changed in its file."""
     replayed: bool
     """Whether its rules were tried on recorded calls as they are now."""
+    template_id: str | None = None
+    """The template that its rules started from (addendum 01, A14)."""
     rules: list[Rule]
 
 
@@ -69,6 +71,7 @@ def _view(store: Store, agent_id: str) -> ProfileView:
         updated_at=row.updated_at,
         from_file=row.created_by == FROM_FILE,
         replayed=store.profiles.replayed(profile),
+        template_id=row.template_id,
         rules=profile.rules,
     )
 

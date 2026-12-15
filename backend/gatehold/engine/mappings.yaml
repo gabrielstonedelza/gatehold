@@ -76,3 +76,59 @@ classes:
     action: >-
       Look at what the agent read before it started trying. If it was steered by content from
       outside, stop the session and remove or avoid that source.
+
+# The risks of the OWASP list that detection classes map to, for the OWASP report (A13). Checked
+# with the classes above on 2026-12-12.
+owasp_llm:
+  "LLM01:2026": Prompt Injection
+  "LLM02:2026": Sensitive Information Disclosure
+  "LLM03:2026": Excessive Agency
+  "LLM04:2026": Supply Chain
+
+# What Gatehold records as evidence for controls of AI governance frameworks, for the compliance
+# reports (addendum 01, A13). Evidence names what the report fills in: inventory, register,
+# profiles, policies, approvals, grants, switches, caps, detections, blocks, cases, simulation,
+# audit.
+frameworks:
+  nist_ai_rmf:
+    name: NIST AI Risk Management Framework
+    # Checked on 2026-12-15 against the NIST AI RMF Playbook (airc.nist.gov/airmf-resources/
+    # playbook), which follows the AI RMF 1.0 core. NIST published a draft 2.0 on 2026-12-09 for
+    # comment; this stays on 1.0 until a final version replaces it.
+    version: AI RMF 1.0 (NIST AI 100-1)
+    controls:
+      - {id: GOVERN 1.4, group: Govern, title: Risk management is set out in transparent policies and procedures, evidence: [policies, profiles]}
+      - {id: GOVERN 1.5, group: Govern, title: Ongoing monitoring and periodic review of risk management, evidence: [register, simulation]}
+      - {id: GOVERN 1.6, group: Govern, title: Mechanisms are in place to inventory AI systems, evidence: [inventory, register]}
+      - {id: GOVERN 2.1, group: Govern, title: Roles, responsibilities and lines of communication are documented, evidence: [register]}
+      - {id: GOVERN 4.3, group: Govern, title: Practices enable AI testing, identification of incidents and information sharing, evidence: [simulation, detections, cases]}
+      - {id: GOVERN 6.1, group: Govern, title: Policies address AI risks of third-party entities, evidence: [inventory, policies]}
+      - {id: MAP 1.1, group: Map, title: Intended purpose and context of use are understood and documented, evidence: [register]}
+      - {id: MAP 3.5, group: Map, title: Processes for human oversight are defined and documented, evidence: [approvals, grants, switches]}
+      - {id: MAP 4.1, group: Map, title: Risks of AI components, including third-party ones, are mapped, evidence: [inventory]}
+      - {id: MEASURE 1.1, group: Measure, title: Approaches and metrics for AI risks are selected, evidence: [simulation, detections]}
+      - {id: MEASURE 2.4, group: Measure, title: Functionality and behavior of the AI system are monitored in production, evidence: [detections, blocks]}
+      - {id: MEASURE 2.7, group: Measure, title: AI system security and resilience are evaluated and documented, evidence: [simulation, blocks]}
+      - {id: MEASURE 3.1, group: Measure, title: Existing, unanticipated and emergent risks are tracked, evidence: [detections, cases]}
+      - {id: MANAGE 2.4, group: Manage, title: Mechanisms supersede, disengage or deactivate AI systems, evidence: [switches, policies]}
+      - {id: MANAGE 3.1, group: Manage, title: Risks from third-party resources are monitored and controlled, evidence: [inventory, blocks]}
+      - {id: MANAGE 4.1, group: Manage, title: Post-deployment monitoring plans are implemented, evidence: [detections, caps, audit]}
+      - {id: MANAGE 4.3, group: Manage, title: Incidents and errors are communicated, evidence: [cases, audit]}
+  iso_42001:
+    name: ISO/IEC 42001 Annex A
+    # Control numbers and titles checked on 2026-12-15 against one public listing only
+    # (isms.online); iso.org could not be read. Check them against the standard before release.
+    version: ISO/IEC 42001:2023
+    controls:
+      - {id: A.2.2, group: Policies related to AI, title: AI policy, evidence: [policies, profiles]}
+      - {id: A.3.2, group: Internal organization, title: AI roles and responsibilities, evidence: [register]}
+      - {id: A.3.3, group: Internal organization, title: Reporting of concerns, evidence: [cases]}
+      - {id: A.4.2, group: Resources for AI systems, title: Resource documentation, evidence: [inventory]}
+      - {id: A.4.4, group: Resources for AI systems, title: Tooling resources, evidence: [inventory]}
+      - {id: A.5.2, group: Assessing impacts of AI systems, title: AI system impact assessment process, evidence: [register, simulation]}
+      - {id: A.6.2.6, group: AI system life cycle, title: AI system operation and monitoring, evidence: [detections, blocks, caps]}
+      - {id: A.6.2.8, group: AI system life cycle, title: AI system recording of event logs, evidence: [audit, blocks]}
+      - {id: A.8.4, group: Information for interested parties, title: Communication of incidents, evidence: [cases]}
+      - {id: A.9.2, group: Use of AI systems, title: Processes for responsible use of AI systems, evidence: [profiles, approvals, grants]}
+      - {id: A.9.4, group: Use of AI systems, title: Intended use of the AI system, evidence: [register, profiles]}
+      - {id: A.10.3, group: Third-party and customer relationships, title: Suppliers, evidence: [inventory]}

@@ -13,6 +13,7 @@ from anyio import to_thread
 from sqlmodel import Session as DbSession
 
 from gatehold.analyst import evidence, question
+from gatehold.analyst import profile as profiles
 from gatehold.analyst.cited import RULES, Refs
 from gatehold.analyst.providers import ADDRESSES, PATHS, Answer, ProviderError, ask, build
 from gatehold.config import Settings
@@ -62,6 +63,8 @@ class Task(StrEnum):
     SUMMARIZE_CASE = "summarize_case"
     EXPLAIN_DETECTION = "explain_detection"
     ASK = "ask"
+    SUGGEST_PROFILE = "suggest_profile"
+    """A least-privilege profile for an agent, as a draft (addendum 01, A10)."""
 
 
 class OffError(Exception):
@@ -127,14 +130,20 @@ class Analyst:
             raise LockedError
         return settings
 
-    def prepare(self, task: Task, about: str, *, actor: str) -> Prepared:
-        """``about`` is the id of the case or detection, or the question."""
+    def prepare(self, task: Task, about: str, *, actor: str, days: int = 14) -> Prepared:
+        """``about`` is the id of the case, detection or agent, or the question. ``days`` is how
+        much of an agent's activity a profile is drafted from."""
         settings = self.settings()
         schema = None
         refs: Refs = {}
         if task is Task.ASK:
             target, system, schema = "question", question.SYSTEM, question.SCHEMA
             message = question.message(Redactor().text(about), now())
+        elif task is Task.SUGGEST_PROFILE:
+            data = profiles.evidence(self._store, about, days, content=settings.include_content)
+            target, system = f"agent:{about}", profiles.SYSTEM
+            schema = profiles.schema(data["data_scopes"])
+            message = to_json(data)
         else:
             data, refs, target = self._evidence(task, about, content=settings.include_content)
             system = _CASE if task is Task.SUMMARIZE_CASE else _DETECTION
@@ -150,7 +159,7 @@ class Analyst:
                 system=system,
                 message=message,
                 schema=schema,
-                effort="medium" if task is Task.SUMMARIZE_CASE else "low",
+                effort="low" if task in (Task.ASK, Task.EXPLAIN_DETECTION) else "medium",
             ),
             settings=settings,
             actor=actor,

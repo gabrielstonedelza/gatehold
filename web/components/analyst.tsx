@@ -138,7 +138,7 @@ function AnalystDialog({ task, about: given, title, onClose }: Omit<Props, "labe
 }
 
 /** The request of either provider, split into parts that can be read. Together they are all of it. */
-function Sent({ body }: { body: Record<string, unknown> }) {
+export function Sent({ body }: { body: Record<string, unknown> }) {
   const { system, messages, instructions, input, ...rest } = body;
   const data = typeof input === "string" ? input : (messages as { content: string }[])[0]?.content;
   return (

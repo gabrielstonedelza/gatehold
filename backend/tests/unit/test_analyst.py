@@ -500,3 +500,87 @@ def test_odd_requests(client: TestClient) -> None:
     refused = configure(client, key="two\nlines")
     assert refused.status_code == 422
     assert "two" not in refused.text
+
+
+# --- Profiles (addendum 01, A10)
+
+
+def test_a_profile_is_drafted_and_only_shown(client: TestClient, provider: HttpReceiver) -> None:
+    configure(client)
+    agent = Agent(client, "cursor", "github")
+    agent.list_tools(tool("get_issue"), tool("create_gist"), tool("delete_repo"))
+    agent.exchange("tools/call", {"name": "get_issue", "arguments": {"number": 7}}, {})
+    agent.exchange(
+        "tools/call", {"name": "create_gist", "arguments": {"content": "ghp_" + "a" * 36}}, {}
+    )
+    agent_id = agent.conversation.agent_id
+    before = client.get(f"/api/agents/{agent_id}/profile").json()
+
+    response = client.post(
+        "/api/analyst/preview",
+        json={"task": "suggest_profile", "about": agent_id, "days": 30},
+    )
+    assert response.status_code == 200, response.text
+    prepared = response.json()
+    data = json.loads(prepared["body"]["messages"][0]["content"])
+    assert data["days"] == 30 and data["agent"] == "cursor"
+    (github,) = data["servers"]
+    assert github["offered_tools"] == ["create_gist", "delete_repo", "get_issue"]
+    calls = {call["tool"]: call for call in github["calls"]}
+    assert calls["get_issue"]["argument_names"] == ["number"]
+    assert "ghp_" not in json.dumps(data)  # recorded redacted
+    assert data["learning_mode_suggestion"][0]["tools"] == ["create_gist", "get_issue"]
+    assert prepared["body"]["output_config"]["format"]["type"] == "json_schema"
+
+    drafted = {
+        "rules": [
+            {"effect": "allow", "server": "github", "tools": ["get_issue"], "data_scopes": [],
+             "rationale": "It reads issues.\nOften."},
+            {"effect": "require_approval", "server": "github", "tools": ["create_gist"],
+             "data_scopes": [], "rationale": "It sent a token out once."},
+            {"effect": "allow", "server": "github", "tools": [], "data_scopes": ["nonsense"],
+             "rationale": "Not valid"},
+            {"effect": "maybe", "server": "github", "tools": ["x"], "data_scopes": [],
+             "rationale": "Not valid"},
+        ]
+    }  # fmt: skip
+    provider.answer = lambda _: (200, claude(json.dumps(drafted)))
+    reply = send(client, prepared).json()
+    assert [d["rule"]["tools"] for d in reply["draft"]] == [["get_issue"], ["create_gist"]]
+    assert reply["draft"][0]["rationale"] == "It reads issues. Often."
+    assert reply["dropped"] == 2
+    assert reply["suggestion"][0]["tools"] == ["create_gist", "get_issue"]
+    # Nothing was applied.
+    assert client.get(f"/api/agents/{agent_id}/profile").json() == before
+    # A drafted rule can be added to the profile as it came.
+    assert all(None not in d["rule"].values() for d in reply["draft"])
+    assert all(None not in rule.values() for rule in reply["suggestion"])
+    added = client.put(
+        f"/api/agents/{agent_id}/profile",
+        json={"mode": before["mode"], "rules": [*before["rules"], reply["draft"][0]["rule"]]},
+    )
+    assert added.status_code == 200, added.text
+
+    provider.answer = lambda _: (200, claude("Here is a profile."))
+    again = client.post(
+        "/api/analyst/preview", json={"task": "suggest_profile", "about": agent_id}
+    ).json()
+    assert send(client, again).status_code == 502
+    assert (
+        client.post(
+            "/api/analyst/preview", json={"task": "suggest_profile", "about": "nobody"}
+        ).status_code
+        == 404
+    )
+    for days in (6, 31):
+        odd = {"task": "suggest_profile", "about": agent_id, "days": days}
+        assert client.post("/api/analyst/preview", json=odd).status_code == 422
+
+
+def test_without_content_only_argument_names_are_sent(client: TestClient) -> None:
+    configure(client, include_content=False)
+    agent = Agent(client, "cursor", "github")
+    agent.list_tools(tool("get_issue"))
+    agent.exchange("tools/call", {"name": "get_issue", "arguments": {"title": "Q3 layoffs"}}, {})
+    body = preview(client, "suggest_profile", agent.conversation.agent_id)["body"]
+    assert "layoffs" not in json.dumps(body) and "title" in json.dumps(body)

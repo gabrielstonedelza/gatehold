@@ -1,0 +1,68 @@
+# Profile templates (addendum 01, A14): a starting profile, recommended caps, and the calls that
+# wait for a person. Applying one makes a profile in learning mode: it blocks nothing until a
+# person has tried it on recorded calls and enforces it.
+#
+# Rules apply to every server ("*"), because servers are named differently everywhere; narrow them
+# in the editor. Strictest first: deny, then require_approval, then allow.
+
+coding-agent:
+  name: Coding agent
+  description: Reads and edits code, runs local tools, and works with issues. Publishing, merging and deleting wait for a person.
+  for: {clients: [claude-code, cursor], risk: [low, medium, high]}
+  rules:
+    - {effect: deny, tools: ["*send_email*", "*send_message*", "*create_gist*", "*paste*"]}
+    - {effect: deny, tools: ["*"], data_scopes: [secrets]}
+    - {effect: require_approval, tools: ["*push*", "*merge*", "*delete*", "*release*", "*deploy*"], approval_timeout_s: 300}
+    - {effect: allow, tools: ["read_*", "list_*", "search_*", "get_*", "write_file", "edit_file", "create_directory", "move_file", "git_*", "create_issue", "create_pull_request", "add_*comment*"]}
+  caps:
+    - {metric: calls, window_s: 60, limit: 120}
+    - {metric: bytes_out, window_s: 3600, limit: 20000000}
+
+support-agent:
+  name: Support agent
+  description: Reads tickets and customers, adds internal notes. Replies to customers wait for a person.
+  for: {clients: [custom, unknown], risk: [low, medium]}
+  rules:
+    - {effect: deny, tools: ["*delete*", "*refund*", "*export*"]}
+    - {effect: deny, tools: ["*"], data_scopes: [secrets, hr, finance]}
+    - {effect: require_approval, tools: ["*reply*", "*send*", "*close*", "*escalate*"], approval_timeout_s: 600}
+    - {effect: allow, tools: ["get_*", "search_*", "list_*", "read_*", "add_internal_note", "*internal_note*"]}
+  caps:
+    - {metric: calls, window_s: 60, limit: 60}
+    - {metric: distinct_tools, window_s: 3600, limit: 20}
+
+research-readonly:
+  name: Research, read only
+  description: Searches and reads. Nothing that writes, sends or deletes is allowed.
+  for: {clients: [custom, unknown, claude-code, cursor], risk: [critical]}
+  rules:
+    - {effect: deny, tools: ["*"], data_scopes: [secrets, hr, finance]}
+    - {effect: allow, tools: ["search_*", "read_*", "get_*", "list_*", "fetch", "fetch_*", "query_*"]}
+  caps:
+    - {metric: calls, window_s: 60, limit: 60}
+    - {metric: bytes_out, window_s: 3600, limit: 1000000}
+
+ops-agent-restricted:
+  name: Operations agent, restricted
+  description: Reads status, logs and metrics. Every change waits for a person; deleting is refused.
+  for: {clients: [custom, unknown], risk: [high]}
+  rules:
+    - {effect: deny, tools: ["*delete*", "*destroy*", "*drop*", "*terminate*", "*purge*"]}
+    - {effect: deny, tools: ["*"], data_scopes: [secrets]}
+    - {effect: require_approval, tools: ["*restart*", "*scale*", "*deploy*", "*update*", "*create*", "*apply*", "*run*", "*exec*"], approval_timeout_s: 300}
+    - {effect: allow, tools: ["get_*", "list_*", "describe_*", "read_*", "search_*", "query_*", "*logs*", "*metrics*", "*status*"]}
+  caps:
+    - {metric: calls, window_s: 60, limit: 60}
+
+data-analyst-readonly:
+  name: Data analyst, read only
+  description: Queries and reads data, without personnel or financial records. Exports wait for a person.
+  for: {clients: [custom, unknown], risk: [medium, high]}
+  rules:
+    - {effect: deny, tools: ["*insert*", "*update*", "*delete*", "*drop*", "*write*", "*send*"]}
+    - {effect: deny, tools: ["*"], data_scopes: [secrets, hr, finance]}
+    - {effect: require_approval, tools: ["*export*", "*download*", "*upload*"], approval_timeout_s: 600}
+    - {effect: allow, tools: ["query", "query_*", "read_*", "list_*", "describe_*", "get_*", "search_*"]}
+  caps:
+    - {metric: calls, window_s: 60, limit: 120}
+    - {metric: bytes_out, window_s: 3600, limit: 5000000}

@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { type FormEvent, useState } from "react";
 
 import { DecisionChip, ProfileModeChip, Tag } from "@/components/chips";
+import { Grants } from "@/components/grants";
 import { KillButton } from "@/components/kill";
 import { Card, Empty, Fact, Facts, Loaded, Page } from "@/components/layout";
 import { ProfileEditor } from "@/components/profile-editor";
@@ -52,6 +53,7 @@ function AgentView({ agent }: { agent: AgentRow }) {
         tabs={[
           { id: "profile", name: "Profile", content: <ProfileEditor agentId={agent.id} /> },
           { id: "activity", name: "Activity", content: <Activity agent={agent} /> },
+          { id: "grants", name: "Grants", content: <Grants agentId={agent.id} /> },
           { id: "register", name: "Register", content: <Register agentId={agent.id} /> },
           { id: "caps", name: "Caps", content: <Caps agent={agent} /> },
         ]}

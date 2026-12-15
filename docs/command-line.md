@@ -54,7 +54,25 @@ gatehold export detections --days 7 --format jsonl --output detections.jsonl
 
 `--format` is `jsonl` or `cef`. Without `--output`, the result is printed.
 
-`gatehold policy test` and `gatehold export` use the API token in `GATEHOLD_API_TOKEN`, or else the
+`gatehold export aibom` writes the [AI-BOM](compliance.md#ai-bom), with `--format cyclonedx` (the
+default) or `csv`.
+
+## gatehold simulate
+
+Replays known attacks against the rules in force now, and says how many would be stopped. Nothing
+reaches a server. See [Simulation](compliance.md#simulation).
+
+```bash
+gatehold simulate
+gatehold simulate --scenario GH-03 --agent claude-code
+```
+
+`--scenario` is `all` (the default), a detection class such as `GH-03`, or one scenario such as
+`GH-03-02`. `--agent` applies that agent's profile and grants; without it, only policies apply. `--json`
+prints the results as JSON. It exits with 1 when some scenario was not stopped, so it can fail a
+pipeline.
+
+`gatehold policy test`, `gatehold export` and `gatehold simulate` use the API token in `GATEHOLD_API_TOKEN`, or else the
 administrator token of the computer they run on.
 
 ## gatehold kill

@@ -13,9 +13,11 @@ from sqlalchemy import Engine
 from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
-from gatehold.control import ApprovalDecision, RequestState, SwitchScope
+from gatehold.control import ApprovalDecision, Effect, RequestState, SwitchScope
 from gatehold.events import Asked, EventBatch
+from gatehold.policy.profile import Rule
 from gatehold.store import audit
+from gatehold.store.grants import Grants
 from gatehold.store.inventory import Inventory, NotFoundError
 from gatehold.store.live import Live
 from gatehold.store.models import Agent, ApprovalRequest, McpServer, now
@@ -53,6 +55,8 @@ class Approvals:
         self._live = live
         self._timeout_s = timeout_s
         self._changed = changed
+        self.grants: Grants | None = None
+        """Where "approve for an hour" makes a grant."""
         self._states: dict[str, RequestState] = {}
         """Of pending requests, and of those decided while this process ran. Waiting reads this
         many times a second, so it must not need the database. Only this process changes them."""
@@ -185,7 +189,15 @@ class Approvals:
                 raise NotFoundError("approval request")
             if request.state is not RequestState.PENDING:
                 raise DecidedError(request.state.value)
-            approved = decision in (ApprovalDecision.APPROVE_ONCE, ApprovalDecision.APPROVE_SESSION)
+            approved = decision in (
+                ApprovalDecision.APPROVE_ONCE,
+                ApprovalDecision.APPROVE_SESSION,
+                ApprovalDecision.APPROVE_HOUR,
+            )
+            if decision is ApprovalDecision.APPROVE_HOUR and self.grants is None:
+                raise NotFoundError("grants")
+            server = db.get(McpServer, request.server_id)
+            server_name = server.name if server else None
             request.state = RequestState.APPROVED if approved else RequestState.DENIED
             request.for_session = decision is ApprovalDecision.APPROVE_SESSION
             request.decided_by, request.decided_at = actor, now()
@@ -200,6 +212,19 @@ class Approvals:
                 tool=request.tool_name,
             )
             decided = _detached(db, request)
+        if decision is ApprovalDecision.APPROVE_HOUR and self.grants is not None:
+            # By id when the name would be read as a pattern.
+            name = server_name if server_name and not set("*?[]") & set(server_name) else None
+            self.grants.create(
+                decided.agent_id,
+                Rule(
+                    effect=Effect.ALLOW, server=name or decided.server_id, tools=[decided.tool_name]
+                ),
+                timedelta(hours=1),
+                f"Approved for an hour from approval request {decided.id}: {decided.reason}",
+                actor=actor,
+                approval_request_id=decided.id,
+            )
         if decision is ApprovalDecision.DENY_AND_KILL:
             self._switches.engage(
                 SwitchScope.SESSION,

@@ -88,6 +88,8 @@ class Ruling:
     profile_decision: str | None = None
     """What the agent's profile says, whether or not that was enforced."""
     matched_rule_id: str | None = None
+    grant_id: str | None = None
+    """The temporary grant that allowed the call, which the profile alone would not."""
     tags: tuple[str, ...] = ()
     """What the steps before the policies noticed, such as a tool that waits for approval."""
     approval: ApprovalNeed | None = None
