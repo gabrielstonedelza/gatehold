@@ -6,7 +6,7 @@ import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 
-import { ADMIN_TOKEN, API, BACKEND, CONSOLE, DIRECTORY, ENVIRONMENT, OUTSIDE, PASSWORD } from "./settings";
+import { ADMIN_TOKEN, API, BACKEND, CONSOLE, DIRECTORY, ENVIRONMENT, OUTSIDE, PASSWORD, totp } from "./settings";
 
 test.describe.configure({ mode: "serial" });
 
@@ -103,16 +103,27 @@ test("first run: from an empty server to the first call", async () => {
   await expect(page).toHaveURL(/\/setup$/);
   await accessible(page, "setup");
 
-  await page.getByLabel("Administrator token").fill("wrong");
+  await page.getByLabel("Setup token").fill("wrong");
   await page.getByLabel("Email").fill(ADMIN);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Create administrator" }).click();
-  await expect(page.getByText("This is not the administrator token.")).toBeVisible();
-  await page.getByLabel("Administrator token").fill(ADMIN_TOKEN);
+  await expect(page.getByText(/This setup link is not valid/)).toBeVisible();
+
+  // The link that the server prints when it starts, made again as an operator would.
+  const link = await page.request.post(`${API}/api/auth/setup-token`, { headers: { Authorization: `Bearer ${ADMIN_TOKEN}` } });
+  await page.goto((await link.json()).url);
+  await expect(page.getByLabel("Setup token")).toHaveValue(/.+/);
+  await page.getByLabel("Email").fill(ADMIN);
+  await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Create administrator" }).click();
 
+  await expect(page.getByText("A password alone is not enough for Gatehold.")).toBeVisible();
+  await accessible(page, "setup-second-factor");
   await page.getByLabel("Name").fill("Test key");
   await page.getByRole("button", { name: "Add passkey" }).click();
+  await expect(page.getByRole("list", { name: "Recovery codes" }).getByRole("listitem")).toHaveCount(10);
+  await accessible(page, "recovery-codes");
+  await page.getByRole("button", { name: "I saved them" }).click();
 
   await page.getByRole("radio", { name: /Enforce/ }).check();
   await accessible(page, "setup-mode");
@@ -502,6 +513,15 @@ test("people: an invited analyst sees only what the role allows", async ({ brows
   await phone.goto(link);
   await phone.getByLabel("New password").fill(PASSWORD);
   await phone.getByRole("button", { name: "Set password and log in" }).click();
+
+  // A password alone does not open the console.
+  await expect(phone.getByRole("heading", { name: "Add a second way to log in" })).toBeVisible();
+  await accessible(phone, "phone-second-factor");
+  await phone.getByRole("button", { name: "Set up an authenticator app" }).click();
+  const secret = (await phone.getByLabel("Key").textContent()) ?? "";
+  await phone.getByLabel("Code from the app").fill(totp(secret));
+  await phone.getByRole("button", { name: "Confirm" }).click();
+  await phone.getByRole("button", { name: "I saved them" }).click();
   await expect(phone.getByRole("heading", { name: "Overview" })).toBeVisible();
   for (const path of ["/overview", "/activity", "/detections", "/cases", "/inventory", "/policies", "/integrations", "/settings", "/settings?tab=analyst"]) {
     await phone.goto(path);

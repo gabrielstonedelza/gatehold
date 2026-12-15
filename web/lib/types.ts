@@ -20,7 +20,29 @@ export const CASE_STATUSES = [
 export type CaseStatus = (typeof CASE_STATUSES)[number];
 
 export type AuthState = { setup_needed: boolean; passkeys_possible: boolean };
-export type Me = { id: string | null; email: string | null; role: Role; has_password: boolean };
+export type Me = {
+  id: string | null;
+  email: string | null;
+  role: Role;
+  has_password: boolean;
+  second_factor: boolean;
+  totp: boolean;
+  stepped_up_until: string | null;
+  recovery_codes_left: number;
+};
+export type TokenScope = "read" | "write" | "admin";
+export type ApiToken = { id: string; name: string; scopes: TokenScope[]; created_at: string; expires_at: string | null; last_used_at: string | null };
+export type Enrollment = {
+  id: string;
+  agent_name: string;
+  agent_id: string | null;
+  created_by: string;
+  created_at: string;
+  expires_at: string | null;
+  used_at: string | null;
+  revoked_at: string | null;
+};
+export type EnrollmentList = { unenrolled_clients: "allow" | "tag" | "block"; tokens: Enrollment[] };
 export type Passkey = { id: string; name: string; created_at: string; used_at: string | null };
 export type User = {
   id: string;
@@ -29,6 +51,7 @@ export type User = {
   active: boolean;
   created_at: string;
   invite_expires: string | null;
+  locked_until?: string | null;
 };
 export type Invited = { user: User; invite_code: string };
 
@@ -39,6 +62,7 @@ export type Agent = {
   host: string;
   first_seen: string;
   last_seen: string;
+  enrolled?: boolean | null;
 };
 export type Server = {
   id: string;
@@ -216,6 +240,10 @@ export type ServerSettings = {
   policy_on_failure: string;
   console_url: string;
   remote_servers: string[];
+  session_idle_minutes: number;
+  session_longest_hours: number;
+  step_up_minutes: number;
+  unenrolled_clients: "allow" | "tag" | "block";
 };
 export type AuditEntry = {
   id: number;

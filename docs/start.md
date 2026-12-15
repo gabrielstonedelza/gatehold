@@ -19,13 +19,15 @@ credentials that you store later. Keep `.env` private.
 
 ## 2. Create your account
 
-Print the administrator token:
+When it starts, Gatehold prints a setup link in its log. Find it with:
 
 ```bash
-docker compose exec gatehold cat /data/admin.token
+docker compose logs gatehold | grep setup_needed
 ```
 
-Open <http://localhost:7471>, enter the token, and follow the steps.
+Open the link within 30 minutes and follow the steps. It works once. For a new one, run
+`docker compose exec gatehold gatehold setup-url`. You add a passkey or an authenticator app, and keep the
+recovery codes that it shows.
 
 ## 3. Install the command
 

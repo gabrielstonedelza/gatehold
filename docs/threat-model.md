@@ -67,8 +67,10 @@ Checked against the code of version 0.1.0.
 |---|---|---|
 | Reaching the server from elsewhere | It listens on `127.0.0.1`. On any other address it uses TLS, with a certificate that it makes for itself if it has none | `GATEHOLD_ALLOW_INSECURE_BIND` switches that off |
 | Using the MCP address `/mcp/NAME` | Websites are refused by their `Origin`. The remote server still asks for the agent's credentials | **The address has no login of its own.** Anyone who can reach it can use a remote server that asks for no credentials, and can add made-up activity. Let only your agents reach it |
-| Guessing passwords | Argon2id, 10 tries per 15 minutes and account, and passkeys | Anyone can use up the tries of an account whose address they know. Passkeys still work then |
-| Other websites acting for someone who is logged in | `SameSite=Strict` cookies, a required header, and checked `Host` and `Origin` | |
+| Guessing passwords | Argon2id, a second factor for every password, locks that double after 5 wrong tries, and 20 tries per 15 minutes from one address. All in the audit log | Anyone can lock an account whose address they know. Passkeys still work then |
+| A computer left unlocked | Logins end after 30 minutes without use. Changes to people, tokens, exporters, the AI key and enforced policies need a passkey or code from the last 5 minutes | Whoever sits there can still read for a while |
+| An agent claiming to be another | Optional enrollment tokens decide an agent's name, and the HTTP proxy can refuse agents without one | Off by default |
+| Other websites acting for someone who is logged in | `SameSite=Strict` cookies, a required header, and checked `Host` and `Origin`. Websites cannot send the header, so this stands in for CSRF tokens, as OWASP accepts | |
 | Clickjacking and injected scripts | No framing, and scripts only with a nonce | |
 | Doing more than one's role allows | Checked on the server for every request, and tested for every address and role | |
 
@@ -103,7 +105,7 @@ Checked against the code of version 0.1.0.
 
 1. Keep both ports on loopback, or let only your agents and people reach them.
 2. For a team, use a certificate that your computers trust. See [For a team](team.md).
-3. Log in with passkeys. Keep the administrator token for emergencies.
+3. Log in with passkeys. Keep the administrator token and your recovery codes for emergencies.
 4. Set `GATEHOLD_ENCRYPTION_KEY` to a random value, and keep a copy apart from backups of the data.
 5. Encrypt the disk, and choose how long messages are kept with `GATEHOLD_RETENTION_DAYS`.
 6. Send the server's log to another computer.

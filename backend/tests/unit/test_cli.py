@@ -39,3 +39,34 @@ def test_status_fails_when_nothing_is_listening(monkeypatch: pytest.MonkeyPatch)
         result = runner.invoke(app, ["status"])
     assert result.exit_code == 1
     assert "not reachable" in result.output
+
+
+def test_admin_reset_lets_someone_back_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from gatehold.config import Settings
+    from gatehold.store.store import Store
+
+    monkeypatch.setenv("GATEHOLD_DATA_DIR", str(tmp_path / "data"))
+    store = Store.open(Settings())
+    store.accounts.set_up("ama@example.com", "a long enough password")
+    store.close()
+    missing = runner.invoke(app, ["admin", "reset", "--email", "kofi@example.com"])
+    assert missing.exit_code == 1 and "no account" in missing.output
+    result = runner.invoke(app, ["admin", "reset", "--email", "Ama@example.com"])
+    assert result.exit_code == 0, result.output
+    link = result.output.strip().splitlines()[-1]
+    assert link.startswith("http://localhost:7471/invite#")
+    store = Store.open(Settings())
+    try:
+        user = store.accounts.accept(link.partition("#")[2], "another long password")
+        assert user is not None and user.email == "ama@example.com"
+    finally:
+        store.close()
+
+
+def test_setup_url_needs_a_server(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("GATEHOLD_DATA_DIR", str(tmp_path / "data"))
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        monkeypatch.setenv("GATEHOLD_PORT", str(probe.getsockname()[1]))
+        result = runner.invoke(app, ["setup-url"])
+    assert result.exit_code == 1 and "not reachable" in result.output

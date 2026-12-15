@@ -10,7 +10,7 @@ from gatehold.analyst import question
 from gatehold.analyst.analyst import Analyst as Service
 from gatehold.analyst.analyst import GoneError, OffError, Task
 from gatehold.analyst.providers import ADDRESSES, ProviderError
-from gatehold.api.auth import Admin, Analyst, Viewer
+from gatehold.api.auth import Admin, Analyst, StepUp, Viewer
 from gatehold.exporters.model import Secret
 from gatehold.local import LOCKED
 from gatehold.store.analyst import AnalystPlan
@@ -113,7 +113,7 @@ def get_analyst(_: Viewer, request: Request) -> AnalystView:
     return _view(request)
 
 
-@router.put("")
+@router.put("", dependencies=[StepUp])
 def configure_analyst(change: AnalystChange, principal: Admin, request: Request) -> AnalystView:
     store: Store = request.app.state.store
     analyst: Service = request.app.state.analyst
@@ -135,7 +135,7 @@ def configure_analyst(change: AnalystChange, principal: Admin, request: Request)
     return _view(request)
 
 
-@router.delete("")
+@router.delete("", dependencies=[StepUp])
 def remove_analyst(principal: Admin, request: Request) -> AnalystView:
     """Delete the key and the settings."""
     store: Store = request.app.state.store

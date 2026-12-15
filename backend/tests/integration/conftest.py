@@ -61,6 +61,7 @@ def live_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
     """Settings that a ``gatehold wrap`` subprocess picks up as well."""
     monkeypatch.setenv("GATEHOLD_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("GATEHOLD_PORT", str(free_port()))
+    monkeypatch.setenv("GATEHOLD_ENCRYPTION_KEY", "only-for-these-tests-" * 2)
     return Settings()
 
 

@@ -177,7 +177,8 @@ def wrap(settings: Settings, command: Sequence[str], name: str | None = None) ->
     )
 
     # The server has no business with the token that lets a process submit events.
-    environment = {k: v for k, v in os.environ.items() if k != "GATEHOLD_INGEST_TOKEN"}
+    secret = ("GATEHOLD_INGEST_TOKEN", "GATEHOLD_ENROLLMENT_TOKEN", "GATEHOLD_API_TOKEN")
+    environment = {k: v for k, v in os.environ.items() if k not in secret}
     recording = _start_recorder(settings)
     recorder = recording[0] if recording else None
     guard = Guard(_policies(settings, conversation.server_id), settings.policy_on_failure)

@@ -115,15 +115,22 @@ class Conversation:
     listed: dict[str, str] = field(default_factory=dict)
     """The tools that the server has offered here, with the hashes of their definitions."""
     parent: "Conversation | None" = None
+    enrolled_as: tuple[str, str] | None = None
+    """The agent's id and name from its enrollment token, which win over what it says."""
+    enrolled: bool | None = None
     _pending: OrderedDict[tuple[bool, str], _Pending] = field(default_factory=OrderedDict)
 
     @property
     def agent_name(self) -> str:
+        if self.enrolled_as:
+            return self.enrolled_as[1]
         known = self.client_name or (self.parent and self.parent.client_name)
         return known or self.fallback_name
 
     @property
     def agent_id(self) -> str:
+        if self.enrolled_as:
+            return self.enrolled_as[0]
         return make_id(self.agent_name, self.host)
 
     @property
@@ -139,6 +146,7 @@ class Conversation:
             target=self.target,
             client=self.client,
             ended_at=self.ended_at,
+            enrolled=self.enrolled,
         )
 
     def exchange(self) -> "Conversation":

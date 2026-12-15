@@ -54,6 +54,8 @@ class AgentView(_View):
     host: str
     first_seen: datetime
     last_seen: datetime
+    enrolled: bool | None = None
+    """Whether it came with an enrollment token. Unknown when nothing asks for one."""
 
 
 class ServerView(_View):

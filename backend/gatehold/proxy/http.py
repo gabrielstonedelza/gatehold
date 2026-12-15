@@ -11,6 +11,7 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from http.cookiejar import CookieJar, DefaultCookiePolicy
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 import httpx2
@@ -21,12 +22,16 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from gatehold.api.body import read_body
 from gatehold.config import Settings, is_loopback
+from gatehold.control import ENROLLMENT_HEADER
 from gatehold.engine.analyze import Analyzer
 from gatehold.events import Transport, new_id
 from gatehold.policy.guard import PASS, Guard
 from gatehold.proxy.conversation import Conversation, make_id
 from gatehold.proxy.recorder import Recorder
 from gatehold.proxy.redact import Redactor
+
+if TYPE_CHECKING:
+    from gatehold.store.tokens import Enrolled
 
 router = APIRouter()
 log = structlog.get_logger(__name__)
@@ -82,10 +87,22 @@ class Conversations:
         self._entries: OrderedDict[tuple[str, ...], _Entry] = OrderedDict()
 
     def find(
-        self, name: str, url: str, client: str, user_agent: str, session: str | None
+        self,
+        name: str,
+        url: str,
+        client: str,
+        user_agent: str,
+        session: str | None,
+        enrolled: "Enrolled | None" = None,
+        tag: bool = False,
     ) -> Conversation:
         server_id = make_id(name, url)
-        key = (server_id, "session", session) if session else (server_id, client, user_agent)
+        who = enrolled.agent_id if enrolled else ""
+        key = (
+            (server_id, "session", session, who)
+            if session
+            else (server_id, client, user_agent, who)
+        )
         now = time.monotonic()
         entry = self._entries.pop(key, None)
         if entry is None or (not session and now - entry.last_used > IDLE_SECONDS):
@@ -100,6 +117,8 @@ class Conversations:
                 analyzer=self._analyzer,
                 fallback_name=user_agent.split("/")[0].split(" ")[0] or "unknown",
                 session_id=hashed if session else new_id(),
+                enrolled_as=(enrolled.agent_id, enrolled.agent_name) if enrolled else None,
+                enrolled=True if enrolled else (False if tag else None),
             )
             entry = _Entry(conversation, now)
         entry.last_used = now
@@ -166,6 +185,13 @@ def _forwardable(headers: httpx2.Headers, *also_drop: str) -> list[tuple[bytes, 
     return [(k.lower(), v) for k, v in headers.raw if k.decode("latin-1").lower() not in drop]
 
 
+def _refuse(message: str) -> JSONResponse:
+    return JSONResponse(
+        {"jsonrpc": "2.0", "id": None, "error": {"code": -32001, "message": message}},
+        status_code=status.HTTP_401_UNAUTHORIZED,
+    )
+
+
 def _check_origin(request: Request, settings: Settings) -> None:
     """Only browsers send ``Origin``. Keeps websites from reaching servers through Gatehold."""
     origin = request.headers.get("origin")
@@ -190,6 +216,18 @@ async def proxy(name: str, request: Request) -> Response:
         url = url.copy_merge_params(str(request.query_params))
     # Without user information and query, which may hold credentials.
     public_url = Redactor().text(f"{url.scheme}://{url.netloc.decode()}{url.path}")
+    enrolled = None
+    if (given := request.headers.get(ENROLLMENT_HEADER)) is not None:
+        enrolled = state.store.enrollment.find(given.strip())
+        if enrolled is None:
+            return _refuse("Gatehold did not accept this enrollment token.")
+        if not state.store.enrollment.was_used(enrolled):
+            await to_thread.run_sync(state.store.enrollment.used, enrolled)
+    elif settings.unenrolled_clients == "block":
+        return _refuse(
+            "Gatehold lets only enrolled agents through. Ask an administrator for an enrollment "
+            f"token, and send it in the header {ENROLLMENT_HEADER}."
+        )
     body = await read_body(request, MAX_REQUEST_BYTES)
 
     def find(session: str | None) -> Conversation:
@@ -199,11 +237,17 @@ async def proxy(name: str, request: Request) -> Response:
             request.client.host if request.client else "unknown",
             request.headers.get("user-agent", ""),
             session,
+            enrolled,
+            tag=settings.unenrolled_clients == "tag",
         )
 
     session = request.headers.get("mcp-session-id")
     headers = _forwardable(
-        httpx2.Headers(request.headers.raw), "host", "content-length", "accept-encoding"
+        httpx2.Headers(request.headers.raw),
+        "host",
+        "content-length",
+        "accept-encoding",
+        ENROLLMENT_HEADER,
     )
     # A compressed response could not be read on its way through.
     headers.append((b"accept-encoding", b"identity"))

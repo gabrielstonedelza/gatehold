@@ -39,6 +39,7 @@ from gatehold.store.models import (
 )
 from gatehold.store.outbox import Outbox
 from gatehold.store.store import Store
+from gatehold.store.tokens import ApiTokens, EnrollmentTokens
 from gatehold.store.vault import Vault
 from gatehold.store.writer import Writer
 
@@ -152,7 +153,9 @@ class _Run:
             inventory=Inventory(write),
             engine=self.engine,
             policies=Policies(database, write, None),
-            accounts=Accounts(database, write),
+            accounts=Accounts(database, write, vault),
+            api_tokens=ApiTokens(database, write),
+            enrollment=EnrollmentTokens(database, write),
             cases=Cases(write),
             live=live,
             outbox=outbox,

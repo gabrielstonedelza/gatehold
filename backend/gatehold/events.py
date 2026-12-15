@@ -147,6 +147,8 @@ class SessionInfo(BaseModel):
     client: str | None = None
     """Tells apart several running copies of the same agent, where that is possible."""
     ended_at: AwareDatetime | None = None
+    enrolled: bool | None = None
+    """Set by the server: whether the agent came with an enrollment token."""
 
 
 class ToolDefinition(BaseModel):

@@ -11,7 +11,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 from sqlmodel import Session as DbSession
 from sqlmodel import select
 
-from gatehold.api.auth import Admin, Analyst
+from gatehold.api.auth import Admin, Analyst, StepUp
 from gatehold.events import Severity
 from gatehold.exporters.dispatcher import Dispatcher, link
 from gatehold.exporters.formats import cef, to_json
@@ -174,7 +174,7 @@ def _get(exporter_id: str, _: Admin, exporters: Stored) -> Exporter:
         _refuse(error)
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
+@router.post("", status_code=status.HTTP_201_CREATED, dependencies=[StepUp])
 async def create_exporter(
     exporter_id: Annotated[str, Depends(_create)], request: Request
 ) -> ExporterView:
@@ -182,7 +182,7 @@ async def create_exporter(
     return await to_thread.run_sync(_one, request, exporter_id)
 
 
-@router.put("/{exporter_id}")
+@router.put("/{exporter_id}", dependencies=[StepUp])
 async def update_exporter(
     changed: Annotated[str, Depends(_update)], request: Request
 ) -> ExporterView:
@@ -191,7 +191,7 @@ async def update_exporter(
     return await to_thread.run_sync(_one, request, changed)
 
 
-@router.delete("/{exporter_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{exporter_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[StepUp])
 async def delete_exporter(deleted: Annotated[str, Depends(_delete)], request: Request) -> None:
     await _reload(request, deleted)
 

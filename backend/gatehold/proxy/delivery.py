@@ -12,6 +12,7 @@ import httpx2
 import structlog
 
 from gatehold.config import Settings
+from gatehold.control import ENROLLMENT_HEADER
 from gatehold.events import EventBatch
 
 log = structlog.get_logger(__name__)
@@ -63,6 +64,11 @@ class Delivery:
             headers={
                 "Authorization": f"Bearer {settings.load_ingest_token()}",
                 "Content-Type": "application/json",
+                **(
+                    {ENROLLMENT_HEADER: settings.enrollment_token.get_secret_value()}
+                    if settings.enrollment_token
+                    else {}
+                ),
             },
         )
         self._problem: str | None = None

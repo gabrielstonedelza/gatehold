@@ -180,7 +180,7 @@ def policy_test(
     settings = _load_settings()
     try:
         content = file.read_bytes() if file else b""
-        token = settings.load_admin_token()
+        token = settings.load_cli_token()
     except OSError as error:
         raise _fail(f"Cannot read {error.filename}: {error.strerror}") from None
     query: dict[str, str | int] = {"session_id": replay} if replay else {"days": days}
@@ -195,7 +195,7 @@ def policy_test(
     except httpx2.HTTPError as error:
         raise _fail(f"Gatehold is not reachable at {settings.local_url}: {error}") from None
     if response.status_code == 401:
-        raise _fail("The server does not accept the admin token. Set GATEHOLD_ADMIN_TOKEN.")
+        raise _fail("The server does not accept the token. Set GATEHOLD_API_TOKEN.")
     try:
         result = response.json()
         if not response.is_success:
@@ -256,7 +256,7 @@ def export(
     since = datetime.now(UTC) - timedelta(days=days)
     query = {"what": what.value, "since": since.isoformat(), "format": format.value}
     try:
-        token = settings.load_admin_token()
+        token = settings.load_cli_token()
     except OSError as error:
         raise _fail(f"Cannot read {error.filename}: {error.strerror}") from None
     try:
@@ -280,7 +280,7 @@ def export(
             ) as response,
         ):
             if response.status_code == 401:
-                raise _fail("The server does not accept the admin token. Set GATEHOLD_ADMIN_TOKEN.")
+                raise _fail("The server does not accept the token. Set GATEHOLD_API_TOKEN.")
             if not response.is_success:
                 raise _fail(f"The server answered HTTP {response.status_code}.")
             for chunk in response.iter_bytes():
@@ -288,3 +288,57 @@ def export(
             file.flush()
     except httpx2.HTTPError as error:
         raise _fail(f"The export is not complete: {error}") from None
+
+
+@app.command("setup-url")
+def setup_url() -> None:
+    """Print a new link for setting up Gatehold, if nobody has yet. Valid for 30 minutes."""
+    import httpx2
+
+    settings = _load_settings()
+    try:
+        token = settings.load_admin_token()
+    except OSError as error:
+        raise _fail(f"Cannot read {error.filename}: {error.strerror}") from None
+    try:
+        with httpx2.Client(verify=settings.ssl_context(), trust_env=False, timeout=10) as client:
+            response = client.post(
+                f"{settings.local_url}/api/auth/setup-token",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+    except httpx2.HTTPError as error:
+        raise _fail(f"Gatehold is not reachable at {settings.local_url}: {error}") from None
+    if response.status_code == 409:
+        raise _fail("Gatehold is already set up. Log in, or use 'gatehold admin reset'.")
+    if not response.is_success:
+        raise _fail(f"The server answered HTTP {response.status_code}.")
+    typer.echo(response.json()["url"])
+
+
+admin = typer.Typer(help="Recovery, on the server's own computer.", no_args_is_help=True)
+app.add_typer(admin, name="admin")
+
+
+@admin.command()
+def reset(
+    email: Annotated[str, typer.Option(help="The account to reset.")],
+) -> None:
+    """Let someone back in who cannot log in: unlocks and switches on the account, and prints a
+    new invitation link. Using it replaces the account's password and second factors.
+
+    Works on the data directory directly, so only on the server's computer.
+    """
+    from gatehold.store.inventory import NotFoundError
+    from gatehold.store.store import Store
+
+    settings = _load_settings()
+    configure_logging(settings)
+    store = Store.open(settings)
+    try:
+        user, code = store.accounts.reset(email, actor="gatehold admin reset")
+    except NotFoundError:
+        raise _fail(f"There is no account for {email}.") from None
+    finally:
+        store.close()
+    typer.echo(f"Open this link within 24 hours to log in again as {user.email}:")
+    typer.echo(f"{settings.console_origin}/invite#{code}")

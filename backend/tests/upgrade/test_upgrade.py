@@ -93,3 +93,15 @@ def test_reopening_after_the_upgrade_changes_nothing(settings: Settings, upgrade
     upgraded.close()
     with DbSession(Store.open(settings).database) as db:
         assert db.exec(select(func.count()).select_from(ToolApproval)).one() == before
+
+
+def test_people_keep_their_accounts(upgraded: Store) -> None:
+    """They log in as before, then add a second factor: a password alone opens nothing else."""
+    users = upgraded.accounts.everyone()
+    assert len(users) == 3
+    for user in users:
+        assert user.active and user.failures == 0 and user.locked_until is None
+        assert not upgraded.accounts.has_second_factor(user)
+    # The administrator set a password; the others were invited and have not yet.
+    assert [bool(user.password_hash) for user in users] == [True, False, False]
+    assert upgraded.accounts.exist()

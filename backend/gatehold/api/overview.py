@@ -90,6 +90,10 @@ class SettingsView(BaseModel):
     policy_on_failure: str
     console_url: str
     remote_servers: list[str]
+    session_idle_minutes: int
+    session_longest_hours: int
+    step_up_minutes: int
+    unenrolled_clients: str
 
 
 @router.get("/overview")
@@ -242,4 +246,8 @@ def get_settings(_: Admin, request: Request) -> SettingsView:
         policy_on_failure=settings.policy_on_failure,
         console_url=settings.console_origin,
         remote_servers=sorted(settings.servers),
+        session_idle_minutes=settings.session_idle_minutes,
+        session_longest_hours=settings.session_longest_hours,
+        step_up_minutes=settings.step_up_minutes,
+        unenrolled_clients=settings.unenrolled_clients,
     )

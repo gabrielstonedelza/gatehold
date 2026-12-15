@@ -39,7 +39,7 @@ Nobody can take it off from the console.
 | Calls and answers of your agents, without the secrets that Gatehold recognizes | 30 days. Change it with `GATEHOLD_RETENTION_DAYS` |
 | Names of agents, servers and tools, and the name or network address of the computer that an agent runs on | Until you delete the data |
 | Detections, with the text that gave rise to them, cases and notes | Until you delete the data |
-| Accounts: email address, role, and a password hash or the public part of a passkey | Until you delete the data |
+| Accounts: email address, role, a password hash, the public part of passkeys, the encrypted key of an authenticator app, and hashes of recovery codes and API tokens | Until you delete the data |
 | The audit log: who logged in and what they changed | Until you delete the data |
 
 Your browser keeps a login cookie, and display settings such as the width of the menu.

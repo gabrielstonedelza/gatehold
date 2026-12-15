@@ -93,7 +93,12 @@ class Settings(BaseSettings):
     ingest_token: SecretStr | None = None
     """Shared by the server and ``gatehold wrap``. Created in the data directory when unset."""
     admin_token: SecretStr | None = None
-    """Gives full access to the API. Created in the data directory when unset."""
+    """Gives full access to the API. Created in the data directory when unset. For recovery on
+    the server's own computer: scripts and the command line elsewhere use ``api_token``."""
+    api_token: SecretStr | None = None
+    """For the command line: a token made in the console under Settings, Security."""
+    enrollment_token: SecretStr | None = None
+    """For ``gatehold wrap``: identifies the agent that runs it."""
 
     local_only: bool = True
     """Refuse to send what was recorded to another computer: exporters and the AI analyst only
@@ -112,6 +117,14 @@ class Settings(BaseSettings):
     console_url: AnyHttpUrl = AnyHttpUrl("http://localhost:7471")
     """Where people open the console. Passkeys only work at exactly this address."""
 
+    session_idle_minutes: int = Field(default=30, ge=5, le=24 * 60)
+    """A login ends after this long without use."""
+    session_longest_hours: int = Field(default=12, ge=1, le=24 * 30)
+    """And after this long at the latest."""
+    step_up_minutes: int = Field(default=5, ge=1, le=60)
+    """How long proving one's identity again counts, for changes that need it."""
+    unenrolled_clients: Literal["allow", "tag", "block"] = "allow"
+    """What happens to agents without an enrollment token: nothing, marked, or refused."""
     log_level: Literal["debug", "info", "warning", "error"] = "info"
     log_format: Literal["console", "json"] = "console"
 
@@ -141,7 +154,13 @@ class Settings(BaseSettings):
             self.tls_cert = self.data_dir / "tls" / "server.crt"
             self.tls_key = self.data_dir / "tls" / "server.key"
         # Docker Compose passes on an unset variable as an empty one.
-        for name in ("ingest_token", "admin_token", "encryption_key"):
+        for name in (
+            "ingest_token",
+            "admin_token",
+            "api_token",
+            "enrollment_token",
+            "encryption_key",
+        ):
             token: SecretStr | None = getattr(self, name)
             if token is not None and not token.get_secret_value():
                 setattr(self, name, None)
@@ -201,6 +220,12 @@ class Settings(BaseSettings):
 
     def load_admin_token(self) -> str:
         return self._load_token("admin", self.admin_token)
+
+    def load_cli_token(self) -> str:
+        """An API token where one is set, else the administrator token of this computer."""
+        if self.api_token is not None:
+            return self.api_token.get_secret_value()
+        return self.load_admin_token()
 
     def _load_token(self, name: str, configured: SecretStr | None) -> str:
         """The configured token, or the one in the data directory, created on first use."""

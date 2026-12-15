@@ -100,6 +100,8 @@ class Inventory:
             first_seen=first,
             last_seen=last,
         )
+        if info.enrolled is not None:
+            agent.enrolled = info.enrolled
         for seen in (agent, server):
             seen.first_seen = min(seen.first_seen, first)
             seen.last_seen = max(seen.last_seen, last)

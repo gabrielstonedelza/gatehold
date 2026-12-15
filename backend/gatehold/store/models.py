@@ -123,6 +123,8 @@ class Agent(SQLModel, table=True):
     host: str
     first_seen: datetime = Field(default_factory=now, sa_type=UTCDateTime)
     last_seen: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    enrolled: bool | None = None
+    """Whether it came with an enrollment token. Unknown if nothing asks for one."""
 
 
 class Session(SQLModel, table=True):
@@ -334,6 +336,8 @@ class User(SQLModel, table=True):
     totp_secret_encrypted: bytes | None = None
     totp_confirmed_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
     """Codes from an authenticator app are only asked for once one was entered correctly."""
+    totp_last_step: int | None = None
+    """Of the last code that was accepted. Each code works once."""
     failures: int = 0
     """Wrong passwords or codes in a row. Each one makes the next lockout longer."""
     locked_until: datetime | None = Field(default=None, sa_type=UTCDateTime)

@@ -8,7 +8,7 @@ from anyio import to_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
 
-from gatehold.api.auth import Admin, Analyst, Viewer, check_bearer
+from gatehold.api.auth import Admin, Analyst, Viewer, check_bearer, check_step_up
 from gatehold.api.body import read_body
 from gatehold.events import PolicyMode
 from gatehold.policy.model import Policy, PolicyError, parse
@@ -127,13 +127,22 @@ async def try_policies(
 
 @router.put("/{name}", response_model_exclude_none=True)
 def set_policy(
-    name: str, principal: Admin, given: Given, policies: Stored, allow_untested: bool = False
+    name: str,
+    principal: Admin,
+    given: Given,
+    policies: Stored,
+    request: Request,
+    allow_untested: bool = False,
 ) -> PolicyView:
-    """Create or replace a policy."""
+    """Create or replace a policy. Making one enforced needs step-up."""
     if len(given) != 1 or given[0].name != name:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, f"Send one policy, with the name {name!r}."
         )
+    if given[0].mode is PolicyMode.ENFORCE:
+        current = next((one for one in policies.all() if one.name == name), None)
+        if current is None or current.mode is not PolicyMode.ENFORCE:
+            check_step_up(request, principal)
     try:
         policies.put(given[0], untested=allow_untested, actor=principal.actor)
     except FromFileError:

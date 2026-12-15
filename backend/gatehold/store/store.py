@@ -26,6 +26,7 @@ from gatehold.store.inventory import Inventory, NotFoundError
 from gatehold.store.live import Live
 from gatehold.store.models import Activity, Detection, DetectionStatus, ProcessedBatch
 from gatehold.store.outbox import Outbox
+from gatehold.store.tokens import ApiTokens, EnrollmentTokens
 from gatehold.store.vault import Vault
 from gatehold.store.writer import Writer
 
@@ -40,6 +41,8 @@ class Store:
     engine: Engine
     policies: Policies
     accounts: Accounts
+    api_tokens: ApiTokens
+    enrollment: EnrollmentTokens
     cases: Cases
     live: Live
     outbox: Outbox
@@ -62,7 +65,15 @@ class Store:
             inventory=Inventory(write, policies.invalidate),
             engine=Engine(),
             policies=policies,
-            accounts=Accounts(database, write),
+            accounts=Accounts(
+                database,
+                write,
+                vault,
+                idle=timedelta(minutes=settings.session_idle_minutes),
+                longest=timedelta(hours=settings.session_longest_hours),
+            ),
+            api_tokens=ApiTokens(database, write),
+            enrollment=EnrollmentTokens(database, write),
             cases=Cases(write),
             live=live,
             outbox=outbox,

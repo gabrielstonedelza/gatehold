@@ -14,8 +14,11 @@ def upgrade() -> None:
     with op.batch_alter_table("user") as user:
         user.add_column(sa.Column("totp_secret_encrypted", sa.LargeBinary(), nullable=True))
         user.add_column(sa.Column("totp_confirmed_at", sa.DateTime(), nullable=True))
+        user.add_column(sa.Column("totp_last_step", sa.Integer(), nullable=True))
         user.add_column(sa.Column("failures", sa.Integer(), nullable=False, server_default="0"))
         user.add_column(sa.Column("locked_until", sa.DateTime(), nullable=True))
+    with op.batch_alter_table("agent") as agent:
+        agent.add_column(sa.Column("enrolled", sa.Boolean(), nullable=True))
     with op.batch_alter_table("loginsession") as login:
         login.add_column(sa.Column("stepped_up_at", sa.DateTime(), nullable=True))
     op.create_table(

@@ -11,6 +11,7 @@ from gatehold.config import Settings
 from gatehold.events import EventBatch, Transport
 from gatehold.proxy.conversation import Conversation, Message
 from gatehold.store.store import Store
+from tests.unit.people import set_up
 
 # Recent enough not to be past retention.
 START = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=5)
@@ -68,6 +69,7 @@ def only_tool(client: TestClient) -> dict[str, Any]:
 
 
 def test_everything_needs_the_admin_token(client: TestClient, settings: Settings) -> None:
+    set_up(client)
     for token in ("", f"Bearer {settings.load_ingest_token()}"):
         headers = {"Authorization": token}
         assert client.get("/api/agents", headers=headers).status_code == 401

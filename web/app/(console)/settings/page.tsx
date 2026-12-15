@@ -3,6 +3,7 @@
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, CircleCheck, MoreHorizontal, Trash2, UserPlus } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { Tag } from "@/components/chips";
@@ -10,6 +11,7 @@ import { EntryForm } from "@/components/credentials";
 import { Card, Empty, Fact, Facts, Loaded, Page, Snippet } from "@/components/layout";
 import { Toggle } from "@/components/exporter-form";
 import { PasskeyForm } from "@/components/passkey-form";
+import { RecoveryCodes, TotpSetup } from "@/components/security";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/field";
 import { Confirm, Dialog, Menu, MenuItem } from "@/components/ui/overlay";
@@ -18,7 +20,22 @@ import { useToast } from "@/components/ui/toast";
 import { call, query, useAction, useApi } from "@/lib/api";
 import { fullTime, plural, words } from "@/lib/format";
 import { useCan, useMe } from "@/lib/me";
-import type { AnalystProvider, AnalystState, AuditEntry, AuthState, Invited, Passkey, Role, ServerSettings, User, Verification } from "@/lib/types";
+import type {
+  AnalystProvider,
+  AnalystState,
+  ApiToken,
+  AuditEntry,
+  AuthState,
+  Enrollment,
+  EnrollmentList,
+  Invited,
+  Passkey,
+  Role,
+  ServerSettings,
+  TokenScope,
+  User,
+  Verification,
+} from "@/lib/types";
 import { useUrl } from "@/lib/url";
 
 export default function Settings() {
@@ -26,6 +43,7 @@ export default function Settings() {
   const isAdmin = useCan("admin");
   const tabs = [
     { id: "account", name: "Your account", content: <Account /> },
+    { id: "security", name: "Security", content: <Security /> },
     ...(isAdmin
       ? [
           { id: "people", name: "People", content: <People /> },
@@ -110,6 +128,286 @@ function Account() {
   );
 }
 
+function Security() {
+  const isAdmin = useCan("admin");
+  return (
+    <div className="grid max-w-5xl grid-cols-1 items-start gap-4 lg:grid-cols-2">
+      <Authenticator />
+      <Recovery />
+      <Sessions />
+      <ApiTokens />
+      {isAdmin && <Enrollment />}
+      {isAdmin && <Limits />}
+    </div>
+  );
+}
+
+function Authenticator() {
+  const me = useMe();
+  const [adding, setAdding] = useState(false);
+  const [codes, setCodes] = useState<string[] | null>(null);
+  const [asked, setAsked] = useState(false);
+  const client = useQueryClient();
+  const remove = useAction(() => call("auth/totp", { method: "DELETE" }), { said: "Authenticator app removed." });
+  return (
+    <Card title="Authenticator app" actions={me.totp ? <Button size="sm" variant="ghost" onClick={() => setAsked(true)}>Remove</Button> : <Button size="sm" onClick={() => setAdding(true)}>Set up</Button>}>
+      <p>{me.totp ? "Set up. Gatehold asks for a code after your password, and for some changes." : "None. A code from an app, after your password, keeps your account safe if the password gets out."}</p>
+      <Dialog open={adding} onClose={() => setAdding(false)} title="Set up an authenticator app">
+        {codes ? (
+          <RecoveryCodes codes={codes} done={() => { setCodes(null); setAdding(false); }} />
+        ) : (
+          <TotpSetup
+            done={(found) => {
+              void client.invalidateQueries();
+              if (found.length) setCodes(found);
+              else setAdding(false);
+            }}
+          />
+        )}
+      </Dialog>
+      <Confirm
+        open={asked}
+        danger
+        onClose={() => setAsked(false)}
+        title="Remove the authenticator app?"
+        description="You then log in with a passkey. Codes from the app stop working."
+        action="Remove"
+        pending={remove.isPending}
+        onConfirm={() => remove.mutate(undefined, { onSettled: () => setAsked(false) })}
+      />
+    </Card>
+  );
+}
+
+function Recovery() {
+  const me = useMe();
+  const [codes, setCodes] = useState<string[] | null>(null);
+  const renew = useAction(() => call<{ recovery_codes: string[] }>("auth/recovery-codes", { method: "POST" }), {
+    done: (result) => setCodes(result.recovery_codes),
+  });
+  return (
+    <Card title="Recovery codes" actions={me.second_factor && <Button size="sm" disabled={renew.isPending} onClick={() => renew.mutate()}>Make new codes</Button>}>
+      <p>
+        {me.second_factor
+          ? `${plural(me.recovery_codes_left, "code")} left. Each works once, if you lose your passkey or phone. New codes replace the old ones.`
+          : "You get them with your first passkey or authenticator app."}
+      </p>
+      <p className="mt-3 text-xs text-muted">Passkeys belong to the console&apos;s address. If it changes, log in with a recovery code and add new ones.</p>
+      {codes && (
+        <Dialog open onClose={() => setCodes(null)} title="New recovery codes">
+          <RecoveryCodes codes={codes} done={() => setCodes(null)} />
+        </Dialog>
+      )}
+    </Card>
+  );
+}
+
+function Sessions() {
+  const settings = useApi<ServerSettings>(useCan("admin") ? "settings" : null).data;
+  const [asked, setAsked] = useState(false);
+  const router = useRouter();
+  const leave = useAction(() => call("auth/logout-everywhere", { method: "POST" }), { done: () => router.replace("/login") });
+  return (
+    <Card title="Logins" actions={<Button size="sm" variant="ghost" onClick={() => setAsked(true)}>Log out everywhere</Button>}>
+      <p>
+        A login ends after {settings ? plural(settings.session_idle_minutes, "minute") : "a while"} without use, and after{" "}
+        {settings ? plural(settings.session_longest_hours, "hour") : "some hours"} at the latest.
+      </p>
+      <Confirm
+        open={asked}
+        onClose={() => setAsked(false)}
+        title="Log out everywhere?"
+        description="Every login of your account ends, this one included."
+        action="Log out everywhere"
+        pending={leave.isPending}
+        onConfirm={() => leave.mutate()}
+      />
+    </Card>
+  );
+}
+
+const SCOPES: { scope: TokenScope; role: Role; about: string }[] = [
+  { scope: "read", role: "viewer", about: "Reads, like a viewer" },
+  { scope: "write", role: "analyst", about: "Also works on detections and cases, like an analyst" },
+  { scope: "admin", role: "admin", about: "Everything an administrator can do with the API" },
+];
+
+function ApiTokens() {
+  const me = useMe();
+  const tokens = useApi<ApiToken[]>("tokens");
+  const [making, setMaking] = useState(false);
+  const [made, setMade] = useState<string | null>(null);
+  const [revoked, setRevoked] = useState<ApiToken | null>(null);
+  const revoke = useAction((one: ApiToken) => call(`tokens/${one.id}`, { method: "DELETE" }), { said: "Token revoked." });
+  const rank = { viewer: 0, analyst: 1, admin: 2 };
+  const allowed = SCOPES.filter(({ role }) => rank[role] <= rank[me.role]);
+  return (
+    <Card title="API tokens" actions={<Button size="sm" onClick={() => setMaking(true)}>Make a token</Button>}>
+      <p className="mb-3">For scripts and the command line, which reads one from GATEHOLD_API_TOKEN. A token never does more than your role.</p>
+      <Loaded query={tokens}>
+        {(found) =>
+          found.length > 0 && (
+            <ul className="divide-y divide-subtle">
+              {found.map((one) => (
+                <li key={one.id} className="flex items-center gap-3 py-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-primary">{one.name} <span className="text-muted">({one.scopes.join(", ")})</span></p>
+                    <p className="text-xs text-muted">
+                      {one.last_used_at ? `Last used ${fullTime(one.last_used_at)}` : "Not used yet"}
+                      {one.expires_at ? `, expires ${fullTime(one.expires_at)}` : ", does not expire"}
+                    </p>
+                  </div>
+                  <Button variant="ghost" size="icon" aria-label={`Revoke ${one.name}`} onClick={() => setRevoked(one)}><Trash2 size={16} strokeWidth={1.75} /></Button>
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      </Loaded>
+      <Dialog open={making} onClose={() => setMaking(false)} title="Make an API token">
+        <EntryForm
+          action="Make token"
+          onSubmit={async ({ name, scope, days }) => {
+            const result = await call<{ secret: string }>("tokens", {
+              method: "POST",
+              json: { name, scope, expires_in_days: days ? Number(days) : null },
+            });
+            setMaking(false);
+            setMade(result.secret);
+            void tokens.refetch();
+          }}
+        >
+          <Field label="Name" hint="What uses it, such as a script's name.">{(props) => <Input {...props} name="name" maxLength={100} autoComplete="off" required />}</Field>
+          <Field label="Can">
+            {(props) => (
+              <Select {...props} name="scope" className="w-full" defaultValue="read">
+                {allowed.map(({ scope, about }) => <option key={scope} value={scope}>{about}</option>)}
+              </Select>
+            )}
+          </Field>
+          <Field label="Expires after (days)" hint="Leave empty for a token that does not expire.">
+            {(props) => <Input {...props} name="days" type="number" min={1} max={366} defaultValue={90} />}
+          </Field>
+        </EntryForm>
+      </Dialog>
+      {made && (
+        <Dialog open onClose={() => setMade(null)} title="Your new token" description="Shown only once. Keep it like a password.">
+          <Snippet label="API token" text={made} />
+        </Dialog>
+      )}
+      {revoked && (
+        <Confirm
+          open
+          danger
+          onClose={() => setRevoked(null)}
+          title={`Revoke ${revoked.name}?`}
+          description="Whatever uses it is refused from now on."
+          action="Revoke"
+          pending={revoke.isPending}
+          onConfirm={() => revoke.mutate(revoked, { onSettled: () => setRevoked(null) })}
+        />
+      )}
+    </Card>
+  );
+}
+
+const UNENROLLED = {
+  allow: "Agents without a token work as before.",
+  tag: "Agents without a token work, and are marked as not enrolled.",
+  block: "The HTTP proxy refuses agents without a token.",
+};
+
+function Enrollment() {
+  const list = useApi<EnrollmentList>("enrollment");
+  const [making, setMaking] = useState(false);
+  const [made, setMade] = useState<string | null>(null);
+  const [revoked, setRevoked] = useState<Enrollment | null>(null);
+  const revoke = useAction((one: Enrollment) => call(`enrollment/${one.id}`, { method: "DELETE" }), { said: "Enrollment token revoked." });
+  return (
+    <Card title="Agent enrollment" actions={<Button size="sm" onClick={() => setMaking(true)}>Enroll an agent</Button>}>
+      <Loaded query={list}>
+        {(found) => (
+          <>
+            <p className="mb-3">
+              An enrollment token tells Gatehold which agent is calling, instead of the name that the agent gives.{" "}
+              {UNENROLLED[found.unenrolled_clients]} Set GATEHOLD_UNENROLLED_CLIENTS to change this.
+            </p>
+            <ul className="divide-y divide-subtle">
+              {found.tokens.filter((one) => !one.revoked_at).map((one) => (
+                <li key={one.id} className="flex items-center gap-3 py-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-primary">{one.agent_name}</p>
+                    <p className="text-xs text-muted">{one.used_at ? `First used ${fullTime(one.used_at)}` : "Not used yet"}{one.expires_at && `, expires ${fullTime(one.expires_at)}`}</p>
+                  </div>
+                  <Button variant="ghost" size="icon" aria-label={`Revoke the token of ${one.agent_name}`} onClick={() => setRevoked(one)}><Trash2 size={16} strokeWidth={1.75} /></Button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </Loaded>
+      <Dialog open={making} onClose={() => setMaking(false)} title="Enroll an agent">
+        <EntryForm
+          action="Make token"
+          onSubmit={async ({ agent_name, days }) => {
+            const result = await call<{ secret: string }>("enrollment", {
+              method: "POST",
+              json: { agent_name, expires_in_days: days ? Number(days) : null },
+            });
+            setMaking(false);
+            setMade(result.secret);
+            void list.refetch();
+          }}
+        >
+          <Field label="Agent" hint="How Gatehold names it, such as billing-bot.">{(props) => <Input {...props} name="agent_name" maxLength={100} autoComplete="off" required />}</Field>
+          <Field label="Expires after (days)" hint="Leave empty for a token that does not expire.">
+            {(props) => <Input {...props} name="days" type="number" min={1} max={366} />}
+          </Field>
+        </EntryForm>
+      </Dialog>
+      {made && (
+        <Dialog open onClose={() => setMade(null)} title="Enrollment token" description="Shown only once. Give it to the agent's configuration.">
+          <div className="space-y-3">
+            <Snippet label="Enrollment token" text={made} />
+            <p>Agents that use the HTTP proxy send it in the header X-Gatehold-Enrollment. For gatehold wrap, set it as GATEHOLD_ENROLLMENT_TOKEN.</p>
+          </div>
+        </Dialog>
+      )}
+      {revoked && (
+        <Confirm
+          open
+          danger
+          onClose={() => setRevoked(null)}
+          title={`Revoke the token of ${revoked.agent_name}?`}
+          description="Gatehold no longer accepts it."
+          action="Revoke"
+          pending={revoke.isPending}
+          onConfirm={() => revoke.mutate(revoked, { onSettled: () => setRevoked(null) })}
+        />
+      )}
+    </Card>
+  );
+}
+
+function Limits() {
+  const found = useApi<ServerSettings>("settings");
+  return (
+    <Card title="Step-up">
+      <Loaded query={found}>
+        {(data) => (
+          <>
+            <p className="mb-3">
+              Changes to people, API tokens, exporters, the AI analyst&apos;s key and enforced policies need a passkey or an
+              authenticator code from the last {plural(data.step_up_minutes, "minute")}.
+            </p>
+            <p className="text-xs text-muted">Set with GATEHOLD_STEP_UP_MINUTES, GATEHOLD_SESSION_IDLE_MINUTES and GATEHOLD_SESSION_LONGEST_HOURS.</p>
+          </>
+        )}
+      </Loaded>
+    </Card>
+  );
+}
+
 const ROLES: { role: Role; about: string }[] = [
   { role: "viewer", about: "Sees everything except accounts and the audit log" },
   { role: "analyst", about: "Also works on detections and cases, and tests policies" },
@@ -137,6 +435,7 @@ function People() {
                     <p className="text-xs text-muted">{user.invite_expires ? `Invited, code valid until ${fullTime(user.invite_expires)}` : `Since ${fullTime(user.created_at)}`}</p>
                   </div>
                   {!user.active && <Tag>off</Tag>}
+                  {user.locked_until && new Date(user.locked_until) > new Date() && <Tag>locked until {fullTime(user.locked_until)}</Tag>}
                   <Select aria-label={`Role of ${user.email}`} value={user.role} disabled={change.isPending} onChange={(event) => change.mutate({ id: user.id, role: event.target.value as Role })}>
                     {ROLES.map(({ role }) => <option key={role} value={role}>{words(role)}</option>)}
                   </Select>
@@ -174,7 +473,7 @@ function People() {
           open
           onClose={() => setInvited(null)}
           title={`Code for ${invited.user.email}`}
-          description="Send this link to them in a safe way. It is shown only once, works only once, and is valid for 7 days. Whoever has it can set the password."
+          description="Send this link to them in a safe way. It is shown only once, works only once, and is valid for 24 hours. Whoever has it can set the password. They then add a passkey or an authenticator app."
         >
           <Snippet label="Invitation link" text={`${location.origin}/invite#${invited.invite_code}`} />
         </Dialog>

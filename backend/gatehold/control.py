@@ -3,6 +3,9 @@ needs them and must start quickly."""
 
 from enum import StrEnum
 
+ENROLLMENT_HEADER = "x-gatehold-enrollment"
+"""Carries an agent's enrollment token, to the HTTP proxy and with events from ``gatehold wrap``."""
+
 
 class ProfileMode(StrEnum):
     LEARNING = "learning"

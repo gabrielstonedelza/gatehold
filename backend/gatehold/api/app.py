@@ -28,7 +28,9 @@ from gatehold.api import (
     overview,
     policies,
     privacy,
+    tokens,
 )
+from gatehold.api.auth import SetupToken
 from gatehold.api.limits import ApiLimits
 from gatehold.api.passkeys import Passkeys
 from gatehold.config import Settings
@@ -81,6 +83,15 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.passkeys = Passkeys(store.accounts, settings.console_origin)
         app.state.ingest_token = settings.load_ingest_token()
         app.state.admin_token = settings.load_admin_token()
+        app.state.setup_token = SetupToken()
+        if not store.accounts.exist():
+            token = app.state.setup_token.new()
+            log.warning(
+                "setup_needed",
+                advice="Open this link within 30 minutes to create the first administrator. "
+                "Run 'gatehold setup-url' for a new one.",
+                url=f"{settings.console_origin}/setup#token={token}",
+            )
         app.state.analyzer = Analyzer(Catalog.load(settings.catalog))
         app.state.guard = Guard(store.policies.snapshot, settings.policy_on_failure)
         app.state.conversations = http.Conversations(app.state.analyzer)
@@ -128,6 +139,8 @@ def create_app(settings: Settings) -> FastAPI:
         ingest.router,
         accounts.auth,
         accounts.users,
+        tokens.api_tokens,
+        tokens.enrollment,
         audit.router,
         inventory.router,
         detections.router,

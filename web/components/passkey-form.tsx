@@ -7,15 +7,16 @@ import { addPasskey } from "@/lib/webauthn";
 import { EntryForm } from "./credentials";
 import { Field, Input } from "./ui/field";
 
-export function PasskeyForm({ done }: { done?: () => void }) {
+/** ``done`` gets recovery codes if this was the first second factor. */
+export function PasskeyForm({ done }: { done?: (recoveryCodes: string[]) => void }) {
   const client = useQueryClient();
   return (
     <EntryForm
       action="Add passkey"
       onSubmit={async ({ name }) => {
-        await addPasskey(name ?? "");
+        const added = await addPasskey(name ?? "");
         await client.invalidateQueries();
-        done?.();
+        done?.(added.recovery_codes);
       }}
     >
       <Field label="Name" hint="To tell your passkeys apart, such as the name of this computer.">

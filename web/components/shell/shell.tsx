@@ -4,7 +4,8 @@ import { CircleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
-import { Loading, Problem } from "@/components/layout";
+import { Card, Loading, Problem } from "@/components/layout";
+import { SecondFactor, StepUp } from "@/components/security";
 import { ApiError, useApi } from "@/lib/api";
 import { useKeys } from "@/lib/keys";
 import { LiveProvider } from "@/lib/live";
@@ -31,12 +32,27 @@ export function Shell({ children }: { children: ReactNode }) {
       </main>
     );
   }
+  if (me.data.has_password && !me.data.second_factor) return <Secure />;
   return (
     <MeProvider me={me.data}>
+      <StepUp me={me.data} />
       <LiveProvider>
         <Frame>{children}</Frame>
       </LiveProvider>
     </MeProvider>
+  );
+}
+
+/** A password alone does not open the console. */
+function Secure() {
+  return (
+    <main className="mx-auto max-w-lg px-4 pt-24 pb-16">
+      <Card>
+        <h1 className="mb-1 text-base font-semibold text-primary">Add a second way to log in</h1>
+        <p className="mb-6">A password alone is not enough for Gatehold. Add a passkey or an authenticator app to continue.</p>
+        <SecondFactor done={() => undefined} />
+      </Card>
+    </main>
   );
 }
 

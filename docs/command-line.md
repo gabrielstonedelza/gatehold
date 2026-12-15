@@ -20,6 +20,21 @@ Says whether the server works, and ends with an error if not. `--url` checks ano
 gatehold status
 ```
 
+## gatehold setup-url
+
+Prints a new link for setting up Gatehold, if nobody has yet. It works once, for 30 minutes. Runs on the
+server's computer, as it reads the administrator token.
+
+## gatehold admin reset
+
+For someone who cannot log in, even the only administrator. Unlocks and switches on the account, and prints an
+invitation link, valid for 24 hours. Using it replaces the password, passkeys and authenticator app. It works on
+the data directory directly, so only on the server's computer.
+
+```bash
+gatehold admin reset --email you@example.com
+```
+
 ## gatehold policy test
 
 Shows what policies would have done to calls that were recorded.
@@ -38,6 +53,9 @@ gatehold export detections --days 7 --format jsonl --output detections.jsonl
 ```
 
 `--format` is `jsonl` or `cef`. Without `--output`, the result is printed.
+
+`gatehold policy test` and `gatehold export` use the API token in `GATEHOLD_API_TOKEN`, or else the
+administrator token of the computer they run on.
 
 ## gatehold up
 

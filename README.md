@@ -19,14 +19,14 @@ nothing to another computer, until you tell it to.
 docker compose up --build
 ```
 
-Then open the console at http://localhost:7471. It leads you through creating the first administrator,
-adding a passkey, and connecting your first MCP server. For that it asks for the administrator token:
+Gatehold prints a one-time setup link in its log, valid for 30 minutes:
 
 ```bash
-docker compose exec gatehold cat /data/admin.token
+docker compose logs gatehold | grep setup_needed
 ```
 
-That file is missing if you set `GATEHOLD_ADMIN_TOKEN`, because then that is the token.
+It leads you through creating the first administrator, adding a passkey or an authenticator app, and
+connecting your first MCP server. For a new link, run `docker compose exec gatehold gatehold setup-url`.
 
 The API is at http://127.0.0.1:7470, for example `/api/health`.
 

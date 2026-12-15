@@ -13,7 +13,15 @@ from gatehold.api.auth import COOKIE
 from gatehold.config import Settings
 from gatehold.store import accounts
 from gatehold.store.models import LoginSession, Role, User, now
-from tests.unit.people import PASSWORD, Authenticator, person, visitor
+from tests.unit.people import (
+    PASSWORD,
+    SECRETS,
+    Authenticator,
+    next_code,
+    person,
+    secure,
+    visitor,
+)
 from tests.unit.test_inventory import Agent, client, tool
 
 __all__ = ["client"]  # a fixture
@@ -21,8 +29,13 @@ __all__ = ["client"]  # a fixture
 NEW = "another long password"
 
 
-def log_in(browser: TestClient, email: str, password: str = PASSWORD) -> Any:
-    return browser.post("/api/auth/login", json={"email": email, "password": password})
+def log_in(browser: TestClient, email: str, password: str = PASSWORD, code: str = "") -> Any:
+    body = {"email": email, "password": password} | ({"code": code} if code else {})
+    return browser.post("/api/auth/login", json=body)
+
+
+def with_code(browser: TestClient, email: str) -> Any:
+    return log_in(browser, email, code=next_code(SECRETS[email]))
 
 
 def change(browser: TestClient, old: str | None, new: str = NEW) -> Any:
@@ -44,13 +57,17 @@ def test_setting_up(client: TestClient, settings: Settings) -> None:
     assert browser.get("/api/auth/state").json() == state
     body = {"token": "wrong", "email": " Ama@Example.com ", "password": PASSWORD}
     assert browser.post("/api/auth/setup", json=body).status_code == 401
-    body["token"] = settings.load_admin_token()
+    body["token"] = settings.load_admin_token()  # no longer: it is for recovery
+    assert browser.post("/api/auth/setup", json=body).status_code == 401
+    url = client.post("/api/auth/setup-token").json()["url"]
+    body["token"] = url.partition("#token=")[2]
     for wrong in ({"password": "too short"}, {"email": "ama"}, {"email": "a <b@c.d>"}):
         assert browser.post("/api/auth/setup", json={**body, **wrong}).status_code == 422
 
     response = browser.post("/api/auth/setup", json=body)
     assert response.json()["email"] == "ama@example.com"
     assert response.json()["role"] == "admin"
+    assert response.json()["second_factor"] is False
     cookie = response.headers["set-cookie"]
     for wanted in ("HttpOnly", "SameSite=strict", "Path=/api;"):
         assert wanted in cookie
@@ -58,12 +75,12 @@ def test_setting_up(client: TestClient, settings: Settings) -> None:
     assert is_in(browser)
 
     again = visitor(client)
-    assert again.post("/api/auth/setup", json=body).status_code == 409
+    assert again.post("/api/auth/setup", json=body).status_code == 401  # works once
     assert again.get("/api/auth/state").json()["setup_needed"] is False
 
 
 def test_passwords(client: TestClient) -> None:
-    person(client, Role.VIEWER)
+    person(client, Role.VIEWER, second_factor=False)
     browser = visitor(client)
     wrong = log_in(browser, "viewer@example.com", "wrong")
     unknown = log_in(browser, "nobody@example.com")
@@ -77,19 +94,115 @@ def test_passwords(client: TestClient) -> None:
     assert browser.cookies[COOKIE] not in sessions
 
 
-def test_guessing_is_slowed_down(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(accounts, "MAX_FAILURES", 3)
-    person(client, Role.VIEWER)
-    for email in ("viewer@example.com", "nobody@example.com"):
-        results = [log_in(visitor(client), email, "wrong").status_code for _ in range(4)]
-        assert results == [401, 401, 401, 429]
+def test_guessing_from_one_address_is_slowed_down(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(accounts, "ADDRESS_FAILURES", 3)
+    person(client, Role.VIEWER, second_factor=False)
+    results = [log_in(visitor(client), f"n{n}@example.com", "wrong").status_code for n in range(4)]
+    assert results == [401, 401, 401, 429]
     assert log_in(visitor(client), "viewer@example.com").status_code == 429
     monkeypatch.setattr(accounts, "FAILURE_SECONDS", 0)
     assert log_in(visitor(client), "viewer@example.com").status_code == 200
 
 
-def test_changing_the_password_ends_other_logins(client: TestClient) -> None:
+def test_guessing_locks_the_account(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    person(client, Role.VIEWER)
+    email = "viewer@example.com"
+    for _ in range(accounts.LOCK_AFTER):
+        assert log_in(visitor(client), email, "wrong").status_code == 401
+    assert with_code(visitor(client), email).status_code == 429  # even with the right password
+    (user,) = [u for u in client.get("/api/users").json() if u["email"] == email]
+    assert user["locked_until"]
+    entries = client.get("/api/audit", params={"actor": email}).json()
+    failed = [e for e in entries if e["action"] == "user.login_failed"]
+    assert len(failed) == accounts.LOCK_AFTER and failed[0]["detail"]["locked_until"]
+
+    # A minute later, one more wrong guess locks it for two.
+    monkeypatch.setattr(accounts, "now", lambda: now() + timedelta(minutes=1, seconds=1))
+    assert log_in(visitor(client), email, "wrong").status_code == 401
+    monkeypatch.setattr(accounts, "now", lambda: now() + timedelta(minutes=3, seconds=2))
+    assert with_code(visitor(client), email).status_code == 200
+    assert client.get("/api/users").json()[0]["locked_until"] is None
+
+
+def test_wrong_codes_count_as_guesses(client: TestClient) -> None:
+    person(client, Role.VIEWER)
+    email = "viewer@example.com"
+    needed = log_in(visitor(client), email)
+    assert needed.status_code == 401 and needed.json()["detail"]["needs"] == "code"
+    for _ in range(accounts.LOCK_AFTER):
+        assert log_in(visitor(client), email, code="000000").status_code == 401
+    assert with_code(visitor(client), email).status_code == 429
+
+
+def test_codes_work_once(client: TestClient) -> None:
+    person(client, Role.VIEWER)
+    email = "viewer@example.com"
+    code = next_code(SECRETS[email])
+    assert log_in(visitor(client), email, code=code).status_code == 200
+    assert log_in(visitor(client), email, code=code).status_code == 401
+
+
+def test_recovery_codes(client: TestClient) -> None:
+    browser = person(client, Role.VIEWER, second_factor=False)
+    started = browser.post("/api/auth/totp").json()
+    assert started["uri"].startswith("otpauth://totp/Gatehold:viewer%40example.com?secret=")
+    assert browser.post("/api/auth/totp/confirm", json={"code": "123456"}).status_code == 422
+    codes = browser.post(
+        "/api/auth/totp/confirm", json={"code": next_code(started["secret"])}
+    ).json()["recovery_codes"]
+    assert len(codes) == 10 and len(set(codes)) == 10
+    assert browser.get("/api/auth/me").json()["recovery_codes_left"] == 10
+    with database(client).connect() as connection:
+        stored = connection.execute(text("SELECT code_hash FROM recoverycode")).all()
+    assert not {code for code in codes} & {row[0] for row in stored}
+
+    email = "viewer@example.com"
+    assert log_in(visitor(client), email, code=codes[0].upper()).status_code == 200
+    assert log_in(visitor(client), email, code=codes[0]).status_code == 401
+    assert browser.get("/api/auth/me").json()["recovery_codes_left"] == 9
+    again = browser.post("/api/auth/recovery-codes").json()["recovery_codes"]
+    assert log_in(visitor(client), email, code=codes[1]).status_code == 401
+    assert log_in(visitor(client), email, code=again[1]).status_code == 200
+
+
+def test_step_up(client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    browser = person(client, Role.ADMIN)
+    secret = SECRETS["admin@example.com"]
+    assert browser.get("/api/auth/me").json()["stepped_up_until"]
+    monkeypatch.setattr(client.app.state.settings, "step_up_minutes", 0)  # type: ignore[attr-defined]
+    assert browser.get("/api/auth/me").json()["stepped_up_until"] is None
+    new = {"email": "kofi@example.com", "role": "viewer"}
+    assert browser.post("/api/users", json=new).status_code == 403
+    assert browser.post("/api/auth/step-up", json={"code": "000000"}).status_code == 403
+    monkeypatch.setattr(client.app.state.settings, "step_up_minutes", 5)  # type: ignore[attr-defined]
+    assert browser.post("/api/auth/step-up", json={"code": next_code(secret)}).status_code == 204
+    assert browser.post("/api/users", json=new).status_code == 201
+
+    key = Authenticator()
+    assert add_passkey(browser, key).status_code == 201
+    options = browser.post("/api/auth/step-up/options").json()
+    assert [one["id"] for one in options["allowCredentials"]]
+    answer = {"credential": key.get(options)}
+    assert browser.post("/api/auth/step-up/passkey", json=answer).status_code == 204
+    other = person(client, Role.VIEWER)
+    options = other.post("/api/auth/step-up/options")
+    assert options.status_code == 409  # no passkey
+    answer = {"credential": key.get(browser.post("/api/auth/step-up/options").json())}
+    assert other.post("/api/auth/step-up/passkey", json=answer).status_code == 403
+
+
+def test_logging_out_everywhere(client: TestClient) -> None:
     here = person(client, Role.VIEWER)
+    elsewhere = visitor(client)
+    assert with_code(elsewhere, "viewer@example.com").status_code == 200
+    assert here.post("/api/auth/logout-everywhere").status_code == 204
+    assert not is_in(here) and not is_in(elsewhere)
+
+
+def test_changing_the_password_ends_other_logins(client: TestClient) -> None:
+    here = person(client, Role.VIEWER, second_factor=False)
     elsewhere = visitor(client)
     log_in(elsewhere, "viewer@example.com")
     assert change(here, "wrong").status_code == change(here, None).status_code == 403
@@ -109,11 +222,13 @@ def test_logging_out(client: TestClient) -> None:
     assert not is_in(browser)
 
 
-@pytest.mark.parametrize("limit", ["IDLE", "LONGEST"])
+@pytest.mark.parametrize("limit", ["idle", "longest"])
 def test_logins_expire(client: TestClient, monkeypatch: pytest.MonkeyPatch, limit: str) -> None:
     browser = person(client, Role.VIEWER)
     assert is_in(browser)
-    monkeypatch.setattr(accounts, limit, timedelta(0))
+    stored = client.app.state.store.accounts  # type: ignore[attr-defined]
+    assert (stored.idle, stored.longest) == (timedelta(minutes=30), timedelta(hours=12))
+    monkeypatch.setattr(stored, limit, timedelta(0))
     assert not is_in(browser)
 
 
@@ -127,11 +242,11 @@ def test_changes_to_an_account_apply_at_once(client: TestClient) -> None:
 
     assert client.patch(url, json={"active": False}).json()["active"] is False
     assert not is_in(analyst)
-    assert log_in(analyst, "analyst@example.com").status_code == 401
+    assert with_code(analyst, "analyst@example.com").status_code == 401
     assert client.post(f"{url}/invite").status_code == 409
     client.patch(url, json={"active": True})
     assert not is_in(analyst)  # has to log in again
-    assert log_in(analyst, "analyst@example.com").status_code == 200
+    assert with_code(analyst, "analyst@example.com").status_code == 200
 
 
 def test_someone_can_always_administer(client: TestClient) -> None:
@@ -249,10 +364,54 @@ def test_a_new_invitation_starts_the_account_afresh(client: TestClient) -> None:
 def test_adding_a_passkey_needs_a_recent_login(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    browser = person(client, Role.VIEWER)
+    first = person(client, Role.VIEWER, second_factor=False)
+    secured = person(client, Role.VIEWER, "secured@example.com")
+    assert first.post("/api/auth/passkeys/options").status_code == 200
     monkeypatch.setattr(api, "RECENT", timedelta(0))
-    refused = browser.post("/api/auth/passkeys/options")
+    refused = first.post("/api/auth/passkeys/options")
     assert refused.status_code == 403 and "Log in again" in refused.text
+    # Once there is a second factor, it has to be used.
+    monkeypatch.setattr(client.app.state.settings, "step_up_minutes", 0)  # type: ignore[attr-defined]
+    refused = secured.post("/api/auth/passkeys/options")
+    assert refused.status_code == 403 and refused.json()["detail"]["needs"] == "step_up"
+
+
+def test_the_first_second_factor_brings_recovery_codes(client: TestClient) -> None:
+    browser = person(client, Role.VIEWER, second_factor=False)
+    added = add_passkey(browser, Authenticator())
+    assert len(added.json()["recovery_codes"]) == 10
+    assert add_passkey(browser, Authenticator()).json()["recovery_codes"] == []
+    assert browser.get("/api/agents").status_code == 200
+    # A passkey alone: the password then needs a recovery code.
+    needed = log_in(visitor(client), "viewer@example.com")
+    assert "passkey" in needed.json()["detail"]["message"]
+    assert secure(browser)  # an app as well: the codes stay
+    assert browser.get("/api/auth/me").json()["recovery_codes_left"] == 10
+
+
+def test_the_last_second_factor_stays(client: TestClient) -> None:
+    browser = person(client, Role.VIEWER)
+    key = Authenticator()
+    add_passkey(browser, key)
+    (passkey,) = browser.get("/api/auth/passkeys").json()
+    assert browser.delete("/api/auth/totp").status_code == 204
+    refused = browser.delete(f"/api/auth/passkeys/{passkey['id']}")
+    assert refused.status_code == 409 and "authenticator" in refused.text
+    secure(browser)
+    assert browser.delete(f"/api/auth/passkeys/{passkey['id']}").status_code == 204
+    assert browser.delete("/api/auth/totp").status_code == 409
+
+
+def test_an_administrator_can_be_let_back_in(client: TestClient) -> None:
+    person(client, Role.ADMIN)
+    stored = client.app.state.store.accounts  # type: ignore[attr-defined]
+    for _ in range(accounts.LOCK_AFTER):
+        log_in(visitor(client), "admin@example.com", "wrong")
+    user, code = stored.reset("Admin@example.com", actor="gatehold admin reset")
+    assert user.locked_until is None
+    body = {"code": code, "password": NEW}
+    accepted = visitor(client).post("/api/auth/accept-invite", json=body)
+    assert accepted.status_code == 200 and accepted.json()["second_factor"] is False
 
 
 def test_passkeys_need_a_host_name(settings: Settings) -> None:
@@ -299,21 +458,24 @@ def test_changes_are_in_the_audit_log(client: TestClient) -> None:
         ("admin-token", "user.create"),
         ("admin@example.com", "user.accept_invite"),
         ("admin@example.com", "user.login"),
+        ("admin@example.com", "user.add_totp"),
         ("admin@example.com", "server.set_status"),
         ("admin-token", "policy.set"),
         ("admin-token", "policy.delete"),
+        ("admin@example.com", "user.login_failed"),
     ]
-    assert entries[2]["target"] == "server:s" and entries[2]["detail"]["status"] == "blocked"
-    assert entries[1]["detail"]["policy"]["action"] == "alert"
+    assert entries[3]["target"] == "server:s" and entries[3]["detail"]["status"] == "blocked"
+    assert entries[2]["detail"]["policy"]["action"] == "alert"
+    assert entries[0]["detail"]["method"] == "password"
     everything = str(entries)
     assert PASSWORD not in everything and "wrong secret" not in everything
     assert len(client.get("/api/audit", params={"actor": "admin-token"}).json()) == 3
-    assert len(client.get("/api/audit", params={"before": entries[0]["id"]}).json()) == 5
+    assert len(client.get("/api/audit", params={"before": entries[0]["id"]}).json()) == 7
 
     verified = client.get("/api/audit/verify").json()
     assert verified == {
         "ok": True,
-        "entries": 6,
+        "entries": 8,
         "broken_at": None,
         "last_hash": entries[0]["hash"],
     }

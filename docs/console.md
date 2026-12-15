@@ -98,7 +98,8 @@ first, so nothing does. [All about privacy](privacy.md).
 ## Settings
 
 Your password and passkeys, people and their roles, the [AI analyst](analyst.md), how long data is kept, and
-the audit log.
+the audit log. **Security** has your authenticator app, recovery codes, logins, API tokens and, for
+administrators, [agent enrollment](people.md#enrolling-agents).
 
 ## Keyboard shortcuts
 
