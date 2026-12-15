@@ -15,7 +15,7 @@ import { useTour } from "../tour";
 import { PAGES } from "./nav";
 
 const KINDS: Record<Found["kind"], [LucideIcon, (id: string) => string]> = {
-  agent: [Bot, (id) => `/activity?agent_id=${id}`],
+  agent: [Bot, (id) => `/agents/${id}`],
   server: [Server, (id) => `/inventory?tab=servers&open=${id}`],
   tool: [Wrench, (id) => `/inventory?tab=tools&open=${id}`],
   detection: [ShieldAlert, (id) => `/detections?open=${id}`],

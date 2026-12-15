@@ -15,7 +15,8 @@ from sqlmodel import Session as DbSession
 from sqlmodel import SQLModel, select
 
 from gatehold.config import Settings
-from gatehold.events import Direction, Event, EventBatch, SessionInfo, Transport
+from gatehold.control import Effect
+from gatehold.events import Decision, Direction, Event, EventBatch, SessionInfo, Transport
 from gatehold.proxy.delivery import Spool
 from gatehold.store.models import Agent, ClientType, Session
 from gatehold.store.store import Store
@@ -187,3 +188,20 @@ def test_a_failed_migration_changes_nothing(settings: Settings) -> None:
         assert {"tool", "toolversion", "session"} <= tables
         assert raw.execute("SELECT version_num FROM alembic_version").fetchone() == ("0001",)
     raw.close()
+
+
+def test_denials_by_profiles_are_counted_per_agent(store: Store) -> None:
+    now = datetime.now(UTC)
+    denied = make_event(now).model_copy(
+        update={"profile_decision": Effect.DENY, "policy_decision": Decision.BLOCK}
+    )
+    events = [
+        denied,
+        denied.model_copy(update={"id": "other", "agent_id": "agent2"}),
+        # Monitored: the profile would deny it, but it went through.
+        make_event(now).model_copy(update={"profile_decision": Effect.DENY}),
+        make_event(now).model_copy(update={"profile_decision": Effect.ALLOW}),
+        denied.model_copy(update={"id": "old", "ts": now - timedelta(days=2)}),
+    ]
+    store.events.write(events)
+    assert store.events.count_denials(now - timedelta(hours=24)) == {"agent1": 1, "agent2": 1}

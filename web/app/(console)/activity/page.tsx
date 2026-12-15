@@ -1,5 +1,6 @@
 "use client";
 
+import { KillButton } from "@/components/kill";
 import { type InfiniteData, keepPreviousData, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Pause, Play, X } from "lucide-react";
 import Link from "next/link";
@@ -237,7 +238,7 @@ function CallDetail({ event, answer, detections }: EventDetail) {
       <Facts>
         <Fact name="Decision"><DecisionChip decision={event.policy_decision} /></Fact>
         <Fact name="Time">{fullTime(event.ts)}</Fact>
-        <Fact name="Agent">{names.agent(event.agent_id)}</Fact>
+        <Fact name="Agent"><Link href={`/agents/${event.agent_id}`} className="rounded-control text-accent hover:underline">{names.agent(event.agent_id)}</Link></Fact>
         <Fact name="Server">{names.server(event.server_id)}</Fact>
         {answer?.latency_ms != null && <Fact name="Answered in">{latency(answer.latency_ms)}</Fact>}
         <Fact name="Size">{bytes(event.bytes_out)} sent{answer && `, ${bytes(answer.bytes_in)} received`}</Fact>
@@ -279,7 +280,10 @@ function CallDetail({ event, answer, detections }: EventDetail) {
             </li>
           ))}
         </ol>
-        <Button size="sm" onClick={() => url.set({ session_id: event.session_id, open: null })}>Show only this session</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" onClick={() => url.set({ session_id: event.session_id, open: null })}>Show only this session</Button>
+          <KillButton scope="session" target={event.session_id} name={`this session of ${names.agent(event.agent_id)}`} />
+        </div>
       </Section>
     </>
   );

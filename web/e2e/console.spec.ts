@@ -311,6 +311,132 @@ test("inventory: review a changed tool, approve and block servers", async () => 
   await expect(drawer().getByText("Blocked")).toBeVisible();
 });
 
+/** A call that waits for a person, as `gatehold wrap` asks for one. */
+async function askApproval(tool: string): Promise<string> {
+  const session = {
+    session_id: "e2e-session",
+    agent_id: "e2e-agent",
+    agent_name: "e2e-agent",
+    host: "laptop",
+    server_id: "shell-e2e",
+    server_name: "shell",
+    transport: "stdio",
+    target: "uvx shell-tools",
+  };
+  const response = await page.request.post(`${API}/api/approval-requests`, {
+    headers: { Authorization: `Bearer ${ENVIRONMENT.GATEHOLD_INGEST_TOKEN}` },
+    data: {
+      session,
+      tool,
+      args_redacted: JSON.stringify({ command: "rm -rf build" }),
+      args_digest: "a".repeat(63) + String(tool.length % 10),
+      reason: "The profile of e2e-agent asks a person before running commands.",
+      risk_summary: "Deletes files",
+      timeout_s: 600,
+    },
+  });
+  expect(response.ok()).toBeTruthy();
+  return (await response.json()).id;
+}
+
+async function approvalState(id: string): Promise<string> {
+  const response = await page.request.get(`${API}/api/approval-requests/${id}`, {
+    headers: { Authorization: `Bearer ${ENVIRONMENT.GATEHOLD_INGEST_TOKEN}` },
+  });
+  return (await response.json()).state;
+}
+
+test("approvals: a held call is approved by key, another denied", async () => {
+  const first = await askApproval("run_command");
+  const second = await askApproval("delete_files");
+  await page.goto("/overview");
+  await expect(page.getByRole("link", { name: /Pending approvals 2/ })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main" }).getByText("2 waiting")).toBeVisible();
+
+  await page.getByRole("link", { name: /Pending approvals/ }).click();
+  await expect(page).toHaveURL(/\/approvals/);
+  const rows = page.getByRole("region", { name: "Approval requests" }).locator("tbody tr");
+  await expect(rows).toHaveCount(2);
+  await accessible(page, "approvals");
+
+  await page.getByRole("button", { name: "run_command" }).click();
+  await expect(drawer()).toContainText("rm -rf build");
+  await expect(drawer()).toContainText(`APR-${first}`);
+  await accessible(page, "approval-drawer");
+  await page.keyboard.press("a");
+  await expect(page.getByText("Approved once.")).toBeVisible();
+  await expect.poll(() => approvalState(first)).toBe("approved");
+
+  await page.getByRole("button", { name: "delete_files" }).click();
+  await drawer().getByRole("button", { name: "Deny", exact: true }).click();
+  await expect.poll(() => approvalState(second)).toBe("denied");
+  await expect(rows.filter({ hasText: /run_command|delete_files/ })).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "Main" }).getByText(/waiting/)).toHaveCount(0);
+
+  await page.getByRole("combobox", { name: "Show" }).selectOption("denied");
+  await expect(rows.filter({ hasText: "delete_files" })).toHaveCount(1);
+});
+
+test("agents: a profile learns, is tried on recorded calls, and only then enforced", async () => {
+  await page.goto("/agents");
+  await accessible(page, "agents");
+  await page.getByRole("link", { name: /^claude-code/ }).click();
+  await expect(page.getByRole("heading", { name: "claude-code" })).toBeVisible();
+  await expect(page.getByText("Learning").first()).toBeVisible();
+
+  // What it did so far, offered as rules.
+  const suggested = page.getByRole("heading", { name: "Suggested from learning" }).locator("xpath=ancestor::section[1]");
+  await expect(suggested.getByRole("button", { name: "Accept" }).first()).toBeVisible();
+  await accessible(page, "agent-profile");
+  while (await suggested.getByRole("button", { name: "Accept" }).count()) {
+    const before = await suggested.getByRole("button", { name: "Accept" }).count();
+    await suggested.getByRole("button", { name: "Accept" }).first().click();
+    await expect(suggested.getByRole("button", { name: "Accept" })).toHaveCount(before - 1);
+  }
+  await expect(page.getByText(/^Allow read_file on files/)).toBeVisible();
+
+  await page.getByRole("button", { name: "Switch to enforce" }).click();
+  const replay = page.getByRole("dialog", { name: "Enforce these rules?" });
+  await expect(replay).toContainText("Would be denied");
+  await expect(replay).toContainText("None of these calls would have been stopped.");
+  await accessible(page, "agent-replay");
+  await replay.getByRole("button", { name: "Enforce" }).click();
+  await expect(replay).toHaveCount(0);
+  await expect(page.getByText("Enforce", { exact: true }).first()).toBeVisible();
+
+  await page.getByRole("tab", { name: "YAML" }).click();
+  await expect(page.getByLabel("Profile as YAML")).toHaveValue(/mode: enforce/);
+  await page.getByRole("tab", { name: "Rules" }).click();
+  await page.getByRole("button", { name: "Back to monitor" }).click();
+  await expect(page.getByText("Monitor", { exact: true }).first()).toBeVisible();
+});
+
+test("kill switch: engaged for one agent, shown everywhere, and released", async () => {
+  await page.goto("/agents");
+  await page.getByRole("link", { name: /^cursor/ }).click();
+  await page.getByRole("button", { name: "Kill switch" }).click();
+  const ask = page.getByRole("dialog", { name: "Stop cursor?" });
+  await ask.getByLabel("Reason").fill("Mails strangers");
+  await ask.getByRole("button", { name: "Engage kill switch" }).click();
+
+  const banner = page.getByRole("alert").filter({ hasText: "Kill switch engaged" });
+  await expect(banner).toContainText("cursor is stopped");
+  await expect(banner).toContainText("Mails strangers");
+  await accessible(page, "kill-switch");
+  await page.goto("/overview");
+  await expect(banner).toBeVisible();
+  await page.goto("/agents");
+  await expect(page.getByRole("row", { name: /cursor/ })).toContainText("Engaged");
+
+  // Releasing needs a recent passkey or code, which this administrator gave less than an hour ago.
+  await banner.getByRole("button", { name: "Release" }).click();
+  await expect(banner).toHaveCount(0);
+  await expect(page.getByRole("row", { name: /cursor/ })).toContainText("Off");
+  await page.goto("/settings?tab=access");
+  await expect(page.getByText(/Released by/)).toBeVisible();
+  await accessible(page, "settings-access");
+});
+
 test("policies: checked, then tested, and only then enforced", async () => {
   await page.goto("/policies");
   // There are none yet: the empty page offers to write one, as does the header.

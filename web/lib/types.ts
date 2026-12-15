@@ -75,6 +75,88 @@ export type AgentRow = Agent & {
   owner_email: string | null;
   risk_level: RiskLevel | null;
   needs_owner: boolean;
+  /** Calls that its profile denied in the last 24 hours. */
+  denials_24h: number;
+  /** Usage caps for this agent or for all agents, and whether it is over one now. */
+  caps: number;
+  over_cap: boolean;
+  /** An engaged kill switch that stops this agent. */
+  switch_id: string | null;
+};
+export type SwitchScope = "global" | "server" | "agent" | "session";
+export type KillSwitch = {
+  id: string;
+  scope: SwitchScope;
+  target_id: string | null;
+  reason: string;
+  engaged_by: string;
+  engaged_at: string;
+  released_by: string | null;
+  released_at: string | null;
+};
+export type ApprovalState = "pending" | "approved" | "denied" | "expired";
+export type ApprovalDecision = "approve_once" | "approve_session" | "deny" | "deny_and_kill";
+export type ApprovalRequest = {
+  id: string;
+  ts: string;
+  expires_at: string;
+  agent_id: string;
+  agent: string;
+  session_id: string;
+  server_id: string;
+  server: string;
+  tool_name: string;
+  args_redacted: string;
+  reason: string;
+  risk_summary: string;
+  rule_id: string | null;
+  policy: string | null;
+  state: ApprovalState;
+  for_session: boolean;
+  decided_by: string | null;
+  decided_at: string | null;
+  /** Other calls of the session, newest first. Only for one request at a time. */
+  recent: { id: string; ts: string; tool: string | null; decision: Decision | null }[];
+};
+export type CapScope = "agent" | "session" | "global";
+export type CapMetric = "calls" | "bytes_out" | "distinct_tools";
+export type UsageCap = {
+  id: string;
+  scope: CapScope;
+  agent_id: string | null;
+  metric: CapMetric;
+  window_s: number;
+  limit: number;
+  action: "alert" | "block";
+  enabled: boolean;
+  description: string;
+  exceeded_until: string | null;
+};
+export type PinType = "version" | "package_hash" | "binary_hash" | "tls_fingerprint";
+export type ServerPin = {
+  id: string;
+  server_id: string;
+  server: string;
+  target: string;
+  pin_type: PinType;
+  pin_value: string;
+  allowed_source: { packages?: string[]; hosts?: string[] };
+  enforced: boolean;
+  created_at: string;
+  confirmed_by: string | null;
+  confirmed_at: string | null;
+};
+export type QuarantineSetting = "off" | "label" | "strip" | "block";
+export type Access = {
+  tool_approval_mode: ToolApprovalMode;
+  quarantine_action: QuarantineSetting;
+  quarantine_servers: Record<string, QuarantineSetting>;
+};
+export type QueuedTool = Tool & {
+  server_name: string;
+  approval_id: string | null;
+  waiting_since: string;
+  detection_ids: string[];
 };
 export type ArgRule = {
   matches?: string;

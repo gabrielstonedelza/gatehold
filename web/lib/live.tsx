@@ -15,6 +15,8 @@ const AFFECTED = {
   event: ["overview", "agents", "servers", "tools"],
   detection: ["overview", "detections", "cases", "events"],
   case: ["cases", "detections"],
+  approval: ["approvals", "overview"],
+  switch: ["kill-switches", "agents", "overview"],
 } as const;
 const REFRESH_MS = 2000;
 const RETRY_MS = 10_000;

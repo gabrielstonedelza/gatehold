@@ -225,6 +225,28 @@ class EventStore:
             counts[agent_id, Decision(decision), hour] = number
         return counts
 
+    def count_denials(self, since: datetime) -> dict[str, int]:
+        """Tool calls that agents' profiles denied, by agent, since then."""
+        first = since.astimezone(UTC)
+        with self._lock, _connect() as db:
+            files = [
+                str(path)
+                for day in self._root.glob("date=*")
+                if day.name.removeprefix("date=") >= first.date().isoformat()
+                for path in day.glob("agent=*/*.parquet")
+            ]
+            if not files:
+                return {}
+            rows = db.execute(
+                "SELECT agent_id, count(DISTINCT id) "  # noqa: S608
+                f"FROM {_FILES} "
+                "WHERE ts >= ? AND method = 'tools/call' AND direction = 'request' "
+                "AND profile_decision = 'deny' AND policy_decision <> 'allow' "
+                "GROUP BY ALL",
+                [files, first.replace(tzinfo=None)],
+            ).fetchall()
+        return {agent_id: number for agent_id, number in rows}
+
     def query_calls(
         self,
         *,

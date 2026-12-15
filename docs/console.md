@@ -21,12 +21,14 @@ Answers three questions: is anything wrong, what is going on, and what needs you
 - **Traffic through the gate** shows calls on their way from agents to servers. New ones appear as they happen.
   In between, the latest are shown again, and the line below says so.
 
-- The four numbers lead to what is behind them.
+- The numbers lead to what is behind them. **Pending approvals** counts calls that wait for a person.
 - **Detections, last 14 days** shows each day by severity. Select a day to see its detections.
 - **Needs attention** lists the most serious open detections.
 - **Inventory to review** lists servers that nobody approved, and tools that changed.
-- It counts tools that wait for [approval](agents.md#tool-approval) and agents without an
-  [owner](agents.md#the-agent-register).
+- **Agents without an owner** lists agents that nobody in the [register](agents.md#the-agent-register)
+  answers for.
+- **Stop everything** engages a [kill switch](control.md#kill-switches) for all tool calls. While any switch
+  is engaged, a red banner on every page says what it stops.
 
 ## Live activity
 
@@ -36,7 +38,7 @@ Every tool call, newest first. Filter by agent, server or decision. **Pause** ho
 and counts what is new.
 
 A row opens the details: the arguments and the answer without secrets, how long it took, what else happened in
-the session, and detections about it.
+the session, and detections about it. **Kill switch** there stops that session.
 
 ## Detections
 
@@ -45,6 +47,14 @@ the session, and detections about it.
 The list starts with what is open and most serious. The details say what happened, show the excerpt and the
 calls that prove it, and advise what to do. The buttons decide on one detection, and the boxes select several
 at once. [What each rule means](detections.md).
+
+## Approvals
+
+Calls that wait for a person, with the time that is left before they are denied. It turns orange under 30
+seconds, and the number beside **Approvals** in the menu counts them. A row opens the arguments without
+secrets, why the call waits, and what else the session did. Analysts and administrators choose **Approve
+once**, **Approve for session**, **Deny** or **Deny and kill session**; `a` approves the current one once and
+`d` denies it. [How approvals work](control.md#approval-requests).
 
 ## Cases
 
@@ -68,16 +78,30 @@ be relied on. **Export report** saves all of it as Markdown or PDF.
 Serious detections with high confidence open a case by themselves. Further ones about the same agent within an
 hour join it.
 
+## Agents
+
+Every agent, with its owner, risk, [profile](agents.md#profiles) mode, the calls its profile denied in the
+last 24 hours, its [usage caps](control.md#usage-caps), and whether a kill switch stops it. An agent's page
+has its profile, its latest calls, its entry in the register and its caps.
+
+The profile shows each rule as a sentence, grouped by server. **Suggested from learning** offers rules for
+what the agent has done so far, to accept or reject. **Switch to enforce** first shows what the rules would
+have done to the agent's calls of the last week, and enforces them only when you confirm. The **YAML** tab
+shows the same profile as a file.
+
 ## Inventory
 
 ![Two versions of a tool's definition side by side](images/inventory-diff.png)
 
-All agents, servers and tools that Gatehold has seen.
+All servers and tools that Gatehold has seen.
 
 - **Approve** a server after reading what its tools say. This also approves its tools as they are now.
 - **Block** a server to cut it off. Wrappers follow within about three seconds.
 - **Compare versions** shows how a tool's definition changed. Characters that people cannot see are shown as
   their number.
+- **Tool approval** lists tools that wait for an administrator, with detections about them.
+- The **Pin** column shows whether what a server is made of is [pinned](control.md#server-pins). A server's
+  details confirm and enforce its pins.
 
 ## Policies
 
@@ -102,14 +126,16 @@ first, so nothing does. [All about privacy](privacy.md).
 
 Your password and passkeys, people and their roles, the [AI analyst](analyst.md), how long data is kept, and
 the audit log. **Security** has your authenticator app, recovery codes, logins, API tokens and, for
-administrators, [agent enrollment](people.md#enrolling-agents).
+administrators, [agent enrollment](people.md#enrolling-agents). **Access control** has tool approval,
+[quarantine](control.md#quarantine), caps for all agents, and the history of kill switches.
 
 ## Keyboard shortcuts
 
 | Key | What it does |
 |---|---|
 | `⌘K`, `Ctrl+K` or `/` | Search, and go to any page |
-| `g` then `o` `a` `d` `c` `i` `p` `n` `v` `s` | Overview, activity, detections, cases, inventory, policies, integrations, privacy, settings |
+| `g` then `o` `a` `d` `r` `c` `e` `i` `p` `n` `v` `s` | Overview, activity, detections, approvals, cases, agents, inventory, policies, integrations, privacy, settings |
+| `a`, `d` | In Approvals: approve the current call once, or deny it |
 | `j` `k` `Enter` | Go through a list, and open a row |
 | `x` | Select a row |
 | `e` | Escalate a detection to a case |

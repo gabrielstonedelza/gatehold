@@ -1,6 +1,8 @@
 import {
   Activity,
+  Bot,
   Boxes,
+  Hand,
   FolderKanban,
   LayoutDashboard,
   type LucideIcon,
@@ -16,7 +18,9 @@ export const PAGES: { href: string; name: string; icon: LucideIcon; key: string 
   { href: "/overview", name: "Overview", icon: LayoutDashboard, key: "o" },
   { href: "/activity", name: "Live activity", icon: Activity, key: "a" },
   { href: "/detections", name: "Detections", icon: ShieldAlert, key: "d" },
+  { href: "/approvals", name: "Approvals", icon: Hand, key: "r" },
   { href: "/cases", name: "Cases", icon: FolderKanban, key: "c" },
+  { href: "/agents", name: "Agents", icon: Bot, key: "e" },
   { href: "/inventory", name: "Inventory", icon: Boxes, key: "i" },
   { href: "/policies", name: "Policies", icon: ScrollText, key: "p" },
   { href: "/integrations", name: "Integrations", icon: Plug, key: "n" },

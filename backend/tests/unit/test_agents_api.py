@@ -61,6 +61,13 @@ def test_every_agent_starts_learning_with_nobody_answering_for_it(client: TestCl
     assert register["needs_owner"] and not register["review_overdue"]
     (row,) = client.get("/api/agents").json()
     assert (row["profile_mode"], row["needs_owner"], row["owner_email"]) == ("learning", True, None)
+    status = (row["denials_24h"], row["caps"], row["over_cap"], row["switch_id"])
+    assert status == (0, 0, False, None)
+    cap = {"scope": "global", "metric": "calls", "window_s": 60, "limit": 5}
+    assert client.post("/api/caps", json=cap).status_code == 201
+    switch = client.post("/api/kill-switches", json={"scope": "agent", "target_id": agent_id})
+    (row,) = client.get("/api/agents").json()
+    assert (row["caps"], row["switch_id"]) == (1, switch.json()["id"])
     assert client.get("/api/agents?needs_owner=false").json() == []
     overview = client.get("/api/overview").json()
     assert overview["agents_without_owner"] == 1

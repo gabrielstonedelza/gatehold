@@ -1,5 +1,6 @@
 "use client";
 
+import { AccessSettings } from "@/components/access-settings";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, CircleCheck, MoreHorizontal, Trash2, UserPlus } from "lucide-react";
 import Link from "next/link";
@@ -44,6 +45,7 @@ export default function Settings() {
   const tabs = [
     { id: "account", name: "Your account", content: <Account /> },
     { id: "security", name: "Security", content: <Security /> },
+    { id: "access", name: "Access control", content: <AccessSettings /> },
     ...(isAdmin
       ? [
           { id: "people", name: "People", content: <People /> },

@@ -2,7 +2,10 @@
 
 import { Ban, Plug, ShieldCheck } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+
+import { PinStatus, Pins, ToolQueue, useWaitingTools } from "@/components/inventory-control";
 
 import { StatusChip, Tag } from "@/components/chips";
 import { Connect } from "@/components/connect";
@@ -16,20 +19,25 @@ import { Tabs } from "@/components/ui/tabs";
 import { call, query, useAction, useApi } from "@/lib/api";
 import { fullTime, plural, visible, words } from "@/lib/format";
 import { useCan, useNames } from "@/lib/me";
-import type { Agent, Server, ServerDetail, ServerStatus, Tool, ToolDetail } from "@/lib/types";
+import type { Agent, Server, ServerDetail, ServerPin, ServerStatus, Tool, ToolDetail } from "@/lib/types";
 import { useUrl } from "@/lib/url";
 
 const MOST = 500;
 
 export default function Inventory() {
   const url = useUrl();
-  const tab = url.get("tab") ?? "agents";
+  const router = useRouter();
+  const tab = url.get("tab") ?? "servers";
+  // Agents have a page of their own now (addendum 01, §8). Old links lead there.
+  useEffect(() => {
+    if (tab === "agents") router.replace("/agents");
+  }, [tab, router]);
   const close = () => url.set({ open: null });
   const open = url.get("open");
   return (
     <Page
       title="Inventory"
-      about="Every agent, MCP server and tool that Gatehold has seen."
+      about={<>Every MCP server and tool that Gatehold has seen. Agents are under <Link href="/agents" className="rounded-control text-accent underline">Agents</Link>.</>}
       actions={<Button onClick={() => url.set({ connect: "1" })}><Plug size={16} strokeWidth={1.75} /> Connect</Button>}
     >
       <Tabs
@@ -37,9 +45,9 @@ export default function Inventory() {
         value={tab}
         onChange={(id) => url.set({ tab: id, open: null, filter: null })}
         tabs={[
-          { id: "agents", name: "Agents", content: <Agents /> },
           { id: "servers", name: "MCP servers", content: <Servers /> },
           { id: "tools", name: "Tools", content: <Tools /> },
+          { id: "approval", name: <ApprovalTab />, content: <ToolQueue /> },
         ]}
       />
       <ServerDrawer id={tab === "servers" ? open : null} onClose={close} />
@@ -53,29 +61,20 @@ export default function Inventory() {
 
 const nothing = <Empty title="Nothing seen yet"><p>Agents, servers and tools appear here once a server runs through Gatehold.</p></Empty>;
 
-function Full({ rows }: { rows: unknown[] }) {
-  return rows.length >= MOST ? <p className="text-xs text-muted">Only the newest {MOST} are shown.</p> : null;
+function ApprovalTab() {
+  const waiting = useWaitingTools();
+  return <span>Tool approval{waiting > 0 && <span className="ml-1.5 text-muted tabular-nums">({waiting})</span>}</span>;
 }
 
-function Agents() {
-  const agents = useApi<Agent[]>(`agents?limit=${MOST}`);
-  const columns = useMemo<Columns<Agent>>(() => {
-    const column = columnsOf<Agent>();
-    return column.columns([
-      column.accessor("name", { header: "Agent", cell: ({ row }) => <Link href={`/activity?agent_id=${row.original.id}`} className="rounded-control font-medium text-primary hover:underline">{row.original.name}</Link> }),
-      column.accessor("host", { header: "Runs on" }),
-      column.accessor("client_type", { header: "Type", cell: ({ row }) => <Tag>{row.original.client_type}</Tag> }),
-      column.accessor("first_seen", { header: "First seen", cell: ({ row }) => fullTime(row.original.first_seen) }),
-      column.accessor("last_seen", { header: "Last seen", cell: ({ row }) => <Age ts={row.original.last_seen} /> }),
-    ]);
-  }, []);
-  return <Loaded query={agents}>{(rows) => <DataTable label="Agents" rows={rows} columns={columns} empty={nothing} footer={<Full rows={rows} />} />}</Loaded>;
+function Full({ rows }: { rows: unknown[] }) {
+  return rows.length >= MOST ? <p className="text-xs text-muted">Only the newest {MOST} are shown.</p> : null;
 }
 
 function Servers() {
   const url = useUrl();
   const status = url.get("filter") ?? "";
   const servers = useApi<Server[]>(`servers${query({ status, limit: MOST })}`, { list: true });
+  const pins = useApi<ServerPin[]>("pins").data;
   const columns = useMemo<Columns<Server>>(() => {
     const column = columnsOf<Server>();
     return column.columns([
@@ -83,9 +82,10 @@ function Servers() {
       column.accessor("status", { header: "Status", cell: ({ row }) => <StatusChip status={row.original.status} /> }),
       column.accessor("command_or_url", { header: "Command or address", cell: ({ row }) => <span className="block max-w-lg truncate font-mono">{row.original.command_or_url}</span> }),
       column.accessor("transport", { header: "Transport", cell: ({ row }) => <Tag>{row.original.transport}</Tag> }),
+      column.display({ id: "pin", header: "Pin", cell: ({ row }) => <PinStatus pins={(pins ?? []).filter((pin) => pin.server_id === row.original.id)} /> }),
       column.accessor("last_seen", { header: "Last seen", cell: ({ row }) => <Age ts={row.original.last_seen} /> }),
     ]);
-  }, []);
+  }, [pins]);
   return (
     <Loaded query={servers}>
       {(rows) => (
@@ -232,6 +232,7 @@ function ServerDrawer({ id, onClose }: { id: string | null; onClose: () => void 
                   ))}
                 </ul>
               </Section>
+              <Pins serverId={data.id} />
               <Users agents={data.agents} />
             </>
           )}

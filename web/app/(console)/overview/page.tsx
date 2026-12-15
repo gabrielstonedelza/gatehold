@@ -1,12 +1,13 @@
 "use client";
 
-import { ChevronRight, RefreshCw, ServerCog } from "lucide-react";
+import { ChevronRight, RefreshCw, ServerCog, UserX } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { SeverityChip } from "@/components/chips";
 import { Connect } from "@/components/connect";
 import { GettingStarted } from "@/components/getting-started";
+import { KillButton } from "@/components/kill";
 import { Age, Card, Empty, Loaded, Page } from "@/components/layout";
 import { CountUp } from "@/components/motion";
 import { SeverityChart } from "@/components/severity-chart";
@@ -14,14 +15,14 @@ import { Traffic } from "@/components/traffic";
 import { useApi } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { count, plural } from "@/lib/format";
-import type { Agent, Overview } from "@/lib/types";
+import type { Agent, AgentRow, Overview } from "@/lib/types";
 
 export default function OverviewPage() {
   const overview = useApi<Overview>("overview", { refresh: 60_000 });
   const agents = useApi<Agent[]>("agents?limit=1").data;
   const unused = agents?.length === 0;
   return (
-    <Page title="Overview">
+    <Page title="Overview" actions={!unused && <KillButton scope="global" target={null} name="everything" size="md" />}>
       <GettingStarted />
       {unused ? (
         <Card className="mx-auto max-w-3xl">
@@ -71,7 +72,7 @@ function Content({ data }: { data: Overview }) {
   const most = Math.max(...data.agents.map((agent) => agent.calls), 1);
   return (
     <>
-      <div data-tour="numbers" className="stagger grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div data-tour="numbers" className="stagger grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
         <Number
           name="Open critical and high detections"
           value={critical + high}
@@ -79,7 +80,14 @@ function Content({ data }: { data: Overview }) {
           href="/detections?severity=critical&severity=high"
           serious={critical > 0}
         />
-        <Number name="Active agents" value={data.active_agents} about="Last 24 hours" href="/inventory?tab=agents" />
+        <Number
+          name="Pending approvals"
+          value={data.pending_approvals}
+          about={data.pending_approvals ? "Calls wait for a person now" : "Nothing waits for a person"}
+          href="/approvals"
+          serious={data.pending_approvals > 0}
+        />
+        <Number name="Active agents" value={data.active_agents} about="Last 24 hours" href="/agents" />
         <Number name="Tool calls" value={data.calls} trend={data.hours.map((hour) => hour.calls)} about="Last 24 hours" href={`/activity?${recent}`} />
         <Number
           name="Blocked calls"
@@ -126,6 +134,7 @@ function Content({ data }: { data: Overview }) {
             ))}
           </ul>
         </Card>
+        <Owners count={data.agents_without_owner} />
         <Card title="Inventory to review" actions={<More href="/inventory?tab=tools" />}>
           {data.changes.length === 0 && <Empty title="Nothing to review" />}
           <ul className="stagger">
@@ -151,6 +160,31 @@ function Content({ data }: { data: Overview }) {
         </Card>
       </div>
     </>
+  );
+}
+
+/** Agents that nobody answers for (addendum 01, A7). */
+function Owners({ count: number }: { count: number }) {
+  const agents = useApi<AgentRow[]>(number > 0 ? "agents?needs_owner=true&limit=5" : null).data ?? [];
+  return (
+    <Card title="Agents without an owner" actions={number > 0 && <More href="/agents?owner=none" />}>
+      {number === 0 ? <Empty title="Every agent has an owner" /> : (
+        <>
+          <p className="mb-2">{plural(number, "agent")} without anyone who answers for {number === 1 ? "it" : "them"}.</p>
+          <ul className="stagger">
+            {agents.map((agent) => (
+              <li key={agent.id}>
+                <Link href={`/agents/${agent.id}?tab=register`} className={ROW}>
+                  <UserX size={16} strokeWidth={1.75} className="shrink-0 text-severity-medium" />
+                  <span className="min-w-0 flex-1 truncate text-primary">{agent.name}</span>
+                  <span className="text-xs text-muted"><Age ts={agent.last_seen} /></span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Card>
   );
 }
 

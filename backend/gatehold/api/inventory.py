@@ -1,7 +1,7 @@
 """Inventory endpoints: agents, MCP servers and tools."""
 
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -10,7 +10,7 @@ from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
 from gatehold.api.auth import Admin, Principal, Viewer
-from gatehold.control import ProfileMode, RiskLevel, ToolApprovalState
+from gatehold.control import ProfileMode, RiskLevel, SwitchScope, ToolApprovalState
 from gatehold.events import Transport
 from gatehold.policy.model import ToolState
 from gatehold.store.inventory import ChangedError, Inventory, NotFoundError, revision
@@ -27,8 +27,10 @@ from gatehold.store.models import (
     ToolUse,
     ToolVersion,
     User,
+    now,
 )
 from gatehold.store.models import ToolApproval as ToolApprovalRow
+from gatehold.store.store import Store
 
 router = APIRouter()
 
@@ -71,6 +73,14 @@ class AgentRow(AgentView):
     owner_email: str | None
     risk_level: RiskLevel | None
     needs_owner: bool
+    denials_24h: int = 0
+    """Calls that its profile denied in the last 24 hours."""
+    caps: int = 0
+    """Usage caps for this agent, or for all agents."""
+    over_cap: bool = False
+    """Over one of them now."""
+    switch_id: str | None = None
+    """An engaged kill switch that stops this agent."""
 
 
 class ServerView(_View):
@@ -158,8 +168,22 @@ def _tool_fields(tool: Tool, db: DbSession) -> dict[str, Any]:
 
 @router.get("/agents")
 def list_agents(
-    _: Viewer, db: Db, limit: Limit = 100, offset: Offset = 0, needs_owner: bool | None = None
+    _: Viewer,
+    db: Db,
+    request: Request,
+    limit: Limit = 100,
+    offset: Offset = 0,
+    needs_owner: bool | None = None,
 ) -> list[AgentRow]:
+    store: Store = request.app.state.store
+    denials = store.events.count_denials(now() - timedelta(hours=24))
+    caps = store.caps.enabled()
+    exceeded = {one.agent_id for one in store.caps.exceeded()}
+    switches = {
+        switch.target_id: switch.id
+        for switch in store.switches.engaged()
+        if switch.scope is SwitchScope.AGENT
+    }
     owners = {user.id: user for user in db.exec(select(User))}
     rows = db.exec(
         select(Agent, AgentProfile, AgentRegister)
@@ -180,6 +204,10 @@ def list_agents(
                 owner_email=owner.email if owner else None,
                 risk_level=entry.risk_level if entry else None,
                 needs_owner=unowned,
+                denials_24h=denials.get(agent.id, 0),
+                caps=sum(cap.agent_id in (None, agent.id) for cap in caps),
+                over_cap=agent.id in exceeded or None in exceeded,
+                switch_id=switches.get(agent.id),
             )
         )
     return found[offset : offset + limit]

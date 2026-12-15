@@ -97,7 +97,12 @@ class Store:
             policies.invalidate,
         )
         options = Options(database, write, policies.invalidate)
-        switches = KillSwitches(database, write, policies.invalidate)
+
+        def switched() -> None:
+            policies.invalidate()
+            live.publish([("switch", {})])
+
+        switches = KillSwitches(database, write, switched)
         caps = UsageCaps(database, write, policies.invalidate)
         policies.profiles, policies.options, policies.switches = profiles, options, switches
         policies.caps = caps

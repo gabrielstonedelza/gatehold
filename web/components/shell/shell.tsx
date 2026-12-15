@@ -12,6 +12,7 @@ import { LiveProvider } from "@/lib/live";
 import { MeProvider } from "@/lib/me";
 import type { Me, PolicyList } from "@/lib/types";
 
+import { KillBanner } from "../kill";
 import { Tour } from "../tour";
 import { PAGES } from "./nav";
 import { Palette } from "./palette";
@@ -95,6 +96,7 @@ function Frame({ children }: { children: ReactNode }) {
       <Sidebar />
       <div className="min-w-0 flex-1">
         <Topbar onSearch={() => setSearching(true)} />
+        <KillBanner />
         <PolicyProblem />
         <main id="content" tabIndex={-1} className="outline-none">{children}</main>
       </div>

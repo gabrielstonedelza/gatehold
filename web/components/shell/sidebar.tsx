@@ -7,11 +7,12 @@ import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Menu, MenuItem, Tooltip } from "@/components/ui/overlay";
 import { useToast } from "@/components/ui/toast";
-import { call } from "@/lib/api";
+import { call, useApi } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { words } from "@/lib/format";
 import { useMe } from "@/lib/me";
 import { useStored } from "@/lib/stored";
+import type { ApprovalRequest } from "@/lib/types";
 
 import { Logo } from "../logo";
 import { useTour } from "../tour";
@@ -25,6 +26,7 @@ export function Sidebar() {
   const [state, setState] = useStored("sidebar", "open");
   const { start: startTour } = useTour();
   const narrow = state === "closed";
+  const waiting = useApi<ApprovalRequest[]>("approvals?state=pending", { refresh: 30_000 }).data?.length ?? 0;
   const logout = async () => {
     try {
       await call("auth/logout", { method: "POST" });
@@ -64,6 +66,18 @@ export function Sidebar() {
             >
               <Icon size={18} strokeWidth={1.75} className={cn("shrink-0 transition-transform group-hover:scale-110", active && "text-accent")} />
               <span className={cn("max-md:sr-only", narrow && "sr-only")}>{name}</span>
+              {href === "/approvals" && waiting > 0 && (
+                <span
+                  className={cn(
+                    "ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-severity-high-chip px-1.5 text-xs font-semibold text-severity-high tabular-nums",
+                    "max-md:absolute max-md:top-0 max-md:right-0 max-md:ml-0",
+                    narrow && "absolute top-0 right-0 ml-0",
+                  )}
+                >
+                  {waiting}
+                  <span className="sr-only"> waiting</span>
+                </span>
+              )}
             </Link>
           );
           return narrow ? <Tooltip key={href} text={name}>{link}</Tooltip> : link;
