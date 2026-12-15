@@ -29,3 +29,7 @@ test-results/
 
 # The narrated walkthrough and everything that makes it. Only for the owner.
 /walkthrough/
+
+# SQLite opens these next to a database
+*.db-shm
+*.db-wal
