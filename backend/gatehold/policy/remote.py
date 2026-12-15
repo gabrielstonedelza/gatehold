@@ -5,6 +5,7 @@ The last ones received are kept on disk, so that they stay in force while the se
 
 import os
 import threading
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -17,6 +18,9 @@ from gatehold.policy.guard import Snapshot
 log = structlog.get_logger(__name__)
 
 POLL_SECONDS = 3.0
+"""Between attempts while the server cannot be reached, or does not wait."""
+WAIT_SECONDS = 25.0
+"""How long the server holds an unchanged snapshot before saying so."""
 
 
 class UnknownPoliciesError(Exception):
@@ -33,12 +37,12 @@ class RemotePolicies:
         self._client = httpx2.Client(
             verify=settings.ssl_context(),
             trust_env=False,
-            timeout=httpx2.Timeout(3, connect=1),
+            timeout=httpx2.Timeout(WAIT_SECONDS + 10, connect=1),
             headers={"Authorization": f"Bearer {settings.load_ingest_token()}"},
         )
         self._url = f"{settings.local_url}/api/policies/snapshot"
         self._load()
-        self._refresh()
+        self._refresh(wait=0)
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="gatehold-policies", daemon=True)
         self._thread.start()
@@ -68,17 +72,25 @@ class RemotePolicies:
             log.warning("policies_not_saved", error=type(error).__name__)
 
     def _run(self) -> None:
-        while not self._stop.wait(POLL_SECONDS):
-            self._refresh()
+        while not self._stop.is_set():
+            started = time.monotonic()
+            if not self._refresh(wait=WAIT_SECONDS if self._etag else 0):
+                # After a failure, or from a server that answers at once, not all the time.
+                self._stop.wait(max(0.0, POLL_SECONDS - (time.monotonic() - started)))
 
-    def _refresh(self) -> None:
+    def _refresh(self, wait: float) -> bool:
+        """Whether something new arrived."""
         try:
             response = self._client.get(
                 self._url,
-                params={"server_id": self._server_id},
+                params={"server_id": self._server_id, "wait": wait},
                 headers={"If-None-Match": self._etag},
+                timeout=httpx2.Timeout(wait + 10, connect=1)
+                if wait
+                else httpx2.Timeout(3, connect=1),
             )
-            if response.status_code != 304:
+            changed = response.status_code != 304
+            if changed:
                 response.raise_for_status()
                 self._snapshot = Snapshot.model_validate_json(response.content)
                 self._etag = response.headers.get("etag", "")
@@ -95,12 +107,13 @@ class RemotePolicies:
                     if self._snapshot
                     else "no policies are known",
                 )
-            return
+            return False
         if self._problem:
             log.info("policies_updated_again")
             self._problem = None
+        return changed
 
     def close(self) -> None:
         self._stop.set()
-        self._thread.join(5)
-        self._client.close()
+        self._client.close()  # ends a request that is waiting
+        self._thread.join(1)

@@ -18,11 +18,15 @@ from sqlmodel import SQLModel, select
 from gatehold.config import Settings
 from gatehold.engine.engine import Engine
 from gatehold.events import EventBatch, Transport
+from gatehold.policy.guard import Guard, Snapshot
+from gatehold.policy.profile import Profile
 from gatehold.policy.profiles import Profiles
 from gatehold.policy.store import Policies
-from gatehold.proxy.conversation import Conversation, Message
+from gatehold.proxy.conversation import Conversation, Message, make_id
 from gatehold.store.accounts import Accounts
 from gatehold.store.analyst import AnalystStore
+from gatehold.store.approvals import Approvals
+from gatehold.store.caps import UsageCaps
 from gatehold.store.cases import Cases
 from gatehold.store.events import EventStore
 from gatehold.store.exporters import Exporters
@@ -40,8 +44,10 @@ from gatehold.store.models import (
 )
 from gatehold.store.options import Options
 from gatehold.store.outbox import Outbox
+from gatehold.store.pins import Pins
 from gatehold.store.register import Register
 from gatehold.store.store import Store
+from gatehold.store.switches import KillSwitches
 from gatehold.store.tokens import ApiTokens, EnrollmentTokens
 from gatehold.store.vault import Vault
 from gatehold.store.writer import Writer
@@ -150,10 +156,12 @@ class _Run:
         outbox = Outbox()
         write = Writer(database, live, outbox)
         vault = Vault(Settings())
+        inventory, switches = Inventory(write), KillSwitches(database, write)
+        caps = UsageCaps(database, write)
         self.store = Store(
             database=database,
             events=cast(EventStore, _NoEvents()),
-            inventory=Inventory(write),
+            inventory=inventory,
             engine=self.engine,
             policies=Policies(database, write, None),
             accounts=Accounts(database, write, vault),
@@ -162,6 +170,10 @@ class _Run:
             profiles=Profiles(database, write, {}),
             options=Options(database, write),
             register=Register(database, write),
+            switches=switches,
+            caps=caps,
+            pins=Pins(database, write, self.engine),
+            approvals=Approvals(database, write, inventory, switches, outbox, live),
             cases=Cases(write),
             live=live,
             outbox=outbox,
@@ -175,6 +187,17 @@ class _Run:
         }
         for name, server in (self.session.get("servers") or {}).items():
             self.servers[name] = {"approved": True, **server}
+        # The agent's profile, which the guard applies as the proxy would.
+        self.guard: Guard | None = None
+        if profile := self.session.get("profile"):
+            agent = make_id("claude-code", "laptop")
+            snapshot = Snapshot(
+                policies=[],
+                server_status=ServerStatus.APPROVED,
+                tools={},
+                profiles={agent: Profile.model_validate(profile)},
+            )
+            self.guard = Guard(lambda _: snapshot, "closed")
 
     def exchange(
         self, server: str, client: str, method: str, params: Any, answer: dict[str, Any]
@@ -193,14 +216,18 @@ class _Run:
         )
         self.next_id += 1
         head = {"jsonrpc": "2.0", "id": self.next_id}
-        for body, from_agent in (
-            ({**head, "method": method, "params": params}, True),
-            ({**head, **answer}, False),
-        ):
-            clock = (self.ts - START).total_seconds()
-            message = Message(json.dumps(body).encode(), from_agent, self.ts, clock)
-            self.store.add(conversation.observe(message))
-            self.ts += timedelta(milliseconds=200)
+        request = json.dumps({**head, "method": method, "params": params}).encode()
+        check = self.guard.check(request, conversation) if self.guard else None
+        clock = (self.ts - START).total_seconds()
+        rulings = check.rulings if check else ()
+        self.store.add(conversation.observe(Message(request, True, self.ts, clock, rulings)))
+        self.ts += timedelta(milliseconds=200)
+        if check and check.blocked:
+            return  # the server never hears of it
+        clock = (self.ts - START).total_seconds()
+        message = Message(json.dumps({**head, **answer}).encode(), False, self.ts, clock)
+        self.store.add(conversation.observe(message))
+        self.ts += timedelta(milliseconds=200)
 
     def list_tools(self, server: str, client: str, tools: dict[str, Any]) -> None:
         listed = []

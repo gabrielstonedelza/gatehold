@@ -5,6 +5,7 @@ import Link from "next/link";
 import { type FormEvent, useEffect, useState } from "react";
 
 import { Tags } from "@/components/chips";
+import { AiLabel, CitedText } from "@/components/cited";
 import { Content, Empty, Loading, Problem, Section } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
@@ -80,11 +81,18 @@ function AnalystDialog({ task, about: given, title, onClose }: Omit<Props, "labe
           </>
         }
       >
-        {reply.text && <p className="break-words whitespace-pre-wrap text-primary">{visible(reply.text)}</p>}
+        {reply.text && <CitedText text={reply.text} />}
         {reply.result && <Result result={reply.result} onFollow={onClose} />}
-        <p className="text-xs text-muted">
-          {reply.result ? `The search was written by ${reply.model} and run by Gatehold. Check that it is what you meant.` : `Written by ${reply.model}. It can be wrong, so check it against the evidence.`}
-        </p>
+        <AiLabel
+          model={reply.model}
+          extra={
+            reply.result
+              ? "The model wrote the search; Gatehold ran it. Each row links to its evidence."
+              : reply.dropped
+                ? `${plural(reply.dropped, "claim")} without evidence left out.`
+                : undefined
+          }
+        />
       </Dialog>
     );
   }

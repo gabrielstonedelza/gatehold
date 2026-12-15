@@ -1,16 +1,21 @@
 """Settings that administrators change in the console, kept in the database."""
 
+import json
 from collections.abc import Callable
 
 from sqlalchemy import Engine
 from sqlmodel import Session as DbSession
 
-from gatehold.control import ToolApprovalMode
+from gatehold.control import QuarantineAction, QuarantineSetting, ToolApprovalMode
 from gatehold.store import audit
 from gatehold.store.models import Option, now
 from gatehold.store.writer import Writer
 
 TOOL_APPROVAL = "tool_approval_mode"
+QUARANTINE = "quarantine_action"
+"""``off``, or a ``QuarantineAction``. New installs label; upgrades start with ``off``."""
+QUARANTINE_SERVERS = "quarantine_servers"
+"""JSON: what each server gets instead, by server id."""
 
 
 class Options:
@@ -58,3 +63,32 @@ class Options:
 
     def set_tool_approval(self, mode: ToolApprovalMode, *, actor: str) -> None:
         self._set(TOOL_APPROVAL, mode.value, actor)
+
+    @property
+    def quarantine(self) -> QuarantineSetting:
+        return QuarantineSetting(self._get(QUARANTINE, QuarantineSetting.LABEL.value))
+
+    @property
+    def quarantine_servers(self) -> dict[str, QuarantineSetting]:
+        try:
+            stored = json.loads(self._get(QUARANTINE_SERVERS, "{}"))
+            return {key: QuarantineSetting(value) for key, value in stored.items()}
+        except (ValueError, AttributeError):
+            return {}
+
+    def quarantine_for(self, server_id: str) -> QuarantineAction | None:
+        setting = self.quarantine_servers.get(server_id, self.quarantine)
+        return None if setting is QuarantineSetting.OFF else QuarantineAction(setting.value)
+
+    def set_quarantine(
+        self,
+        setting: QuarantineSetting,
+        servers: dict[str, QuarantineSetting],
+        *,
+        actor: str,
+    ) -> None:
+        if setting is not self.quarantine:
+            self._set(QUARANTINE, setting.value, actor)
+        if servers != self.quarantine_servers:
+            stored = json.dumps({key: value.value for key, value in sorted(servers.items())})
+            self._set(QUARANTINE_SERVERS, stored, actor)

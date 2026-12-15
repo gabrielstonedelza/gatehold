@@ -14,7 +14,7 @@ from pydantic import AnyHttpUrl
 
 from gatehold.config import Settings
 from gatehold.events import Direction
-from tests.integration.conftest import EventReader, use_policies
+from tests.integration.conftest import MANY_POLICIES, EventReader, use_policies, use_profiles
 
 Run = Callable[[Settings], None]
 
@@ -179,10 +179,15 @@ def test_added_latency_is_within_budget(live_settings: Settings, run_gatehold: R
                 times.append((time.perf_counter() - start) * 1000)
         return statistics.quantiles(times[20:], n=20)[-1]
 
-    use_policies(live_settings)
+    # As busy as the addendum's budget assumes: 200 profile rules and 50 policies.
+    use_policies(live_settings, MANY_POLICIES)
+    use_profiles(live_settings, ["python-httpx2"])
     with fake_upstream() as (port, _):
         run_gatehold(with_server(live_settings, port))
         direct = p95(f"http://127.0.0.1:{port}/mcp")
         proxied = p95(f"{live_settings.local_url}/mcp/tools")
+        other = {**CALL, "params": {"name": "other", "arguments": {}}}
+        refused = httpx2.post(f"{live_settings.local_url}/mcp/tools", json=other).json()
+        assert "does not allow" in refused["error"]["message"]  # the profile was applied
     print(f"\nHTTP p95: direct {direct:.2f} ms, through Gatehold {proxied:.2f} ms")
     assert proxied - direct < 15

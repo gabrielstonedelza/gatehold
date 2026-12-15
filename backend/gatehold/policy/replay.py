@@ -44,6 +44,8 @@ class TestResult(BaseModel):
     calls: int
     blocked: int
     alerted: int
+    held: int = 0
+    """Calls that would have waited for a person's approval."""
     not_checked: int
     """Calls with arguments too long to have been recorded completely."""
     truncated: bool
@@ -156,6 +158,7 @@ def test_policies(
             continue
         counts[ruling.policy] += 1
         result.alerted += ruling.decision is Decision.ALERT
+        result.held += ruling.approval is not None
         if ruling.decision is Decision.BLOCK:
             result.blocked += 1
             if len(result.samples) < MAX_SAMPLES:

@@ -247,8 +247,10 @@ def test_an_enforced_profile_blocks_what_it_does_not_allow() -> None:
     assert (ruling.profile_decision, ruling.matched_rule_id) == ("allow", "rule-1")
 
     check, ruling = decide(snapshot(), message("reply_to_customer"))
-    assert check.blocked and ruling.profile_decision == "require_approval"
-    assert "requires a person's approval for 'reply_to_customer'" in ruling.message
+    # Held until a person decides, not refused.
+    assert not check.blocked and ruling.profile_decision == "require_approval"
+    assert check.held is ruling and ruling.approval is not None
+    assert "asks a person to approve 'reply_to_customer'" in ruling.approval.reason
 
 
 def test_learning_records_and_monitor_alerts() -> None:

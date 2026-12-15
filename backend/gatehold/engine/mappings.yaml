@@ -67,3 +67,12 @@ classes:
     action: >-
       Check which server the agent really uses for this tool. Block the server that imitates or
       interferes with the other.
+  GH-09:
+    name: Permission probing
+    owasp: ["LLM03:2026", "LLM01:2026"] # Excessive Agency, Prompt Injection
+    # Checked on 2026-12-15 in atlas-data's ATLAS.yaml: AML.T0084.001 is "Tool Definitions",
+    # a sub-technique of "Discover AI Agent Configuration".
+    atlas: [AML.T0084.001] # Discover AI Agent Configuration: Tool Definitions
+    action: >-
+      Look at what the agent read before it started trying. If it was steered by content from
+      outside, stop the session and remove or avoid that source.

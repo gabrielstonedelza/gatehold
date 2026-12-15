@@ -11,7 +11,7 @@ from sqlmodel import Session as DbSession
 
 from gatehold.api.auth import Admin, Analyst, Viewer, check_step_up
 from gatehold.api.body import read_body
-from gatehold.control import ProfileMode, RiskLevel, ToolApprovalMode
+from gatehold.control import ProfileMode, QuarantineSetting, RiskLevel, ToolApprovalMode
 from gatehold.policy.profile import (
     Profile,
     ProfileError,
@@ -23,7 +23,7 @@ from gatehold.policy.profile import (
 from gatehold.policy.profiles import FROM_FILE, FromFileError
 from gatehold.policy.replay import ProfileResult, test_profile
 from gatehold.store.inventory import NotFoundError
-from gatehold.store.models import Agent, AgentRegister, User, now
+from gatehold.store.models import Agent, AgentRegister, McpServer, User, now
 from gatehold.store.register import OwnerError
 from gatehold.store.store import Store
 
@@ -283,11 +283,24 @@ def mark_reviewed(agent_id: str, principal: Admin, store: Stored) -> RegisterVie
 
 class AccessView(BaseModel):
     tool_approval_mode: ToolApprovalMode
+    quarantine_action: QuarantineSetting | None = None
+    """What happens to tool results with instructions for the agent in them. Unchanged if not
+    given."""
+    quarantine_servers: dict[str, QuarantineSetting] | None = None
+    """Servers that get something else, by server id. Unchanged if not given."""
+
+
+def _access(store: Store) -> AccessView:
+    return AccessView(
+        tool_approval_mode=store.options.tool_approval,
+        quarantine_action=store.options.quarantine,
+        quarantine_servers=store.options.quarantine_servers,
+    )
 
 
 @router.get("/access")
 def get_access(_: Viewer, store: Stored) -> AccessView:
-    return AccessView(tool_approval_mode=store.options.tool_approval)
+    return _access(store)
 
 
 @router.put("/access")
@@ -301,4 +314,16 @@ def set_access(change: AccessView, principal: Admin, store: Stored, request: Req
         check_step_up(request, principal)
     if change.tool_approval_mode is not current:
         store.options.set_tool_approval(change.tool_approval_mode, actor=principal.actor)
-    return AccessView(tool_approval_mode=store.options.tool_approval)
+    if change.quarantine_action is not None or change.quarantine_servers is not None:
+        servers = change.quarantine_servers
+        if servers is not None:
+            with DbSession(store.database) as db:
+                unknown = [key for key in servers if db.get(McpServer, key) is None]
+            if unknown:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, f"No server {unknown[0]}.")
+        store.options.set_quarantine(
+            change.quarantine_action or store.options.quarantine,
+            store.options.quarantine_servers if servers is None else servers,
+            actor=principal.actor,
+        )
+    return _access(store)

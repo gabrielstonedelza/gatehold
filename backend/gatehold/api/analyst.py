@@ -9,6 +9,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, StringConstraints
 from gatehold.analyst import question
 from gatehold.analyst.analyst import Analyst as Service
 from gatehold.analyst.analyst import GoneError, OffError, Task
+from gatehold.analyst.cited import LABEL, Citation, cite
 from gatehold.analyst.providers import ADDRESSES, ProviderError
 from gatehold.api.auth import Admin, Analyst, StepUp, Viewer
 from gatehold.exporters.model import Secret
@@ -82,8 +83,14 @@ class Reply(BaseModel):
     task: Task
     model: str
     text: str | None = None
+    """For summaries and explanations: only claims that cite evidence, each followed by
+    ``[detection:<id>]`` or ``[event:<id>]``."""
+    citations: list[Citation] = []
+    dropped: int = 0
+    """Claims left out because they cited no evidence."""
     result: question.Result | None = None
-    """For a question that can be answered."""
+    """For a question that can be answered. Each row is the evidence for itself."""
+    label: str = LABEL
 
 
 def _conflict(error: Exception) -> NoReturn:
@@ -178,7 +185,14 @@ async def send(wanted: Send, principal: Analyst, request: Request) -> Reply:
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(error)) from None
         return Reply(task=prepared.task, model=answer.model, result=result)
 
+    cited = cite(answer.text, prepared.refs)
     if prepared.task is Task.SUMMARIZE_CASE:
         case_id = prepared.target.removeprefix("case:")
-        await to_thread.run_sync(store.cases.set_ai_summary, case_id, answer.text, answer.model)
-    return Reply(task=prepared.task, model=answer.model, text=answer.text)
+        await to_thread.run_sync(store.cases.set_ai_summary, case_id, cited.text, answer.model)
+    return Reply(
+        task=prepared.task,
+        model=answer.model,
+        text=cited.text,
+        citations=cited.citations,
+        dropped=cited.dropped,
+    )

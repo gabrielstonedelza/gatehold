@@ -1,9 +1,11 @@
 """Policy endpoints. Policies are sent as YAML, of which JSON is a part."""
 
 import hashlib
+import time
 from datetime import timedelta
 from typing import Annotated
 
+import anyio
 from anyio import to_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
@@ -65,15 +67,36 @@ def _view(policies: Policies, policy: Policy) -> PolicyView:
     )
 
 
+WAIT_STEP = 0.1
+
+
 @router.get("/snapshot")
-def get_snapshot(server_id: str, request: Request, policies: Stored) -> Response:
-    """What a ``gatehold wrap`` process needs to decide about calls to its server."""
+async def get_snapshot(
+    server_id: str,
+    request: Request,
+    policies: Stored,
+    wait: Annotated[float, Query(ge=0, le=30)] = 0,
+) -> Response:
+    """What a ``gatehold wrap`` process needs to decide about calls to its server.
+
+    With ``wait``, an unchanged snapshot is answered only once it changes, or after that many
+    seconds: wrappers learn of a kill switch within moments, without asking all the time. Waiting
+    takes no thread, so that many wrappers can wait at once."""
     check_bearer(request, request.app.state.ingest_token)
-    content = policies.snapshot(server_id).model_dump_json(exclude_none=True).encode()
-    etag = f'"{hashlib.sha256(content).hexdigest()}"'
-    if request.headers.get("if-none-match") == etag:
-        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers={"ETag": etag})
-    return Response(content, media_type="application/json", headers={"ETag": etag})
+    deadline = time.monotonic() + wait
+    while True:
+        version = policies.version
+        snapshot = await to_thread.run_sync(policies.snapshot, server_id)
+        content = snapshot.model_dump_json(exclude_none=True).encode()
+        etag = f'"{hashlib.sha256(content).hexdigest()}"'
+        if request.headers.get("if-none-match") != etag:
+            return Response(content, media_type="application/json", headers={"ETag": etag})
+        while policies.version == version and time.monotonic() < deadline:
+            if await request.is_disconnected():
+                return Response(status_code=status.HTTP_304_NOT_MODIFIED)
+            await anyio.sleep(WAIT_STEP)
+        if policies.version == version:
+            return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers={"ETag": etag})
 
 
 @router.get("", response_model_exclude_none=True)

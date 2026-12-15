@@ -269,7 +269,7 @@ def test_tool_approval(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> N
     assert snapshot.tools["search"].approved == search["desc_hash"]
 
     # Upgrades start in monitor mode. Enforcing needs step-up.
-    assert admin.get("/api/access").json() == {"tool_approval_mode": "monitor"}
+    assert admin.get("/api/access").json()["tool_approval_mode"] == "monitor"
     settings: Settings = client.app.state.settings  # type: ignore[attr-defined]
     monkeypatch.setattr(settings, "step_up_minutes", 0)
     refused = admin.put("/api/access", json={"tool_approval_mode": "enforce"})

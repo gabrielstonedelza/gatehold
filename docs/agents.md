@@ -11,10 +11,12 @@ learn and tool approval only watches.
 
 For every tool call:
 
-1. Calls to a [blocked server](console.md#inventory) are refused.
+1. An engaged [kill switch](control.md#kill-switches), then a [blocked server](console.md#inventory).
 2. **Tool approval**, if it is enforced: tools that nobody approved, or that someone rejected, are refused.
 3. **The agent's profile**, if it monitors or enforces.
 4. **[Policies](policies.md)**.
+5. **[Usage caps](control.md#usage-caps)** that block.
+6. Calls that a rule sends for [approval](control.md#approval-requests) wait for a person.
 
 The first step that refuses a call decides. Refused calls get an error that the agent can read, with the
 reason and a reference: the id of the recorded call under **Live activity**.

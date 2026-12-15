@@ -37,6 +37,9 @@ class EventView(BaseModel):
     sensitivity_tags: list[str]
     profile_decision: str | None = None
     matched_rule_id: str | None = None
+    approval_request_id: str | None = None
+    quarantine_action: str | None = None
+    cap_triggered: str | None = None
 
 
 class Answer(BaseModel):

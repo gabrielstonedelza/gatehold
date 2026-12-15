@@ -66,6 +66,19 @@ ACCESS: dict[str, str] = {
     "POST /api/tools/{tool_id}/approve": ADMIN,
     "POST /api/tools/{tool_id}/reject": ADMIN,
     "GET /api/tool-approvals": VIEWER,
+    "GET /api/kill-switches": VIEWER,
+    "GET /api/approvals": VIEWER,
+    "GET /api/caps": VIEWER,
+    "GET /api/pins": VIEWER,
+    "PUT /api/pins/{pin_id}": ADMIN,
+    "DELETE /api/pins/{pin_id}": ADMIN,
+    "POST /api/caps": ADMIN,
+    "PUT /api/caps/{cap_id}": ADMIN,
+    "DELETE /api/caps/{cap_id}": ADMIN,
+    "GET /api/approvals/{request_id}": VIEWER,
+    "POST /api/approvals/{request_id}/decide": ANALYST,
+    "POST /api/kill-switches": ANALYST,
+    "POST /api/kill-switches/{switch_id}/release": ADMIN,
     "GET /api/access": VIEWER,
     "PUT /api/access": ADMIN,
     "GET /api/agents/{agent_id}/profile": VIEWER,
@@ -131,6 +144,7 @@ STEP_UP = {
     "DELETE /api/exporters/{exporter_id}",
     "PUT /api/analyst",
     "DELETE /api/analyst",
+    "POST /api/kill-switches/{switch_id}/release",
 }
 """Need a passkey or an authenticator code from the last few minutes."""
 
@@ -148,6 +162,10 @@ def send(browser: TestClient, endpoint: str, **more: Any) -> int:
         "exporter",
         "token",
         "agent",
+        "switch",
+        "request",
+        "cap",
+        "pin",
     )
     for name in names:
         path = path.replace(f"{{{name}_id}}", "nothing")

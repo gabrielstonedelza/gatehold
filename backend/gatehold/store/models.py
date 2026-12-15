@@ -14,6 +14,7 @@ from gatehold.control import (
     CapScope,
     Effect,
     PinType,
+    PolicyAction,
     ProfileMode,
     QuarantineAction,
     RequestState,
@@ -24,7 +25,6 @@ from gatehold.control import (
 from gatehold.events import (
     ClientType,
     Confidence,
-    Decision,
     PolicyMode,
     ServerStatus,
     Severity,
@@ -105,6 +105,8 @@ class Subject(StrEnum):
     MESSAGES = "messages"
     REGISTER = "register"
     """A weekly digest of agents without an owner."""
+    APPROVALS = "approvals"
+    """Calls that wait for a person, as they arrive."""
 
 
 class Provider(StrEnum):
@@ -269,7 +271,7 @@ class Policy(SQLModel, table=True):
     mode: PolicyMode = Field(default=PolicyMode.MONITOR, sa_type=StrEnumType(PolicyMode))
     scope: dict[str, Any] = Field(default_factory=dict, sa_type=JSON)
     conditions: dict[str, Any] = Field(default_factory=dict, sa_type=JSON)
-    action: Decision = Field(sa_type=StrEnumType(Decision))
+    action: PolicyAction = Field(sa_type=StrEnumType(PolicyAction))
     message: str = ""
     enabled: bool = True
 

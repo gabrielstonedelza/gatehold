@@ -4,6 +4,7 @@ Policies are checked first. What they allow is passed on byte for byte, and then
 threads and blocking reads keep the added latency far below a millisecond.
 """
 
+import json
 import os
 import shlex
 import shutil
@@ -13,16 +14,21 @@ import subprocess
 import sys
 import threading
 from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import PurePath
 
+import httpx2
 import structlog
 
 from gatehold.config import Settings
+from gatehold.control import RequestState
 from gatehold.engine.analyze import Analyzer
 from gatehold.engine.catalog import Catalog
 from gatehold.events import Transport
-from gatehold.policy.guard import Guard, Snapshot, Source
+from gatehold.policy.guard import Check, Guard, Snapshot, Source, refuse
+from gatehold.policy.pins import observe_command
 from gatehold.policy.remote import RemotePolicies, UnknownPoliciesError
+from gatehold.proxy.approval import Remote, Waiter, asked_for, hold, settle
 from gatehold.proxy.conversation import Conversation, make_id
 from gatehold.proxy.delivery import Delivery
 from gatehold.proxy.recorder import Recorder
@@ -78,20 +84,102 @@ class _Output:
             _write(self._descriptor, data)
 
 
-def _relay_agent(
-    target: int,
+@dataclass
+class Holder:
+    """What holding calls for approval needs."""
+
+    waiter: Waiter
+    key: bytes
+    longest: float | None
+    held: dict[str, threading.Event] = field(default_factory=dict)
+    """Calls that wait, by their JSON-RPC id, with what ends the wait early."""
+
+
+def _cancelled(line: bytes) -> str | None:
+    """The request that the agent no longer waits for, if the line says so."""
+    if b"notifications/cancelled" not in line:
+        return None
+    try:
+        message = json.loads(line)
+        return json.dumps(message["params"]["requestId"])
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def _hold(
+    line: bytes,
+    check: Check,
+    target: _Output,
     output: _Output,
     guard: Guard,
     recorder: Recorder | None,
     conversation: Conversation,
+    holder: Holder,
+) -> None:
+    """Runs in a thread of its own, so that the agent's other messages are not held up."""
+    ruling = check.held
+    assert ruling is not None  # noqa: S101 (only held calls come here)
+    message = json.loads(line)
+    key = json.dumps(message.get("id"))
+    cancelled = holder.held.get(key) or threading.Event()
+    try:
+        params = message["params"]
+        asked = asked_for(conversation, ruling, params["name"], params.get("arguments"), holder.key)
+        outcome = hold(holder.waiter, asked, longest=holder.longest, cancelled=cancelled)
+        stopped = guard.stopped(conversation) if outcome.state is RequestState.APPROVED else None
+        final = settle(line, check, outcome, stopped)
+    except Exception as error:
+        log.error("approval_not_asked", problem=type(error).__name__)
+        unasked = (
+            "Gatehold blocked this call: it needs a person's approval, "
+            "which cannot be asked for now."
+        )
+        final = refuse(line, replace(ruling, approval=None, message=unasked))
+    finally:
+        holder.held.pop(key, None)
+    if not final.blocked:
+        target.write(line)
+    elif final.reply and not cancelled.is_set():
+        output.write(final.reply + b"\n")
+    if recorder:
+        recorder.record(conversation, line, from_agent=True, rulings=final.rulings)
+
+
+def _relay_agent(
+    target: _Output,
+    output: _Output,
+    guard: Guard,
+    recorder: Recorder | None,
+    conversation: Conversation,
+    holder: Holder | None = None,
 ) -> None:
     for line in _lines(0):
         if line.isspace():
-            _write(target, line)
+            target.write(line)
+            continue
+        if holder and holder.held and (waiting := _cancelled(line)) in holder.held:
+            # The server never heard of the call, so it need not hear of this.
+            holder.held[waiting].set()
+            if recorder:
+                recorder.record(conversation, line, from_agent=True)
             continue
         check = guard.check(line, conversation)
+        if check.held is not None:
+            if holder is None:
+                unasked = "Gatehold blocked this call: it needs a person's approval."
+                check = refuse(line, replace(check.held, approval=None, message=unasked))
+            else:
+                # Before the thread starts, so that a cancellation cannot come too early.
+                holder.held[json.dumps(json.loads(line).get("id"))] = threading.Event()
+                threading.Thread(
+                    target=_hold,
+                    args=(line, check, target, output, guard, recorder, conversation, holder),
+                    name="gatehold-approval",
+                    daemon=True,
+                ).start()
+                continue
         if not check.blocked:
-            _write(target, line)
+            target.write(line)
         elif check.reply:
             output.write(check.reply + b"\n")
         if recorder:
@@ -135,6 +223,48 @@ def _policies(settings: Settings, server_id: str) -> Source:
         return _unknown
 
 
+def _pin_refusal(
+    settings: Settings, conversation: Conversation, command: Sequence[str], executable: str
+) -> str | None:
+    """Why the server must not start, if its enforced pins say so. Gatehold only compares what
+    is on this computer; if the server cannot be asked, the server starts."""
+    try:
+        observed = observe_command(command, executable)
+        with httpx2.Client(
+            verify=settings.ssl_context(),
+            trust_env=False,
+            timeout=httpx2.Timeout(5, connect=1),
+            headers={"Authorization": f"Bearer {settings.load_ingest_token()}"},
+        ) as client:
+            body = {
+                "session": conversation.info.model_dump(mode="json"),
+                "observed": [item.model_dump(mode="json") for item in observed],
+            }
+            answer = client.post(f"{settings.local_url}/api/pins/check", json=body)
+            found = answer.raise_for_status().json()
+    except Exception as error:
+        log.error("pins_not_checked", error=type(error).__name__)
+        return None
+    if not found["refused"]:
+        return None
+    return (
+        f"the MCP server '{conversation.server_name}' differs from its pin, so it was not "
+        f"started. {' '.join(found['problems'])}"
+    )
+
+
+def _holder(settings: Settings) -> Holder | None:
+    try:
+        return Holder(
+            Remote(settings),
+            settings.load_ingest_token().encode(),
+            settings.approval_hold_seconds,
+        )
+    except Exception as error:
+        log.error("approvals_not_available", error=type(error).__name__)
+        return None
+
+
 def _forward_signals(child: subprocess.Popen[bytes]) -> None:
     """Pass on requests to stop.
 
@@ -176,6 +306,10 @@ def wrap(settings: Settings, command: Sequence[str], name: str | None = None) ->
         analyzer=Analyzer(Catalog.load(settings.catalog)),
     )
 
+    if refusal := _pin_refusal(settings, conversation, command, executable):
+        print(f"gatehold: {refusal}", file=sys.stderr)
+        return 1
+
     # The server has no business with the token that lets a process submit events.
     secret = ("GATEHOLD_INGEST_TOKEN", "GATEHOLD_ENROLLMENT_TOKEN", "GATEHOLD_API_TOKEN")
     environment = {k: v for k, v in os.environ.items() if k not in secret}
@@ -196,9 +330,12 @@ def wrap(settings: Settings, command: Sequence[str], name: str | None = None) ->
 
     _forward_signals(child)
 
+    holder = _holder(settings)
+
     def relay_input() -> None:
         try:
-            _relay_agent(child_stdin.fileno(), output, guard, recorder, conversation)
+            target = _Output(child_stdin.fileno())
+            _relay_agent(target, output, guard, recorder, conversation, holder)
         except OSError:
             pass  # the server has exited
         finally:

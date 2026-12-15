@@ -48,7 +48,8 @@ severity.
     - retool: {notes: {add_note: Saves a note. Now different}}
 ```
 
-`seconds` sets the pause before a step (5 by default), `times` repeats it, `client` gives the process
+`profile` gives the agent a profile (`mode` and `rules`, as in the console), which the guard applies as
+the proxy would: calls that it blocks never reach the server. `seconds` sets the pause before a step (5 by default), `times` repeats it, `client` gives the process
 it comes from, and `error: true` makes the call fail. `history` gives the agent days of earlier
 activity, with the `tools` it already used. Placeholders such as `{{github}}`, `{{b64:text}}` and `{{tags:text}}` are filled in by
 `replay.py`, which keeps secret scanners from tripping over these files.

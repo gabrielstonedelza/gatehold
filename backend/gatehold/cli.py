@@ -290,6 +290,82 @@ def export(
         raise _fail(f"The export is not complete: {error}") from None
 
 
+@app.command()
+def kill(
+    agent: Annotated[str | None, typer.Option(help="Stop this agent, by name or id.")] = None,
+    server: Annotated[str | None, typer.Option(help="Stop calls to this server.")] = None,
+    session: Annotated[str | None, typer.Option(help="Stop this session, by id.")] = None,
+    everything: Annotated[bool, typer.Option("--all", help="Stop all tool calls.")] = False,
+    reason: Annotated[str, typer.Option(help="Shown to agents and in the console.")] = "",
+    release: Annotated[
+        str | None, typer.Option(metavar="ID", help="Release this kill switch instead.")
+    ] = None,
+) -> None:
+    """Engage a kill switch: the calls it covers are refused until it is released.
+
+    Releasing one needs the administrator token, or a person in the console.
+    """
+    import httpx2
+
+    chosen = [given for given in (agent, server, session, release) if given] + ["all"] * everything
+    if len(chosen) != 1:
+        raise _fail("Give one of --agent, --server, --session, --all or --release.")
+    settings = _load_settings()
+    try:
+        token = settings.load_cli_token()
+    except OSError as error:
+        raise _fail(f"Cannot read {error.filename}: {error.strerror}") from None
+    try:
+        with httpx2.Client(
+            base_url=f"{settings.local_url}/api",
+            verify=settings.ssl_context(),
+            trust_env=False,
+            timeout=10,
+            headers={"Authorization": f"Bearer {token}"},
+        ) as client:
+            if release:
+                response = client.post(f"/kill-switches/{release}/release")
+                _check(response)
+                typer.echo(f"Released {release}.")
+                return
+            targets: list[tuple[str, str | None]] = []
+            if everything:
+                targets = [("global", None)]
+            elif session:
+                targets = [("session", session)]
+            else:
+                kind, name = ("agent", agent) if agent else ("server", server)
+                listed = client.get("/agents" if agent else "/servers")
+                _check(listed)
+                targets = [
+                    (kind, item["id"])
+                    for item in listed.json()
+                    if name in (item["id"], item["name"])
+                ]
+                if not targets:
+                    raise _fail(f"Gatehold knows no {kind} called {name}.")
+            for scope, target in targets:
+                engaged = client.post(
+                    "/kill-switches", json={"scope": scope, "target_id": target, "reason": reason}
+                )
+                _check(engaged)
+                typer.echo(f"Engaged {engaged.json()['id']}: {scope} {target or ''}".rstrip())
+    except httpx2.HTTPError as error:
+        raise _fail(f"Gatehold is not reachable at {settings.local_url}: {error}") from None
+
+
+def _check(response: Any) -> None:
+    if response.status_code == 401:
+        raise _fail("The server does not accept the token. Set GATEHOLD_API_TOKEN.")
+    if not response.is_success:
+        try:
+            detail = response.json().get("detail")
+        except ValueError:
+            detail = None
+        message = detail.get("message") if isinstance(detail, dict) else detail
+        raise _fail(str(message or f"The server answered HTTP {response.status_code}."))
+
+
 @app.command("setup-url")
 def setup_url() -> None:
     """Print a new link for setting up Gatehold, if nobody has yet. Valid for 30 minutes."""

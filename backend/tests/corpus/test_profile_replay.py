@@ -96,7 +96,9 @@ def test_the_replay_shows_what_enforcing_does(store: Store, settings: Settings) 
         (ruling,) = check.rulings
         assert ruling.ref and ruling.profile_decision
         enforced[ruling.ref] = Effect(ruling.profile_decision)
-        assert check.blocked is (ruling.profile_decision != "allow")
+        # Denied calls are refused; those that need a person wait for one.
+        assert check.blocked is (ruling.profile_decision == "deny")
+        assert (check.held is not None) is (ruling.profile_decision == "require_approval")
         found = conversation(server).observe(Message(raw.encode(), True, ts, 0, check.rulings))
         batch.events += found.events
         batch.sessions = found.sessions

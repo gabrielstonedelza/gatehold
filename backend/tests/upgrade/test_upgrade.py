@@ -10,7 +10,7 @@ from sqlmodel import Session as DbSession
 from sqlmodel import col, func, select
 
 from gatehold.config import Settings
-from gatehold.control import ProfileMode, ToolApprovalMode, ToolApprovalState
+from gatehold.control import ProfileMode, QuarantineSetting, ToolApprovalMode, ToolApprovalState
 from gatehold.events import Transport
 from gatehold.policy.guard import Guard
 from gatehold.proxy.conversation import Conversation
@@ -114,6 +114,8 @@ def test_people_keep_their_accounts(upgraded: Store) -> None:
 def test_nothing_is_blocked_after_the_upgrade(upgraded: Store) -> None:
     """Profiles learn, tool approval only watches: every call the old release saw still passes."""
     assert upgraded.options.tool_approval is ToolApprovalMode.MONITOR
+    # Results reach agents as before.
+    assert upgraded.options.quarantine is QuarantineSetting.OFF
     with DbSession(upgraded.database) as db:
         names = {agent.id: agent.name for agent in db.exec(select(Agent))}
     guard = Guard(upgraded.policies.snapshot, "auto")

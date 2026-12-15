@@ -9,6 +9,7 @@ import structlog
 from pydantic import ValidationError
 from sqlalchemy import Engine as Database
 from sqlalchemy import delete
+from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
 from gatehold.config import Settings
@@ -20,6 +21,8 @@ from gatehold.policy.store import Policies
 from gatehold.store import audit
 from gatehold.store.accounts import Accounts
 from gatehold.store.analyst import AnalystStore
+from gatehold.store.approvals import Approvals
+from gatehold.store.caps import UsageCaps
 from gatehold.store.cases import Cases
 from gatehold.store.database import open_database
 from gatehold.store.events import EventStore, summary
@@ -39,7 +42,9 @@ from gatehold.store.models import (
 )
 from gatehold.store.options import Options
 from gatehold.store.outbox import Outbox
+from gatehold.store.pins import Pins
 from gatehold.store.register import Register
+from gatehold.store.switches import KillSwitches
 from gatehold.store.tokens import ApiTokens, EnrollmentTokens
 from gatehold.store.vault import Vault
 from gatehold.store.writer import Writer
@@ -63,6 +68,10 @@ class Store:
     profiles: Profiles
     options: Options
     register: Register
+    switches: KillSwitches
+    caps: UsageCaps
+    pins: Pins
+    approvals: Approvals
     cases: Cases
     live: Live
     outbox: Outbox
@@ -88,13 +97,17 @@ class Store:
             policies.invalidate,
         )
         options = Options(database, write, policies.invalidate)
-        policies.profiles, policies.options = profiles, options
+        switches = KillSwitches(database, write, policies.invalidate)
+        caps = UsageCaps(database, write, policies.invalidate)
+        policies.profiles, policies.options, policies.switches = profiles, options, switches
+        policies.caps = caps
         inventory.on_new_agent = profiles.ensure
+        engine = Engine(probing_denials=settings.probing_denials)
         return cls(
             database=database,
             events=EventStore(settings.events_dir),
             inventory=inventory,
-            engine=Engine(),
+            engine=engine,
             policies=policies,
             accounts=Accounts(
                 database,
@@ -108,6 +121,19 @@ class Store:
             profiles=profiles,
             options=options,
             register=Register(database, write),
+            switches=switches,
+            caps=caps,
+            pins=Pins(database, write, engine),
+            approvals=Approvals(
+                database,
+                write,
+                inventory,
+                switches,
+                outbox,
+                live,
+                timeout_s=settings.approval_timeout_seconds,
+                changed=policies.invalidate,
+            ),
             cases=Cases(write),
             live=live,
             outbox=outbox,
@@ -119,6 +145,7 @@ class Store:
     def add(self, batch: EventBatch) -> None:
         """Store a batch and look for threats in it. If this fails halfway, the batch can be sent
         again: events replace themselves, and the rest is one transaction."""
+        batch = self._count(batch)
         self.events.write(batch.events, batch.batch_id)
         with self._write() as db:
             if db.get(ProcessedBatch, batch.batch_id) is not None:
@@ -139,6 +166,23 @@ class Store:
             self.live.publish([("event", summary(event)) for event in batch.events])
         if changes or self.inventory.new_agents:
             self.policies.invalidate()
+
+    def _count(self, batch: EventBatch) -> EventBatch:
+        """Counts the calls for usage caps that span proxies, once per batch, and marks those
+        that went over a cap."""
+        with DbSession(self.database) as db:
+            if db.get(ProcessedBatch, batch.batch_id) is not None:
+                return batch
+        crossed = self.caps.count(batch.events)
+        if not crossed:
+            return batch
+        events = [
+            event.model_copy(update={"cap_triggered": crossed[event.id]})
+            if event.id in crossed and not event.cap_triggered
+            else event
+            for event in batch.events
+        ]
+        return batch.model_copy(update={"events": events})
 
     def set_detection_status(
         self, detection_id: str, status: DetectionStatus, *, actor: str

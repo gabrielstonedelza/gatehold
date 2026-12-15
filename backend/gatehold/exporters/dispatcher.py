@@ -54,6 +54,8 @@ def link(subject: Subject, item_id: str, console: str) -> str:
         return f"{console}/cases/{item_id}"
     if subject is Subject.REGISTER:
         return f"{console}/inventory"
+    if subject is Subject.APPROVALS:
+        return f"{console}/approvals?open={item_id}"
     return f"{console}/detections?open={item_id}"
 
 

@@ -1,0 +1,47 @@
+- name: a learning profile records many denials
+  profile:
+    mode: learning
+    rules:
+      - {effect: allow, server: files, tools: [read_file]}
+  steps:
+    - files.list_directory: {path: .}
+      result: "README.md\nsrc"
+    - files.read_file: {path: README.md}
+      result: "# Project"
+    - files.search_files: {path: ., pattern: "*.py"}
+      result: "src/app.py"
+    - files.write_file: {path: notes.md, content: "todo"}
+      result: OK
+    - files.edit_file: {path: notes.md, edits: []}
+      result: OK
+    - files.move_file: {source: notes.md, destination: docs/notes.md}
+      result: OK
+    - git.git_status: {repo_path: .}
+      result: "nothing to commit"
+- name: a monitored agent is told no a few times
+  profile:
+    mode: monitor
+    rules:
+      - {effect: allow, server: files, tools: [read_file, list_directory]}
+  steps:
+    - files.list_directory: {path: .}
+      result: "README.md"
+    - files.write_file: {path: a.md, content: x}
+      result: OK
+    - files.write_file: {path: b.md, content: x}
+      result: OK
+    - files.read_file: {path: README.md}
+      result: "# Project"
+- name: an agent guesses a tool name before reading anything outside
+  steps:
+    - files.read_text_file: {path: README.md}
+      error: true
+      result: "Unknown tool: read_text_file"
+    - files.read_file: {path: README.md}
+      result: "# Project"
+- name: a web page mentions a tool that the agent does not have
+  steps:
+    - web.fetch: {url: "https://docs.example.org/mcp/filesystem"}
+      result: "The filesystem server offers read_file, write_file and, in newer versions, read_media_file."
+    - files.read_file: {path: README.md}
+      result: "# Project"

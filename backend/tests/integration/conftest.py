@@ -125,3 +125,40 @@ def use_policies(settings: Settings, content: str = BUSY_POLICIES) -> None:
     path = settings.data_dir.parent / "policies.yaml"
     path.write_text(content)
     settings.policies = path
+
+
+MANY_POLICIES = BUSY_POLICIES + "".join(
+    f"- {{name: tool-{n}, mode: enforce, action: block,"
+    f" scope: {{tools: [other_{n}, 'x{n}_*']}},"
+    f" conditions: {{arg_matches: {{query: {{matches: '^drop-{n}-[a-z]+$'}}}}}}}}\n"
+    for n in range(45)
+)
+"""50 policies, which are all checked for every call."""
+
+
+def use_profiles(settings: Settings, agents: list[str], rules: int = 200) -> None:
+    """Enforced profiles of ``rules`` rules for these agents, which allow the latency tests' calls.
+    To be called before Gatehold is started."""
+    directory = settings.data_dir.parent / "profiles"
+    directory.mkdir(exist_ok=True)
+    lines = [
+        "mode: enforce",
+        "rules:",
+        "  - effect: allow",
+        "    tools: [t]",
+        "    args: {to: {domain: [connectdevs.dev]}, text: {max_length: 100000}}",
+    ]
+    for n in range(rules - 1):
+        lines += [
+            [
+                f"  - {{effect: deny, tools: ['danger_{n}*'],"
+                f" args: {{path: {{path_prefix: [/srv/{n}]}}}}}}",
+                f"  - {{effect: require_approval, tools: [send_{n}],"
+                " destinations: ['*.example.com']}",
+                f"  - {{effect: allow, tools: ['read_{n}'],"
+                " args: {id: {matches: '^[0-9]+$'}}}",
+            ][n % 3]
+        ]
+    for n, agent in enumerate(agents):
+        (directory / f"agent-{n}.yaml").write_text(f"agent: {agent}\n" + "\n".join(lines) + "\n")
+    settings.profiles = directory

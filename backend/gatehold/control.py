@@ -22,6 +22,16 @@ class Effect(StrEnum):
     DENY = "deny"
 
 
+class PolicyAction(StrEnum):
+    """What a policy does to the calls it applies to, when it is enforced."""
+
+    ALLOW = "allow"
+    ALERT = "alert"
+    BLOCK = "block"
+    REQUIRE_APPROVAL = "require_approval"
+    """The call waits until a person allows it (addendum 01, A3)."""
+
+
 class ToolApprovalMode(StrEnum):
     """What happens to tools that no administrator approved, as they are now."""
 
@@ -45,6 +55,17 @@ class RequestState(StrEnum):
     APPROVED = "approved"
     DENIED = "denied"
     EXPIRED = "expired"
+
+
+class ApprovalDecision(StrEnum):
+    """What a person decides about a call that waits (addendum 01, A3)."""
+
+    APPROVE_ONCE = "approve_once"
+    APPROVE_SESSION = "approve_session"
+    """This tool, for the rest of the session."""
+    DENY = "deny"
+    DENY_AND_KILL = "deny_and_kill"
+    """Also stops the whole session with a kill switch."""
 
 
 class CapScope(StrEnum):
@@ -88,6 +109,15 @@ class RiskLevel(StrEnum):
 
 
 class QuarantineAction(StrEnum):
+    LABEL = "label"
+    STRIP = "strip"
+    BLOCK = "block"
+
+
+class QuarantineSetting(StrEnum):
+    """A ``QuarantineAction``, or none."""
+
+    OFF = "off"
     LABEL = "label"
     STRIP = "strip"
     BLOCK = "block"

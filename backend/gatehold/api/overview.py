@@ -78,6 +78,10 @@ class Overview(BaseModel):
     changes: list[Change]
     agents_without_owner: int = 0
     tools_awaiting_approval: int = 0
+    pending_approvals: int = 0
+    """Calls that wait for a person now."""
+    kill_switches: int = 0
+    """Engaged now."""
 
 
 class Found(BaseModel):
@@ -207,6 +211,8 @@ def get_overview(_: Viewer, db: Db, request: Request) -> Overview:
             .select_from(Agent)
             .where(col(Agent.id).not_in(select(AgentRegister.agent_id)))
         ).one(),
+        pending_approvals=store.approvals.pending(),
+        kill_switches=len(store.switches.engaged()),
         tools_awaiting_approval=db.exec(
             select(func.count())
             .select_from(ToolApproval)

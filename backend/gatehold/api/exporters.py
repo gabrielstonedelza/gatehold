@@ -257,6 +257,10 @@ def export(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "The digest is only sent, not kept."
         )
+    if what is Subject.APPROVALS:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Approval requests are only sent, not kept."
+        )
 
     def lines() -> Iterator[str]:
         for kind, ts, data in _rows(store, what, since):

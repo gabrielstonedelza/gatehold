@@ -5,13 +5,14 @@ streamed on as they arrive.
 """
 
 import hashlib
+import json
 import socket
 import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from http.cookiejar import CookieJar, DefaultCookiePolicy
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 import httpx2
@@ -22,10 +23,12 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from gatehold.api.body import read_body
 from gatehold.config import Settings, is_loopback
-from gatehold.control import ENROLLMENT_HEADER
+from gatehold.control import ENROLLMENT_HEADER, PinType, RequestState
 from gatehold.engine.analyze import Analyzer
-from gatehold.events import Transport, new_id
-from gatehold.policy.guard import PASS, Guard
+from gatehold.events import Ruling, Transport, new_id
+from gatehold.policy.guard import PASS, Check, Guard, refuse
+from gatehold.policy.pins import Observed, certificate_fingerprint
+from gatehold.proxy.approval import Local, asked_for, hold_here, settle
 from gatehold.proxy.conversation import Conversation, make_id
 from gatehold.proxy.recorder import Recorder
 from gatehold.proxy.redact import Redactor
@@ -179,21 +182,22 @@ class _Body:
         return [body] if body.strip() else []
 
 
-async def _answer_with_tools(
+async def _answer_whole(
     upstream: httpx2.Response,
     conversation: Conversation,
     guard: Guard,
     recorder: Recorder,
     streaming: bool,
 ) -> Response:
-    """An answer to ``tools/list``, from which tools that the agent may not use are removed.
-    It is read whole, as it is short and has to be changed."""
+    """An answer that may have to be changed before the agent sees it: a list of tools, from
+    which tools that the agent may not use are removed, or a tool's result to quarantine. It is
+    read whole."""
     try:
         body = bytearray()
         async for chunk in upstream.aiter_raw():
             body += chunk
             if len(body) > MAX_RECORDED_BYTES:
-                refusal = "Gatehold blocked a list of tools too long to check."
+                refusal = "Gatehold blocked an answer too long to check."
                 return JSONResponse(
                     {"jsonrpc": "2.0", "id": None, "error": {"code": -32001, "message": refusal}},
                     status_code=status.HTTP_502_BAD_GATEWAY,
@@ -217,6 +221,63 @@ async def _answer_with_tools(
         (b"content-length", str(len(content)).encode()),
     ]
     return response
+
+
+TLS_CHECK_SECONDS = 300
+"""How long the certificate a server was found to present is trusted to stay the same."""
+_tls_checked: dict[str, tuple[float, str | None]] = {}
+
+
+async def _tls_refusal(state: Any, conversation: Conversation, url: str) -> str | None:
+    """Why a remote server must not be connected, if it presents another certificate than an
+    enforced pin says. A server without pins gets an unenforced one."""
+    known = _tls_checked.get(conversation.server_id)
+    if known and time.monotonic() - known[0] < TLS_CHECK_SECONDS:
+        return known[1]
+    refusal: str | None = None
+    try:
+        fingerprint = await to_thread.run_sync(certificate_fingerprint, url, None)
+        observed = [Observed(pin_type=PinType.TLS_FINGERPRINT, value=fingerprint)]
+        found = await to_thread.run_sync(state.store.pins.check, conversation.info, observed)
+        if found.refused:
+            refusal = (
+                f"Gatehold did not connect the MCP server '{conversation.server_name}': "
+                f"{' '.join(found.found)}"
+            )
+    except Exception as error:
+        # Unreachable, most likely; forwarding the request will say so.
+        log.warning("certificate_not_checked", problem=type(error).__name__)
+        return None
+    _tls_checked[conversation.server_id] = (time.monotonic(), refusal)
+    return refusal
+
+
+async def _hold(
+    body: bytes, check: Check, held: Ruling, conversation: Conversation, request: Request
+) -> Check:
+    """Until a person decides, or the agent stops waiting. Takes no thread meanwhile."""
+    state = request.app.state
+    guard: Guard = state.guard
+    try:
+        params = json.loads(body)["params"]
+        asked = asked_for(
+            conversation, held, params["name"], params.get("arguments"), state.ingest_token.encode()
+        )
+        outcome = await hold_here(
+            Local(state.store.approvals),
+            asked,
+            longest=state.settings.approval_hold_seconds,
+            gone=request.is_disconnected,
+        )
+    except Exception as error:
+        log.error("approval_not_asked", problem=type(error).__name__)
+        unasked = (
+            "Gatehold blocked this call: it needs a person's approval, "
+            "which cannot be asked for now."
+        )
+        return refuse(body, replace(held, approval=None, message=unasked))
+    stopped = guard.stopped(conversation) if outcome.state is RequestState.APPROVED else None
+    return settle(body, check, outcome, stopped)
 
 
 def _forwardable(headers: httpx2.Headers, *also_drop: str) -> list[tuple[bytes, bytes]]:
@@ -295,6 +356,11 @@ async def proxy(name: str, request: Request) -> Response:
         request.method, url, headers=headers, content=body if request.method == "POST" else None
     )
     conversation = find(session)
+    if url.scheme == "https" and (refusal := await _tls_refusal(state, conversation, str(url))):
+        return JSONResponse(
+            {"jsonrpc": "2.0", "id": None, "error": {"code": -32002, "message": refusal}},
+            status_code=status.HTTP_502_BAD_GATEWAY,
+        )
     check = PASS
     if body and len(body) > LARGE_BODY_BYTES:
         check = await to_thread.run_sync(guard.check, body, conversation)
@@ -302,6 +368,8 @@ async def proxy(name: str, request: Request) -> Response:
         check = guard.check(body, conversation)
     elif guard.blocks_server(conversation.server_id) and request.method == "GET":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Gatehold blocked this MCP server.")
+    if (held := check.held) is not None:
+        check = await _hold(body, check, held, conversation, request)
     if check.blocked:
         recorder.record(conversation, body, from_agent=True, rulings=check.rulings)
         if check.reply is None:
@@ -323,9 +391,11 @@ async def proxy(name: str, request: Request) -> Response:
     if not session:
         # The answer to ``initialize`` is what starts a session.
         name_given, asked = conversation.client_name, conversation.asked_for_tools
+        called = conversation.called
         conversation = find(upstream.headers.get("mcp-session-id"))
         conversation.client_name = conversation.client_name or name_given
         conversation.asked_for_tools |= asked
+        conversation.called |= called
         if body:
             recorder.record(conversation, body, from_agent=True, rulings=check.rulings)
 
@@ -333,8 +403,10 @@ async def proxy(name: str, request: Request) -> Response:
     reader = _EventStream() if content_type == "text/event-stream" else _Body()
     streaming = content_type == "text/event-stream"
     readable = content_type in ("text/event-stream", "application/json")
-    if conversation.asked_for_tools and readable:
-        return await _answer_with_tools(upstream, conversation, guard, recorder, streaming)
+    # Only the answer to this request, which ends, never the stream that a GET opens.
+    calling = request.method == "POST" and bool(conversation.called) and b'"tools/call"' in body
+    if (conversation.asked_for_tools or calling) and readable:
+        return await _answer_whole(upstream, conversation, guard, recorder, streaming)
 
     async def stream() -> AsyncIterator[bytes]:
         try:

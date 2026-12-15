@@ -31,6 +31,7 @@ from gatehold.events import (
     answer_id,
     new_id,
 )
+from gatehold.policy.caps import Meter
 from gatehold.proxy.redact import Redactor, to_text
 
 _CLIENT_INFO_META = "io.modelcontextprotocol/clientInfo"
@@ -127,6 +128,12 @@ class Conversation:
     enrolled: bool | None = None
     asked_for_tools: set[str] = field(default_factory=set)
     """The ids of the agent's ``tools/list`` requests, as JSON, until they are answered."""
+    meter: Meter = field(default_factory=Meter)
+    """The calls that went to the server, for usage caps per session."""
+    called: set[str] = field(default_factory=set)
+    """The ids of tool calls, as JSON, whose results may have to be quarantined."""
+    quarantined: dict[str, tuple[str, str]] = field(default_factory=dict)
+    """Results that the agent got changed, by id as JSON: the action, and the original's hash."""
     _pending: OrderedDict[tuple[bool, str], _Pending] = field(default_factory=OrderedDict)
 
     @property
@@ -235,6 +242,11 @@ class Conversation:
         if "result" not in item and "error" not in item:
             raise TypeError("not a JSON-RPC message")
         request = self._pending.pop(self._key(not message.from_agent, item), None)
+        quarantine = (
+            self.quarantined.pop(json.dumps(item.get("id")), None)
+            if not message.from_agent
+            else None
+        )
         if request:
             event_id = answer_id(request.event_id)
         body = {key: item[key] for key in ("result", "error") if key in item}
@@ -265,6 +277,7 @@ class Conversation:
             result=to_text(safe),
             tags=[*redactor.tags, *analysis.tags],
             latency_ms=(message.clock - request.clock) * 1000 if request else None,
+            quarantine=quarantine,
         )
 
     def identify(self, item: dict[str, Any]) -> None:
@@ -300,6 +313,7 @@ class Conversation:
         tags: list[str] | None = None,
         latency_ms: float | None = None,
         ruling: Ruling = _NOT_CHECKED,
+        quarantine: tuple[str, str] | None = None,
     ) -> Event:
         tags = list(tags or [])
         if ruling.policy:
@@ -322,4 +336,8 @@ class Conversation:
             sensitivity_tags=tags,
             profile_decision=ruling.profile_decision,
             matched_rule_id=ruling.matched_rule_id,
+            approval_request_id=ruling.approval_request_id,
+            cap_triggered=ruling.cap_triggered,
+            quarantine_action=quarantine[0] if quarantine else None,
+            quarantine_hash=quarantine[1] if quarantine else None,
         )

@@ -178,6 +178,9 @@ export type McpEvent = {
   sensitivity_tags: string[];
   profile_decision?: Effect | null;
   matched_rule_id?: string | null;
+  approval_request_id?: string | null;
+  quarantine_action?: string | null;
+  cap_triggered?: string | null;
 };
 export type FullEvent = McpEvent & { args_redacted: string | null; result_redacted: string | null };
 export type Call = McpEvent & {
@@ -292,6 +295,8 @@ export type Overview = {
   }[];
   agents_without_owner: number;
   tools_awaiting_approval: number;
+  pending_approvals: number;
+  kill_switches: number;
 };
 export type Found = {
   kind: "agent" | "server" | "tool" | "detection" | "case";
@@ -327,7 +332,7 @@ export type Verification = {
   last_hash: string;
 };
 
-export type Subject = "detections" | "cases" | "messages" | "register";
+export type Subject = "detections" | "cases" | "messages" | "register" | "approvals";
 export type ExporterType = "webhook" | "hec" | "cef" | "jsonl";
 export type Exporter = {
   id: string;
@@ -390,4 +395,13 @@ export type AnalystResult = {
   groups: { name: string; count: number }[];
   notes: string[];
 };
-export type AnalystReply = { task: AnalystTask; model: string; text: string | null; result: AnalystResult | null };
+export type AnalystReply = {
+  task: AnalystTask;
+  model: string;
+  /** Only claims that cite evidence, each followed by [detection:<id>] or [event:<id>]. */
+  text: string | null;
+  citations: { kind: "detection" | "event"; id: string }[];
+  dropped: number;
+  result: AnalystResult | null;
+  label: string;
+};

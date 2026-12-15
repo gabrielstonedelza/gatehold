@@ -11,9 +11,15 @@ from sqlalchemy import Engine
 from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
-from gatehold.control import ProfileMode, ToolApprovalMode, ToolApprovalState
+from gatehold.control import (
+    CapAction,
+    ProfileMode,
+    SwitchScope,
+    ToolApprovalMode,
+    ToolApprovalState,
+)
 from gatehold.events import ServerStatus
-from gatehold.policy.guard import Snapshot, ToolHashes
+from gatehold.policy.guard import Snapshot, Switch, ToolHashes
 from gatehold.policy.model import Conditions, Policy, PolicyError, Scope, parse
 from gatehold.store import audit
 from gatehold.store.inventory import NotFoundError
@@ -31,7 +37,9 @@ from gatehold.store.writer import Writer
 
 if TYPE_CHECKING:
     from gatehold.policy.profiles import Profiles
+    from gatehold.store.caps import UsageCaps
     from gatehold.store.options import Options
+    from gatehold.store.switches import KillSwitches
 
 log = structlog.get_logger(__name__)
 
@@ -63,6 +71,8 @@ class Policies:
         self._fingerprint: tuple[tuple[str, int, int], ...] | None = None
         self._version = 0
         self._snapshots: dict[str, Snapshot] = {}
+        self.switches: KillSwitches | None = None
+        self.caps: UsageCaps | None = None
         self.profiles: Profiles | None = None
         self.options: Options | None = None
         self.problem: str | None = None
@@ -149,8 +159,11 @@ class Policies:
         return {policy.name for policy in self._from_files}
 
     def enforcing(self) -> bool:
-        """Whether anything can refuse a call: a policy, tool approval or an agent's profile."""
+        """Whether anything can refuse a call: a policy, tool approval, an agent's profile or a
+        usage cap."""
         if any(policy.enforces for policy in self.all()):
+            return True
+        if self.caps is not None and any(c.action is CapAction.BLOCK for c in self.caps.enabled()):
             return True
         if self.options is not None and self.options.tool_approval is ToolApprovalMode.ENFORCE:
             return True
@@ -245,6 +258,11 @@ class Policies:
         self._version += 1
         self._snapshots = {}
 
+    @property
+    def version(self) -> int:
+        """Changes whenever a snapshot may have changed."""
+        return self._version
+
     def snapshot(self, server_id: str) -> Snapshot:
         if known := self._snapshots.get(server_id):
             return known
@@ -261,6 +279,16 @@ class Policies:
             ):
                 rejected.setdefault(tool_id, []).append(desc_hash)
             snapshot = Snapshot(
+                switches=[
+                    Switch(
+                        id=switch.id,
+                        scope=switch.scope,
+                        target_id=switch.target_id,
+                        reason=switch.reason,
+                    )
+                    for switch in (self.switches.engaged() if self.switches else [])
+                    if switch.scope is not SwitchScope.SERVER or switch.target_id == server_id
+                ],
                 policies=self.all(),
                 server_status=server.status if server else ServerStatus.UNAPPROVED,
                 tools={
@@ -274,6 +302,9 @@ class Policies:
                 tool_approval=self.options.tool_approval if self.options else ToolApprovalMode.OFF,
                 profiles=self.profiles.for_server(db, server_id) if self.profiles else {},
                 scopes=self.profiles.scopes if self.profiles else {},
+                caps=self.caps.enabled() if self.caps else [],
+                quarantine=self.options.quarantine_for(server_id) if self.options else None,
+                exceeded=self.caps.exceeded() if self.caps else [],
             )
         if version == self._version:  # otherwise something changed while this was read
             cache[server_id] = snapshot

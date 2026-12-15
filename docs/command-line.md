@@ -57,6 +57,12 @@ gatehold export detections --days 7 --format jsonl --output detections.jsonl
 `gatehold policy test` and `gatehold export` use the API token in `GATEHOLD_API_TOKEN`, or else the
 administrator token of the computer they run on.
 
+## gatehold kill
+
+Engages a [kill switch](control.md#kill-switches): `--agent NAME`, `--server NAME`, `--session ID` or
+`--all`, with `--reason`. `--release ID` releases one. It needs `GATEHOLD_API_TOKEN` of an analyst, or of
+an administrator to release.
+
 ## gatehold up
 
 Runs the server without Docker. `--host` and `--port` set where it listens. For the rest, see

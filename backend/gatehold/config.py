@@ -81,6 +81,12 @@ class Settings(BaseSettings):
     profiles: Path | None = None
     """A directory of agent profiles, one YAML file each. Changes are picked up, and profiles
     from files cannot be changed in the console."""
+    approval_timeout_seconds: int = Field(default=120, ge=10, le=86_400)
+    """How long a call waits for a person's approval, unless its rule says otherwise. Then it is
+    denied."""
+    approval_hold_seconds: int | None = Field(default=None, ge=1, le=86_400)
+    """At most this long a proxy holds a call that waits, for agents that give up sooner. Then
+    the agent is told to try again once the call was approved. Default: the whole time."""
     policy_on_failure: Literal["auto", "open", "closed"] = "auto"
     """Whether calls go through (``open``) or not (``closed``) while policies cannot be checked.
     ``auto`` is ``closed`` if any policy was blocking calls until then."""
@@ -124,6 +130,8 @@ class Settings(BaseSettings):
     """A login ends after this long without use."""
     session_longest_hours: int = Field(default=12, ge=1, le=24 * 30)
     """And after this long at the latest."""
+    probing_denials: int = Field(default=5, ge=2, le=1000)
+    """Profile denials within 10 minutes after which an agent counts as probing (GH-09)."""
     step_up_minutes: int = Field(default=5, ge=1, le=60)
     """How long proving one's identity again counts, for changes that need it."""
     unenrolled_clients: Literal["allow", "tag", "block"] = "allow"

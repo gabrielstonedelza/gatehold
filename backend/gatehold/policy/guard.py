@@ -3,15 +3,18 @@
 Every tool call goes through the same steps (addendum 01, section 3.0), and the first that blocks
 decides. Each step's outcome is recorded with the call:
 
-1. A server that an administrator blocked.
+1. Kill switches, and a server that an administrator blocked.
 2. Enrollment, which the proxies check before anything reaches this.
 4. Tool approval: calls to tools that no administrator approved as they are now.
 5. The agent's profile.
 6. Policies.
+8. Approval: a call that a profile or policy holds for a person. The guard only says so; the
+   proxies hold the call (``gatehold.proxy.approval``).
 """
 
 import json
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
@@ -20,11 +23,22 @@ from typing import Any, Literal
 import structlog
 from pydantic import BaseModel
 
-from gatehold.control import Effect, ProfileMode, ToolApprovalMode, ToolApprovalState
+from gatehold.control import (
+    CapAction,
+    CapScope,
+    Effect,
+    ProfileMode,
+    QuarantineAction,
+    SwitchScope,
+    ToolApprovalMode,
+    ToolApprovalState,
+)
 from gatehold.engine.analyze import Analysis
-from gatehold.events import Decision, Ruling, ServerStatus, client_type, new_id
+from gatehold.events import ApprovalNeed, Decision, Ruling, ServerStatus, client_type, new_id
+from gatehold.policy.caps import Cap, Exceeded
 from gatehold.policy.model import ALLOWED, Call, Policy, ToolState, agent_names, decide
 from gatehold.policy.profile import Profile
+from gatehold.policy.quarantine import quarantine
 from gatehold.proxy.conversation import Conversation, definition_hash
 from gatehold.proxy.redact import Redactor
 
@@ -37,6 +51,10 @@ OnFailure = Literal["auto", "open", "closed"]
 
 _ENVELOPE = {"jsonrpc", "id", "method", "params", "result", "error"}
 _CALL = {"name", "arguments", "_meta"}
+
+
+MAX_CALLED = 1000
+"""Tool calls that wait for a result, per conversation, for quarantine."""
 
 
 class ToolHashes(BaseModel):
@@ -56,9 +74,41 @@ class ToolHashes(BaseModel):
         return ToolApprovalState.PENDING
 
 
+class Switch(BaseModel):
+    """An engaged kill switch."""
+
+    id: str
+    scope: SwitchScope
+    target_id: str | None = None
+    reason: str = ""
+
+    def stops(self, conversation: Conversation) -> bool:
+        match self.scope:
+            case SwitchScope.GLOBAL:
+                return True
+            case SwitchScope.SERVER:
+                return self.target_id == conversation.server_id
+            case SwitchScope.AGENT:
+                return self.target_id == conversation.agent_id
+            case SwitchScope.SESSION:
+                return self.target_id == conversation.session_id
+
+    def message(self, conversation: Conversation) -> str:
+        whom = {
+            SwitchScope.GLOBAL: "all agents",
+            SwitchScope.SERVER: f"the MCP server '{conversation.server_name}'",
+            SwitchScope.AGENT: "this agent",
+            SwitchScope.SESSION: "this session",
+        }[self.scope]
+        reason = f" Reason: {self.reason}" if self.reason else ""
+        return f"Gatehold stopped this: a kill switch is engaged for {whom}.{reason}"
+
+
 class Snapshot(BaseModel):
     """Everything needed to decide about the calls to one server."""
 
+    switches: list[Switch] = []
+    """Engaged kill switches that can apply to this server."""
     policies: list[Policy]
     server_status: ServerStatus
     tools: dict[str, ToolHashes]
@@ -67,22 +117,33 @@ class Snapshot(BaseModel):
     """By agent id. Only the rules that can apply to this server."""
     scopes: dict[str, list[str]] = {}
     """Data scopes, with the tags each stands for."""
+    caps: list[Cap] = []
+    """Usage caps that are enabled."""
+    quarantine: QuarantineAction | None = None
+    """What happens to tool results with instructions for the agent in them, on this server."""
+    exceeded: list[Exceeded] = []
+    """Caps for agents or everyone that the server counted as exceeded."""
 
     @property
     def enforcing(self) -> bool:
         return (
             self.server_status is ServerStatus.BLOCKED
+            or bool(self.switches)
             or self.tool_approval is ToolApprovalMode.ENFORCE
             or any(p.enforces for p in self.policies)
             or any(p.mode is ProfileMode.ENFORCE for p in self.profiles.values())
+            or any(cap.action is CapAction.BLOCK for cap in self.caps)
         )
 
     @property
     def idle(self) -> bool:
         return (
             self.server_status is not ServerStatus.BLOCKED
+            and not self.switches
             and self.tool_approval is ToolApprovalMode.OFF
             and not self.profiles
+            and not self.caps
+            and self.quarantine is None
             and not any(policy.enabled for policy in self.policies)
         )
 
@@ -137,6 +198,11 @@ class Check:
     blocked: bool = False
     reply: bytes | None = None
     """What the agent gets in place of an answer. Nothing if it was not waiting for one."""
+
+    @property
+    def held(self) -> Ruling | None:
+        """The one call that has to wait for a person, if it does."""
+        return next((ruling for ruling in self.rulings if ruling.approval), None)
 
 
 PASS = Check()
@@ -221,15 +287,39 @@ class Guard:
             )
         if not items:
             return PASS
+        stopped = next((s for s in snapshot.switches if s.stops(conversation)), None)
+        if stopped and any("method" in item and "id" in item for item in items):
+            message = stopped.message(conversation)
+            return _refuse(
+                items, [Ruling(Decision.BLOCK, None, message, ref=_ref(item)) for item in items]
+            )
         if snapshot.server_status is ServerStatus.BLOCKED:
             return _refuse(
                 items,
                 [Ruling(Decision.BLOCK, None, refusal, ref=_ref(item)) for item in items],
             )
         rulings = [self._rule(item, conversation, snapshot) for item in items]
+        if len(items) > 1 and any(ruling.approval for ruling in rulings):
+            # One call can wait; a batch would hold up the others.
+            message = "Gatehold blocked this batch: a call in it needs a person's approval."
+            rulings = [
+                replace(r, decision=Decision.BLOCK, message=message, approval=None)
+                if r.approval
+                else r
+                for r in rulings
+            ]
         if any(ruling.decision is Decision.BLOCK for ruling in rulings):
             return _refuse(items, rulings)
         return Check(tuple(rulings))
+
+    def stopped(self, conversation: Conversation) -> str | None:
+        """Why a kill switch stops this conversation now, if one does. For calls that waited."""
+        try:
+            snapshot = self._source(conversation.server_id)
+        except Exception:
+            return None
+        found = next((s for s in snapshot.switches if s.stops(conversation)), None)
+        return found.message(conversation) if found else None
 
     @staticmethod
     def _rule(item: dict[str, Any], conversation: Conversation, snapshot: Snapshot) -> Ruling:
@@ -239,6 +329,10 @@ class Guard:
             conversation.asked_for_tools.add(json.dumps(item["id"]))
         if method != "tools/call":
             return ALLOWED
+        if snapshot.quarantine is not None and "id" in item:
+            if len(conversation.called) >= MAX_CALLED:  # refused calls get no result
+                conversation.called.clear()
+            conversation.called.add(json.dumps(item["id"]))
         params = item["params"]
         tool, arguments = params["name"], params.get("arguments")
 
@@ -264,6 +358,7 @@ class Guard:
         )
         found = Ruling(Decision.ALLOW, ref=new_id())
         alert = False
+        need: ApprovalNeed | None = None
 
         # 4. Tool approval
         if (
@@ -289,28 +384,65 @@ class Guard:
                 profile_decision=verdict.effect.value,
                 matched_rule_id=verdict.rule.id if verdict.rule else None,
             )
-            if verdict.effect is not Effect.ALLOW:
-                if profile.mode is ProfileMode.ENFORCE:
-                    message = (
-                        f"Gatehold blocked this call: the profile of '{name}' does not allow "
-                        f"'{tool}' on '{conversation.server_name}'."
-                        if verdict.effect is Effect.DENY
-                        else f"Gatehold blocked this call: the profile of '{name}' requires a "
-                        f"person's approval for '{tool}'."
-                    )
-                    return replace(found, decision=Decision.BLOCK, message=message)
+            if verdict.effect is Effect.DENY and profile.mode is ProfileMode.ENFORCE:
+                message = (
+                    f"Gatehold blocked this call: the profile of '{name}' does not allow "
+                    f"'{tool}' on '{conversation.server_name}'."
+                )
+                return replace(found, decision=Decision.BLOCK, message=message)
+            if verdict.effect is Effect.REQUIRE_APPROVAL and profile.mode is ProfileMode.ENFORCE:
+                rule = verdict.rule
+                need = ApprovalNeed(
+                    f"The profile of '{name}' asks a person to approve '{tool}'.",
+                    timeout_s=rule.approval_timeout_s if rule else None,
+                    rule_id=rule.id if rule else None,
+                )
+            elif verdict.effect is not Effect.ALLOW:
                 alert = alert or profile.mode is ProfileMode.MONITOR
 
         # 6. Policies
         ruling = decide(snapshot.policies, call)
-        decision = ruling.decision
+        decision, message = ruling.decision, ruling.message
         if decision is Decision.ALLOW and alert:
             decision = Decision.ALERT
-        return replace(found, decision=decision, policy=ruling.policy, message=ruling.message)
+
+        # 7. Usage caps. Only calls that go to the server count.
+        if decision is not Decision.BLOCK and snapshot.caps:
+            size = len(json.dumps(params, separators=(",", ":"), ensure_ascii=False).encode())
+            moment = time.time()
+            if cap := _over(snapshot, conversation, size, tool, moment):
+                found = replace(found, cap_triggered=cap.id, tags=(*found.tags, f"cap:{cap.id}"))
+                if cap.action is CapAction.BLOCK:
+                    whose = {
+                        CapScope.SESSION: "this session",
+                        CapScope.AGENT: "this agent",
+                        CapScope.GLOBAL: "all agents together",
+                    }[cap.scope]
+                    message = (
+                        f"Gatehold blocked this call: {whose} went over a usage cap of "
+                        f"{cap.describe()}."
+                    )
+                    return replace(found, decision=Decision.BLOCK, message=message)
+                if decision is Decision.ALLOW:
+                    decision = Decision.ALERT
+            conversation.meter.add(size, tool, moment)
+
+        # 8. Approval, which the profile asks for before any policy. A block wins over it.
+        need = None if decision is Decision.BLOCK else need or ruling.approval
+        return replace(
+            found,
+            decision=decision,
+            policy=ruling.policy,
+            message=message,
+            approval=need,
+        )
 
     def answer(self, raw: bytes, conversation: Conversation) -> bytes:
         """What the agent gets from the server: lists of tools leave out those that the agent
-        may not use. Anything else is passed on as it is."""
+        may not use, and results with instructions for the agent in them are quarantined.
+        Anything else is passed on as it is."""
+        if conversation.called and b'"result"' in raw:
+            raw = self._quarantine(raw, conversation)
         if not conversation.asked_for_tools or b'"tools"' not in raw:
             return raw
         try:
@@ -343,6 +475,25 @@ class Guard:
         end = raw[len(raw.rstrip()) :]
         return text.encode() + end
 
+    def _quarantine(self, raw: bytes, conversation: Conversation) -> bytes:
+        try:
+            decoded = json.loads(raw)
+            if not isinstance(decoded, dict):
+                return raw
+            key = json.dumps(decoded.get("id"))
+            if key not in conversation.called:
+                return raw
+            conversation.called.discard(key)
+            action = self._source(conversation.server_id).quarantine
+            found = quarantine(raw, action) if action else None
+        except Exception as error:
+            log.error("quarantine_failed", error=type(error).__name__)
+            return raw
+        if found is None:
+            return raw
+        conversation.quarantined[key] = (found.action.value, found.original_hash)
+        return found.raw + raw[len(raw.rstrip()) :]
+
     def _failed(self, raw: bytes, error: Exception) -> Check:
         closed = self._on_failure == "closed" or (
             self._on_failure == "auto" and self._was_enforcing
@@ -371,6 +522,18 @@ class Guard:
         return _refuse(items, [replace(ruling, ref=_ref(item)) for item in items])
 
 
+def refuse(raw: bytes, ruling: Ruling) -> Check:
+    """Refuse one call that was allowed at first, such as one that waited for a person."""
+    blocked = replace(ruling, decision=Decision.BLOCK)
+    try:
+        items = _read(raw)
+    except (ValueError, RecursionError):
+        return Check(
+            (blocked,), blocked=True, reply=json.dumps(_error(None, ruling.message)).encode()
+        )
+    return _refuse(items, [blocked] * len(items))
+
+
 def _ref(item: dict[str, Any]) -> str | None:
     return new_id() if item.get("method") == "tools/call" else None
 
@@ -389,3 +552,27 @@ def examine(conversation: Conversation, tool: str, arguments: Any) -> tuple[Anal
     analysis = conversation.analyzer.request("", tool, safe, redactor)
     analysis.tags = [*redactor.tags, *analysis.tags]
     return analysis, redactor.partial
+
+
+def _over(
+    snapshot: Snapshot, conversation: Conversation, size: int, tool: str, moment: float
+) -> Cap | None:
+    """The cap that this call goes over, if any. One that blocks comes first."""
+    agent = conversation.agent_id
+    found: Cap | None = None
+    for cap in snapshot.caps:
+        if not cap.applies(agent) or (found and found.action is CapAction.BLOCK):
+            continue
+        if cap.scope is CapScope.SESSION:
+            value = conversation.meter.value(cap.metric, cap.window_s, moment, (size, tool))
+            over = value > cap.limit
+        else:
+            over = any(
+                exceeded.cap_id == cap.id
+                and exceeded.agent_id in (None, agent)
+                and exceeded.until.timestamp() > moment
+                for exceeded in snapshot.exceeded
+            )
+        if over:
+            found = cap
+    return found

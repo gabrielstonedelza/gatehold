@@ -40,6 +40,7 @@ nav:
       - Connect agents: connect.md
       - Policies: policies.md
       - Agents and tool approval: agents.md
+      - Stop, hold and limit: control.md
       - Detections: detections.md
       - Send to other systems: integrations.md
       - AI analyst: analyst.md

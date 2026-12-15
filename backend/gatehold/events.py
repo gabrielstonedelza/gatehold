@@ -65,6 +65,17 @@ def client_type(name: str) -> ClientType:
 
 
 @dataclass(frozen=True)
+class ApprovalNeed:
+    """Why a call waits for a person, and for how long at most."""
+
+    reason: str
+    timeout_s: int | None = None
+    """Nothing for the default."""
+    rule_id: str | None = None
+    policy: str | None = None
+
+
+@dataclass(frozen=True)
 class Ruling:
     """What the policies say about a call."""
 
@@ -79,6 +90,11 @@ class Ruling:
     matched_rule_id: str | None = None
     tags: tuple[str, ...] = ()
     """What the steps before the policies noticed, such as a tool that waits for approval."""
+    approval: ApprovalNeed | None = None
+    """Set if the call may only go on once a person allows it."""
+    approval_request_id: str | None = None
+    cap_triggered: str | None = None
+    """The usage cap that the call went over."""
 
 
 class Event(BaseModel):
@@ -110,6 +126,8 @@ class Event(BaseModel):
     grant_id: str | None = None
     approval_request_id: str | None = None
     quarantine_action: str | None = None
+    quarantine_hash: str | None = None
+    """SHA-256 of the result as the server sent it, if Gatehold changed it."""
     cap_triggered: str | None = None
 
 
@@ -200,3 +218,19 @@ class EventBatch(BaseModel):
     sessions: list[SessionInfo] = []
     tool_lists: list[ToolList] = []
     signals: list[Signal] = []
+
+
+@dataclass(frozen=True)
+class Asked:
+    """What a proxy knows about a call that has to wait."""
+
+    session: SessionInfo
+    tool: str
+    args_redacted: str
+    args_digest: str
+    """Of the original arguments, keyed so that it says nothing about them."""
+    reason: str
+    risk_summary: str = ""
+    rule_id: str | None = None
+    policy: str | None = None
+    timeout_s: int | None = None

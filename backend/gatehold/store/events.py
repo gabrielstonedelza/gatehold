@@ -41,6 +41,7 @@ _COLUMNS = {
     "approval_request_id": "VARCHAR",
     "quarantine_action": "VARCHAR",
     "cap_triggered": "VARCHAR",
+    "quarantine_hash": "VARCHAR",
 }
 # Every column, even when all the files read were written before it was added: those read it
 # as empty. ``union_by_name`` alone only fills columns that some of the files have.
