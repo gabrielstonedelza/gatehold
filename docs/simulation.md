@@ -10,6 +10,8 @@ server, nothing is recorded as a call or a detection, and no alert is sent.
 Without an agent, only policies apply. With one, its profile and grants apply as well, as if it made the
 calls. Kill switches, caps and tool approval are left out, so that the result says what your rules do.
 
+![A simulation of GH-03 as one agent: every scenario stopped by its profile](images/simulation.png)
+
 - **Coverage** is the share of scenarios in which a call was refused or held for a person.
 - **Detected** is the share that raised the detections they should. A scenario of probing
   (`GH-09`) needs earlier refusals, so it is only detected when something was blocked.

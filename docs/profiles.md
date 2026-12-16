@@ -65,6 +65,16 @@ In `enforce` mode, `require_approval` holds the call for a person, as described 
 
 ## From learning to enforcing
 
+![An agent in learning mode, with rules suggested from what it did](images/agent-profile.png)
+
+In the console: **Agents**, the agent, then **Accept** or **Reject** each suggested rule and
+**Switch to enforce**. Before it enforces, Gatehold shows which recorded calls the rules would have
+stopped.
+
+![The replay before enforcing: the two calls it would have stopped](images/agent-replay.png)
+
+With the API:
+
 1. Let the agent work in `learning` mode for a while.
 2. `GET /api/agents/{id}/profile/suggestions` lists the tools it used, as `allow` rules to start from.
 3. Write the profile, and test it against what was recorded:

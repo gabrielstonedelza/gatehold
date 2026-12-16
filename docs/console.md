@@ -14,7 +14,7 @@ left, and select **Take the tour**.
 
 ## Overview
 
-![The overview with its four numbers, the chart and the lists](images/overview.png)
+![The overview with its numbers, the traffic through the gate and the getting started list](images/overview.png)
 
 Answers three questions: is anything wrong, what is going on, and what needs you?
 
