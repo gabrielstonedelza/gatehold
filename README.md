@@ -3,12 +3,14 @@
 See what your AI agents do. Stop what they shouldn't.
 
 Gatehold is a self-hosted security monitor for AI agent tool activity (MCP servers and tool
-calls). [GATEHOLD_SPEC.md](GATEHOLD_SPEC.md) is the full specification and build plan.
+calls). [GATEHOLD_SPEC.md](GATEHOLD_SPEC.md) is the full specification and build plan, and
+[GATEHOLD_SPEC_ADDENDUM_01.md](GATEHOLD_SPEC_ADDENDUM_01.md) adds the control layer.
 
-**Status:** Phase 9 (Hardening and release). Gatehold relays and records MCP traffic, keeps an
-inventory of agents, servers and tools, reports threats, blocks what your policies forbid, and has a
-console in which people work on cases. It can send what it finds to a SIEM. It blocks nothing, and sends
-nothing to another computer, until you tell it to.
+**Status:** 0.3.0, [what changed](docs/changelog.md). Gatehold relays and records MCP traffic, keeps an
+inventory of agents, servers and tools, and reports threats. It limits each agent to what it needs, holds
+risky calls for a person, blocks what your policies forbid, and can stop an agent at once. People work on
+cases in its console, and it can send what it finds to a SIEM. It blocks nothing, and sends nothing to
+another computer, until you tell it to.
 
 [What Gatehold is](docs/what-is-gatehold.md) explains the problem, the mission and the purpose.
 [Privacy](docs/privacy.md): what it records stays on your computer, and there is no telemetry.
@@ -37,11 +39,14 @@ Both ports are published on loopback only. To let others in, put TLS in front, a
 
 | Guide | What it is about |
 |---|---|
-| [Get started](docs/start.md) | From nothing to a first detection |
+| [Get started](docs/start.md) | From nothing to a first detection, and a first agent limited to what it needs |
+| [Upgrade](docs/upgrade.md) | From 0.1, without blocking anything |
 | [Your first week](docs/first-week.md) | From watching to blocking, day by day |
 | [The console](docs/console.md) | Every screen, and the keyboard shortcuts |
 | [Connect agents](docs/connect.md) | Claude Code, Cursor, remote servers |
-| [Policies](docs/policies.md), [detections](docs/detections.md) | What is blocked, and what is reported |
+| [Profiles](docs/profiles.md), [policies](docs/policies.md), [detections](docs/detections.md) | What each agent may do, what is blocked, and what is reported |
+| [Approvals](docs/approvals.md), [kill switches](docs/kill-switches.md) | Holding a call for a person, and stopping an agent |
+| [Simulation](docs/simulation.md), [reports](docs/reports.md), [AI-BOM](docs/aibom.md) | Testing your rules, and evidence for an assessment |
 | [Configuration](docs/configuration.md), [command line](docs/command-line.md), [API](docs/api.md) | Reference |
 | [Troubleshooting](docs/troubleshooting.md) | When something does not work |
 

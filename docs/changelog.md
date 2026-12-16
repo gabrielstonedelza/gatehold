@@ -1,0 +1,53 @@
+# Changes
+
+What changed in each version, and what to do about it. To upgrade, follow [Upgrade](upgrade.md).
+
+## 0.3.0 (not yet released)
+
+**Governance and testing your rules.** Nothing here is used until someone uses it.
+
+- [Temporary access](grants.md): give an agent more than its profile allows, for 15 minutes to 7 days,
+  with a reason. **Approve for 1 hour** on a held call makes one.
+- [Attack simulation](simulation.md): `gatehold simulate` and the **Simulation** page replay known
+  attacks against your rules, and say which would get through and why. It exits with 1 when one would,
+  so it can fail a pipeline.
+- [Compliance reports](reports.md) for NIST AI RMF 1.0, ISO/IEC 42001, the OWASP Top 10 for LLM
+  applications, MITRE ATLAS coverage and the agent register, to print or save as PDF.
+- [AI-BOM](aibom.md): agents, MCP servers, tools and pinned packages as CycloneDX 1.6 or CSV.
+- [Profile templates](templates.md) for five kinds of agent, applied in learning mode.
+- [Profiles drafted by AI](ai-profiles.md), shown next to the suggestions of learning and never applied
+  by themselves.
+- Documentation is arranged by the domains of CompTIA SecAI+.
+
+Migration `0011` adds three tables.
+
+## 0.2.0 (not released on its own; part of 0.3.0)
+
+**Control: what each agent may do.** After an upgrade, everything here is off or only watches.
+
+- [Profiles](profiles.md) say what one agent may do, learn from what it does, and are tested on recorded
+  calls before they enforce.
+- [Tool approval](tool-approval.md): new and changed tools wait for an administrator.
+- [Approval requests](approvals.md): a rule can hold a call until a person decides, on the new
+  **Approvals** page or with `a` and `d`.
+- [Quarantine](quarantine.md) marks, strips or blocks instructions in a tool's answer.
+- [Kill switches and usage caps](kill-switches.md), also with `gatehold kill`.
+- [Server pins](pins.md) notice when the package, program or certificate of a server changes.
+- The [agent register](register.md): an owner, purpose, risk level and review date for each agent.
+- A new detection, GH-09, for an agent that probes for what it may do.
+- AI analyst answers name the evidence for each claim, and leave out claims without any.
+- **Logging in:** a password needs a passkey or an authenticator app as well; ten recovery codes; logins
+  end after 30 minutes without use and after 12 hours; confirming with a passkey or code before changes
+  that matter; invitation links; API tokens; enrollment tokens for agents; locking after wrong attempts;
+  `gatehold admin reset`.
+- A new **Agents** page, and the agents tab of **Inventory** moved there.
+
+**Upgrading from 0.1:** update `gatehold wrap` on every computer that runs it. A wrapper of 0.1 knows
+only policies, so the controls above do not reach its agents. Accounts with only a password must add a
+passkey or an authenticator app at the next login. Migrations `0007` to `0010` give every agent a
+learning profile and a register entry, and keep approved tools approved.
+
+## 0.1.0
+
+The first version: recording MCP tool calls through `gatehold wrap` and the HTTP proxy, eight detection
+rules, policies, cases, integrations, the console, passkeys and roles, and the AI analyst.

@@ -15,8 +15,8 @@ Gatehold runs without any configuration. To change something, set environment va
 | `GATEHOLD_SERVERS` | `{}` | Remote MCP servers: names and URLs |
 | `GATEHOLD_CATALOG` | built in | File that replaces the catalog of sources and destinations |
 | `GATEHOLD_POLICIES` | unset | YAML file with policies, or a directory of such files |
-| `GATEHOLD_PROFILES` | unset | Directory of agent profiles in YAML, one a file. See [Agents](agents.md#profiles) |
-| `GATEHOLD_APPROVAL_TIMEOUT_SECONDS` | `120` | How long a call waits for a person's approval. Then it is denied. See [Approval requests](control.md#approval-requests) |
+| `GATEHOLD_PROFILES` | unset | Directory of agent profiles in YAML, one a file. See [Profiles](profiles.md) |
+| `GATEHOLD_APPROVAL_TIMEOUT_SECONDS` | `120` | How long a call waits for a person's approval. Then it is denied. See [Approval requests](approvals.md) |
 | `GATEHOLD_APPROVAL_HOLD_SECONDS` | the whole timeout | At most this long the proxy holds a waiting call. Then the agent is told to try again |
 | `GATEHOLD_PROBING_DENIALS` | `5` | Profile refusals within 10 minutes that count as probing (GH-09) |
 | `GATEHOLD_POLICY_ON_FAILURE` | `auto` | `open` lets calls through while policies cannot be checked, `closed` refuses them, `auto` refuses them if any policy was enforced |

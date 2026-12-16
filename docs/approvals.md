@@ -1,0 +1,20 @@
+# Approval requests
+
+Calls that wait for a person to decide.
+
+A [profile](profiles.md) or [policy](policies.md) rule with `effect: require_approval` holds the
+call until a person decides. Analysts and administrators decide in the console or with
+`POST /api/approvals/{id}/decide`:
+
+| Decision | What happens |
+|---|---|
+| `approve_once` | This call goes through, and the same call again within 10 minutes |
+| `approve_session` | This tool, for the rest of the session |
+| `approve_hour` | This tool on this server for an hour, for all sessions of the agent, as a [grant](grants.md) |
+| `deny` | The agent gets an error that says a person denied it |
+| `deny_and_kill` | Denied, and a kill switch stops the session |
+
+Nobody deciding within `GATEHOLD_APPROVAL_TIMEOUT_SECONDS` (120 by default, or the rule's
+`approval_timeout_s`) is a denial. An agent that cannot wait so long, or that gives up after
+`GATEHOLD_APPROVAL_HOLD_SECONDS`, gets "Waiting for approval (ref APR-…)" instead, and passes once it
+tries the same call again after a person approved it. Every decision is in the audit log.

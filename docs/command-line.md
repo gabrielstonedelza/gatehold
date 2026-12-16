@@ -54,13 +54,13 @@ gatehold export detections --days 7 --format jsonl --output detections.jsonl
 
 `--format` is `jsonl` or `cef`. Without `--output`, the result is printed.
 
-`gatehold export aibom` writes the [AI-BOM](compliance.md#ai-bom), with `--format cyclonedx` (the
+`gatehold export aibom` writes the [AI-BOM](aibom.md), with `--format cyclonedx` (the
 default) or `csv`.
 
 ## gatehold simulate
 
 Replays known attacks against the rules in force now, and says how many would be stopped. Nothing
-reaches a server. See [Simulation](compliance.md#simulation).
+reaches a server. See [Simulation](simulation.md).
 
 ```bash
 gatehold simulate
@@ -77,7 +77,7 @@ administrator token of the computer they run on.
 
 ## gatehold kill
 
-Engages a [kill switch](control.md#kill-switches): `--agent NAME`, `--server NAME`, `--session ID` or
+Engages a [kill switch](kill-switches.md): `--agent NAME`, `--server NAME`, `--session ID` or
 `--all`, with `--reason`. `--release ID` releases one. It needs `GATEHOLD_API_TOKEN` of an analyst, or of
 an administrator to release.
 

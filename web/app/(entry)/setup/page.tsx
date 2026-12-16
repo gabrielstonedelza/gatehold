@@ -158,7 +158,7 @@ function ModeStep({ next }: { next: (mode: Mode) => void }) {
     { done: () => next(mode) },
   );
   return (
-    <Step title="Choose how to start" about="You can change this at any time under Inventory.">
+    <Step title="Choose how to start" about="You can change this at any time under Settings, Access control.">
       <fieldset className="mb-5 space-y-3">
         <legend className="sr-only">Mode</legend>
         {MODES.map((one) => (
@@ -200,7 +200,7 @@ function FirstCall({ mode, back }: { mode: Mode; back: () => void }) {
       title="See the first call"
       about={
         mode === "enforce"
-          ? "Ask your agent to do something that needs the server. Its tools wait for your approval under Inventory, Tools: until then the agent does not see them."
+          ? "Ask your agent to do something that needs the server. Its tools wait for your approval under Inventory, Tool approval: until then the agent does not see them."
           : "Ask your agent to do something that needs the server, such as listing files."
       }
     >

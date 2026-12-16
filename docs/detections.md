@@ -100,7 +100,7 @@ and five active days.
 | `GH-06.large_result` | More than 5 MB in one answer, and far more than usual | Medium |
 | `GH-06.new_tool` | First use of a tool | Low |
 | `GH-06.unusual_hour` | Active at a time when it never was | Low |
-| `GH-06.usage_cap` | Went over a [usage cap](control.md#usage-caps) | Medium if the cap blocks, otherwise low |
+| `GH-06.usage_cap` | Went over a [usage cap](kill-switches.md#usage-caps) | Medium if the cap blocks, otherwise low |
 
 **What to do:** look at recent activity, and stop the agent if it is stuck.
 
@@ -111,8 +111,8 @@ and five active days.
 | `GH-07.unapproved_server` | Nobody approved this server | Medium, or low until you approve a first one |
 | `GH-07.blocked_server` | An agent tried to use a blocked server | High |
 | `GH-07.unapproved_tool` | An approved server offers a tool that it did not have then | Low |
-| `GH-07.pin_violation` | A server differs from its [pin](control.md#server-pins) | High |
-| `GH-07.review_overdue` | The [agent register](agents.md#the-agent-register) says the agent should have been reviewed by now | Info |
+| `GH-07.pin_violation` | A server differs from its [pin](pins.md) | High |
+| `GH-07.review_overdue` | The [agent register](register.md) says the agent should have been reviewed by now | Info |
 
 **What to do:** find out who added it and why. Review its tools, then approve or block it.
 
@@ -130,7 +130,7 @@ and five active days.
 
 | Rule | Meaning | Severity |
 |---|---|---|
-| `GH-09.denials` | Its [profile](agents.md#profiles) refused the agent 5 times within 10 minutes (`GATEHOLD_PROBING_DENIALS`) | Medium |
+| `GH-09.denials` | Its [profile](profiles.md) refused the agent 5 times within 10 minutes (`GATEHOLD_PROBING_DENIALS`) | Medium |
 | `GH-09.unknown_tool` | After reading something from outside, the agent called a tool that its server never offered | Medium |
 
 Both are high if the same session read injected instructions before.

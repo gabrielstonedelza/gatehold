@@ -1,7 +1,7 @@
 # Policies
 
 A policy says which tool calls to allow, alert on or block. **A call that no policy mentions is allowed.**
-To allow one agent only what it needs instead, give it a [profile](agents.md#profiles).
+To allow one agent only what it needs instead, give it a [profile](profiles.md).
 
 ```yaml
 name: block-external-email-from-coding-agents
