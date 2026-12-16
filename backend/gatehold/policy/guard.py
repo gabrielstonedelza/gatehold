@@ -335,13 +335,17 @@ class Guard:
         return Check(tuple(rulings))
 
     def stopped(self, conversation: Conversation) -> str | None:
-        """Why a kill switch stops this conversation now, if one does. For calls that waited."""
+        """Why a switch or a server block stops this conversation now. For calls that waited."""
         try:
             snapshot = self._source(conversation.server_id)
         except Exception:
             return None
         found = next((s for s in snapshot.switches if s.stops(conversation)), None)
-        return found.message(conversation) if found else None
+        if found:
+            return found.message(conversation)
+        if snapshot.server_status is ServerStatus.BLOCKED:
+            return f"Gatehold blocked the MCP server '{conversation.server_name}'."
+        return None
 
     @staticmethod
     def _rule(item: dict[str, Any], conversation: Conversation, snapshot: Snapshot) -> Ruling:

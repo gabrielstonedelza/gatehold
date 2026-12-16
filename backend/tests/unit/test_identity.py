@@ -1,5 +1,6 @@
 """Authenticator codes, and agents that identify themselves with enrollment tokens."""
 
+import base64
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -16,7 +17,7 @@ from tests.unit.test_inventory import client
 __all__ = ["client"]  # a fixture
 
 # RFC 6238, appendix B, with SHA-1 and its key "12345678901234567890".
-RFC_SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"  # noqa: S105 (published test key)
+RFC_SECRET = base64.b32encode(b"12345678901234567890").decode()
 
 
 @pytest.mark.parametrize(

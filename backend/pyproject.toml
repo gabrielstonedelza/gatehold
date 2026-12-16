@@ -71,6 +71,10 @@ packages = ["gatehold", "tests"]
 module = "re2"
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = "jsonschema"  # used only by the tests, and has no types
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 timeout = 60

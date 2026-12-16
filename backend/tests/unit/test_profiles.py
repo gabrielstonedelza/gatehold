@@ -112,6 +112,9 @@ def test_conditions_narrow_an_allow_rule_for_every_value() -> None:
         {"path": "/srv/ticketsx/1"},
         {"path": "tickets/1"},  # relative: depends on where the server runs
         {"path": ["/srv/tickets/a", "/etc/passwd"]},
+        {},  # left out: the server might default it to anywhere
+        {"path": []},
+        {"other": "/srv/tickets/1.txt"},
     ]
     for arguments in refused:
         assert judge(profile, call("read_file", arguments))[0] is Effect.DENY, arguments

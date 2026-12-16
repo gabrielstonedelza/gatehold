@@ -1,6 +1,8 @@
 """Temporary access (addendum 01, A8)."""
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -63,7 +65,11 @@ def test_a_grant_allows_what_the_profile_does_not_while_it_lasts() -> None:
         snapshot(grant(["send_*"], start=timedelta(minutes=5))),
         snapshot(grant(["send_*"], start=-timedelta(hours=2), end=-timedelta(seconds=1))),
     ):
-        assert Guard(lambda _, s=state: s, "auto").check(call("send_mail"), conversation()).blocked
+        assert Guard(fixed(state), "auto").check(call("send_mail"), conversation()).blocked
+
+
+def fixed(state: Snapshot) -> Callable[[object], Snapshot]:
+    return lambda _: state
 
 
 def test_what_the_profile_allows_is_not_put_down_to_a_grant() -> None:
@@ -85,7 +91,10 @@ def test_granting_listing_and_revoking(client: TestClient, monkeypatch: pytest.M
     analyst = person(client, Role.ANALYST)
     viewer = person(client, Role.VIEWER)
     path = f"/api/agents/{agent_id}/grants"
-    given = {"rule": {"effect": "allow", "server": "s", "tools": ["write"]}, "minutes": 60}
+    given: dict[str, Any] = {
+        "rule": {"effect": "allow", "server": "s", "tools": ["write"]},
+        "minutes": 60,
+    }
 
     assert viewer.post(path, json={**given, "reason": "Fix"}).status_code == 403
     assert analyst.post(path, json=given).status_code == 422  # a reason is required

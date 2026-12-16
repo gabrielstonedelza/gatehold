@@ -84,6 +84,13 @@ def test_a_stopped_agent_may_still_say_things_that_need_no_answer() -> None:
     assert everyone.check(call(2, "resources/read"), conversation()).blocked
 
 
+def test_a_call_that_waited_is_stopped_if_its_server_was_blocked_meanwhile() -> None:
+    blocked = Snapshot(policies=[], server_status=ServerStatus.BLOCKED, tools={}, switches=[])
+    message = Guard(lambda _: blocked, "auto").stopped(conversation())
+    assert message == "Gatehold blocked the MCP server 'files'."
+    assert guard().stopped(conversation()) is None
+
+
 def store_of(client: TestClient) -> Store:
     store: Store = client.app.state.store  # type: ignore[attr-defined]
     return store

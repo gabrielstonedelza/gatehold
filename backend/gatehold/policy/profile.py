@@ -134,11 +134,14 @@ class Rule(_Part):
             return False
         every = self.effect is Effect.ALLOW
         for path, test in (self.args or {}).items():
-            values = (
+            values = [
                 leaf
                 for item in _lookup(call.arguments, path.lower().split("."))
                 for leaf in _leaves(item)
-            )
+            ]
+            # An allow rule allows only what it has seen pass: a missing argument is not allowed.
+            if every and not values:
+                return False
             results = (test.passes(value) for value in values)
             if not (all(results) if every else any(results)):
                 return False
