@@ -122,13 +122,14 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
   );
 }
 
-export function Snippet({ text, label }: { text: string; label?: string }) {
+/** ``wrap`` breaks a long command over lines, so that all of it can be read. */
+export function Snippet({ text, label, wrap }: { text: string; label?: string; wrap?: boolean }) {
   return (
     <div className="flex items-start gap-3 rounded-control border border-subtle bg-base p-3 text-left">
       <pre
         tabIndex={0}
         aria-label={label ?? "Command"}
-        className="min-w-0 flex-1 overflow-x-auto font-mono text-xs leading-5 text-primary"
+        className={cn("min-w-0 flex-1 overflow-x-auto font-mono text-xs leading-5 text-primary", wrap && "whitespace-pre-wrap [overflow-wrap:anywhere]")}
       >
         {text}
       </pre>
