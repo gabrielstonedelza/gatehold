@@ -161,6 +161,9 @@ test("overview answers what is wrong, what happens and what needs attention", as
   await expect(page).toHaveTitle(/^\(\d+\) /);
   await bell.click();
   await expect(page.getByRole("heading", { name: "New detections" })).toBeVisible();
+  // What was new is still listed while the bell is open, though now counted as seen.
+  await expect(page.getByRole("dialog").getByRole("link", { name: /^(Critical|High|Medium|Low|Info)/ }).first()).toBeVisible();
+  await expect(page.getByText("None since you last looked.")).toBeHidden();
   await expect(detections.getByTestId("badge")).toBeHidden();
   await expect(page).not.toHaveTitle(/^\(/);
   await page.keyboard.press("Escape");

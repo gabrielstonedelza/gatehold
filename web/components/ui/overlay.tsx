@@ -170,9 +170,17 @@ export function MenuItem({ danger, ...props }: ComponentProps<typeof DropdownMen
   );
 }
 
-export function Popover({ trigger, children }: { trigger: ReactNode; children: ReactNode }) {
+export function Popover({
+  trigger,
+  children,
+  onOpenChange,
+}: {
+  trigger: ReactNode;
+  children: ReactNode;
+  onOpenChange?: (open: boolean) => void;
+}) {
   return (
-    <RadixPopover.Root>
+    <RadixPopover.Root onOpenChange={onOpenChange}>
       <RadixPopover.Trigger asChild>{trigger}</RadixPopover.Trigger>
       <RadixPopover.Portal>
         <RadixPopover.Content align="end" sideOffset={8} className={cn(PANEL, "w-96 max-w-[calc(100vw-32px)] p-4 outline-none")}>

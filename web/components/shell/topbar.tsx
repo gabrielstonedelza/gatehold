@@ -2,6 +2,7 @@
 
 import { Bell, Search } from "lucide-react";
 import Link from "next/link";
+import { useState } from "react";
 
 import { ModeChip, SeverityChip } from "@/components/chips";
 import { Age } from "@/components/layout";
@@ -11,20 +12,26 @@ import { count, useAlerts } from "@/lib/alerts";
 import { useApi } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { useLive } from "@/lib/live";
-import type { PolicyList } from "@/lib/types";
+import type { Detection, PolicyList } from "@/lib/types";
 
 function Notifications() {
   const { detections, serious, markSeen } = useAlerts();
   const unread = detections.length;
+  // Opening counts as seeing them, which empties the live list: show what there was on opening.
+  const [shown, setShown] = useState<Detection[]>([]);
   return (
     <Popover
+      onOpenChange={(open) => {
+        if (!open) return;
+        setShown(detections);
+        markSeen();
+      }}
       trigger={
         <Button
           variant="ghost"
           size="icon"
           className="relative"
           aria-label={unread ? `Notifications, ${count(unread)} new detections` : "Notifications"}
-          onClick={markSeen}
         >
           <Bell key={`bell-${unread}`} size={18} strokeWidth={1.75} className={cn(unread > 0 && "bell")} />
           {unread > 0 && (
@@ -42,9 +49,9 @@ function Notifications() {
       }
     >
       <h2 className="mb-3 font-semibold text-primary">New detections</h2>
-      {unread === 0 && <p>None since you last looked.</p>}
+      {shown.length === 0 && <p>None since you last looked.</p>}
       <ul className="max-h-96 space-y-1 overflow-y-auto">
-        {detections.slice(0, 10).map((one) => (
+        {shown.slice(0, 10).map((one) => (
           <li key={one.id}>
             <Link
               href={`/detections?open=${one.id}`}
@@ -58,7 +65,7 @@ function Notifications() {
         ))}
       </ul>
       <Link href="/detections" className="mt-3 block text-table font-medium text-accent hover:underline">
-        {unread > 10 ? `See all ${count(unread)} on Detections` : "Open Detections"}
+        {shown.length > 10 ? `See all ${count(shown.length)} on Detections` : "Open Detections"}
       </Link>
     </Popover>
   );
