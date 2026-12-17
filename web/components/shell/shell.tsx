@@ -1,14 +1,16 @@
 "use client";
 
 import { CircleAlert } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { Card, Loading, Problem } from "@/components/layout";
 import { SecondFactor, StepUp } from "@/components/security";
 import { ApiError, useApi } from "@/lib/api";
 import { useKeys } from "@/lib/keys";
+import { AlertsProvider } from "@/lib/alerts";
 import { LiveProvider } from "@/lib/live";
+import { useApplyTheme } from "@/lib/theme";
 import { MeProvider } from "@/lib/me";
 import type { Me, PolicyList } from "@/lib/types";
 
@@ -38,7 +40,9 @@ export function Shell({ children }: { children: ReactNode }) {
     <MeProvider me={me.data}>
       <StepUp me={me.data} />
       <LiveProvider>
-        <Frame>{children}</Frame>
+        <AlertsProvider>
+          <Frame>{children}</Frame>
+        </AlertsProvider>
       </LiveProvider>
     </MeProvider>
   );
@@ -59,6 +63,8 @@ function Secure() {
 
 function Frame({ children }: { children: ReactNode }) {
   const router = useRouter();
+  const path = usePathname();
+  useApplyTheme();
   const [searching, setSearching] = useState(false);
   const chord = useRef(0);
 
@@ -98,7 +104,9 @@ function Frame({ children }: { children: ReactNode }) {
         <Topbar onSearch={() => setSearching(true)} />
         <KillBanner />
         <PolicyProblem />
-        <main id="content" tabIndex={-1} className="outline-none">{children}</main>
+        <main id="content" tabIndex={-1} className="outline-none">
+          <div key={path} className="page-in">{children}</div>
+        </main>
       </div>
       <Tour />
       <Palette open={searching} onClose={() => setSearching(false)} />

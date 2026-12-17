@@ -7,19 +7,15 @@ import { ModeChip, SeverityChip } from "@/components/chips";
 import { Age } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Popover, Tooltip } from "@/components/ui/overlay";
+import { count, useAlerts } from "@/lib/alerts";
 import { useApi } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { useLive } from "@/lib/live";
-import { useStored } from "@/lib/stored";
-import type { Detection, PolicyList } from "@/lib/types";
-
-export const SERIOUS = "detections?status=open&severity=critical&severity=high&limit=10";
+import type { PolicyList } from "@/lib/types";
 
 function Notifications() {
-  const serious = useApi<Detection[]>(SERIOUS).data ?? [];
-  const [seen, setSeen] = useStored("seen", "");
-  const newest = serious.reduce((last, { updated_at }) => (updated_at > last ? updated_at : last), "");
-  const unread = newest > seen;
+  const { detections, serious, markSeen } = useAlerts();
+  const unread = detections.length;
   return (
     <Popover
       trigger={
@@ -27,18 +23,28 @@ function Notifications() {
           variant="ghost"
           size="icon"
           className="relative"
-          aria-label={unread ? "Notifications, some unread" : "Notifications"}
-          onClick={() => setSeen(newest)}
+          aria-label={unread ? `Notifications, ${count(unread)} new detections` : "Notifications"}
+          onClick={markSeen}
         >
-          <Bell key={newest} size={18} strokeWidth={1.75} className={cn(unread && "bell")} />
-          {unread && <span className="absolute top-1 right-1 size-2 rounded-full bg-accent ring-2 ring-surface" />}
+          <Bell key={`bell-${unread}`} size={18} strokeWidth={1.75} className={cn(unread > 0 && "bell")} />
+          {unread > 0 && (
+            <span
+              key={`count-${unread}`}
+              className={cn(
+                "absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] leading-none font-semibold tabular-nums ring-2 ring-surface",
+                serious ? "alarm bg-severity-high-chip text-severity-high" : "pop-in bg-accent-subtle text-accent",
+              )}
+            >
+              {count(unread)}
+            </span>
+          )}
         </Button>
       }
     >
-      <h2 className="mb-3 font-semibold text-primary">Open critical and high detections</h2>
-      {serious.length === 0 && <p>None.</p>}
+      <h2 className="mb-3 font-semibold text-primary">New detections</h2>
+      {unread === 0 && <p>None since you last looked.</p>}
       <ul className="max-h-96 space-y-1 overflow-y-auto">
-        {serious.map((one) => (
+        {detections.slice(0, 10).map((one) => (
           <li key={one.id}>
             <Link
               href={`/detections?open=${one.id}`}
@@ -51,6 +57,9 @@ function Notifications() {
           </li>
         ))}
       </ul>
+      <Link href="/detections" className="mt-3 block text-table font-medium text-accent hover:underline">
+        {unread > 10 ? `See all ${count(unread)} on Detections` : "Open Detections"}
+      </Link>
     </Popover>
   );
 }

@@ -1,17 +1,20 @@
 "use client";
 
-import { BookOpen, ChevronsUpDown, Compass, KeyRound, LogOut, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { BookOpen, Check, ChevronsUpDown, Compass, KeyRound, LogOut, Palette, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import type { ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Menu, MenuItem, Tooltip } from "@/components/ui/overlay";
 import { useToast } from "@/components/ui/toast";
+import { count, useAlerts } from "@/lib/alerts";
 import { call, useApi } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { words } from "@/lib/format";
 import { useMe } from "@/lib/me";
 import { useStored } from "@/lib/stored";
+import { THEMES, useTheme } from "@/lib/theme";
 import type { ApprovalRequest } from "@/lib/types";
 
 import { Logo } from "../logo";
@@ -27,6 +30,8 @@ export function Sidebar() {
   const { start: startTour } = useTour();
   const narrow = state === "closed";
   const waiting = useApi<ApprovalRequest[]>("approvals?state=pending", { refresh: 30_000 }).data?.length ?? 0;
+  const alerts = useAlerts();
+  const [theme, setTheme] = useTheme();
   const logout = async () => {
     try {
       await call("auth/logout", { method: "POST" });
@@ -67,16 +72,16 @@ export function Sidebar() {
               <Icon size={18} strokeWidth={1.75} className={cn("shrink-0 transition-transform group-hover:scale-110", active && "text-accent")} />
               <span className={cn("max-md:sr-only", narrow && "sr-only")}>{name}</span>
               {href === "/approvals" && waiting > 0 && (
-                <span
-                  className={cn(
-                    "ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-severity-high-chip px-1.5 text-xs font-semibold text-severity-high tabular-nums",
-                    "max-md:absolute max-md:top-0 max-md:right-0 max-md:ml-0",
-                    narrow && "absolute top-0 right-0 ml-0",
-                  )}
-                >
+                <Badge narrow={narrow}>
                   {waiting}
                   <span className="sr-only"> waiting</span>
-                </span>
+                </Badge>
+              )}
+              {href === "/detections" && alerts.detections.length > 0 && (
+                <Badge key={alerts.detections.length} narrow={narrow} quiet={!alerts.serious}>
+                  {count(alerts.detections.length)}
+                  <span className="sr-only"> new</span>
+                </Badge>
               )}
             </Link>
           );
@@ -113,6 +118,13 @@ export function Sidebar() {
           <MenuItem onSelect={() => router.push("/settings?tab=account")}>
             <KeyRound size={16} strokeWidth={1.75} /> Password and passkeys
           </MenuItem>
+          {THEMES.map((one) => (
+            <MenuItem key={one.id} onSelect={() => setTheme(one.id)}>
+              <Palette size={16} strokeWidth={1.75} />
+              <span className="flex-1">Theme: {one.name}</span>
+              {theme === one.id && <Check size={16} strokeWidth={1.75} className="text-accent" aria-label="chosen" />}
+            </MenuItem>
+          ))}
           <MenuItem onSelect={startTour}>
             <Compass size={16} strokeWidth={1.75} /> Take the tour
           </MenuItem>
@@ -125,5 +137,22 @@ export function Sidebar() {
         </Menu>
       </div>
     </aside>
+  );
+}
+
+/** Critical and high are loud; anything else is still counted. */
+function Badge({ narrow, quiet = false, children }: { narrow: boolean; quiet?: boolean; children: ReactNode }) {
+  return (
+    <span
+      data-testid="badge"
+      className={cn(
+        "ml-auto flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-xs font-semibold tabular-nums",
+        quiet ? "pop-in bg-accent-subtle text-accent" : "alarm bg-severity-high-chip text-severity-high",
+        "max-md:absolute max-md:top-0 max-md:right-0 max-md:ml-0",
+        narrow && "absolute top-0 right-0 ml-0",
+      )}
+    >
+      {children}
+    </span>
   );
 }

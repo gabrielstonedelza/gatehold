@@ -9,7 +9,13 @@ left, and select **Take the tour**.
   [tool approval](tool-approval.md) or an agent's [profile](profiles.md). MONITOR means that
   Gatehold only watches.
 - **Live:** new activity arrives by itself. **Connecting** means that the console has lost the server.
-- **The bell:** open detections of critical and high severity.
+- **New detections** are announced wherever you are, so you need not open Detections to know: a count
+  on the bell and beside Detections in the sidebar (orange when one is critical or high), a message at
+  the bottom of the screen as each one arrives, and the count in the tab's title. Opening the bell or
+  the Detections page counts as seeing them. What you have seen is kept in this browser.
+- **Themes:** Nightwatch, or one that glows: Neon, Synth or Aurora. Choose one in the menu under your
+  name, at the bottom of the sidebar. It is kept in this browser. With less motion asked for in your
+  system settings, nothing moves.
 - **The search field:** finds agents, servers, tools, detections and cases, and leads to every page.
 
 ## Overview

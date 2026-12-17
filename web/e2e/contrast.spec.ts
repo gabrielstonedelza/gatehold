@@ -74,3 +74,21 @@ test("text on filled buttons meets WCAG AA", () => {
     expect.soft(contrast(color("bg-base")[0], color(name)[0]), name).toBeGreaterThanOrEqual(4.5);
   }
 });
+
+// Each theme changes only the accent. Its text, and text on it, must read as well as Nightwatch's.
+const themes = readFileSync(join(__dirname, "../styles/themes.css"), "utf8");
+for (const [, name, body] of themes.matchAll(/data-theme="(\w+)"\]\s*\{([^}]*)\}/g)) {
+  test(`the ${name} theme meets WCAG AA`, () => {
+    const own = new Map([...(body ?? "").matchAll(/--([\w-]+):\s*([^;]+);/g)].map(([, key, value]) => [key, value]));
+    const hex = (key: string): Color => {
+      const value = own.get(key) ?? "";
+      return [1, 3, 5].map((at) => parseInt(value.slice(at, at + 2), 16)) as Color;
+    };
+    for (const accent of ["accent", "accent-hover"]) {
+      for (const background of BACKGROUNDS) {
+        expect.soft(contrast(hex(accent), color(background)[0]), `${accent} on ${background}`).toBeGreaterThanOrEqual(4.5);
+      }
+      expect.soft(contrast(color("bg-base")[0], hex(accent)), `bg-base on ${accent}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+}

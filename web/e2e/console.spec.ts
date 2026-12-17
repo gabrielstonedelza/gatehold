@@ -152,6 +152,19 @@ test("overview answers what is wrong, what happens and what needs attention", as
 
   await page.getByRole("button", { name: "Show table" }).click();
   await accessible(page, "overview-table");
+
+  // New detections are counted where they are seen, without going to look for them.
+  const detections = page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Detections/ });
+  await expect(detections.getByTestId("badge")).toHaveText(/^\d+ new$/);
+  const bell = page.getByRole("button", { name: /^Notifications, \d+ new detections$/ });
+  await expect(bell).toBeVisible();
+  await expect(page).toHaveTitle(/^\(\d+\) /);
+  await bell.click();
+  await expect(page.getByRole("heading", { name: "New detections" })).toBeVisible();
+  await expect(detections.getByTestId("badge")).toBeHidden();
+  await expect(page).not.toHaveTitle(/^\(/);
+  await page.keyboard.press("Escape");
+
   await page.getByRole("link", { name: /Open critical and high/ }).click();
   await expect(page).toHaveURL(/severity=critical&severity=high/);
 });

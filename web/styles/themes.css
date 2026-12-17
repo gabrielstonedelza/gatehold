@@ -1,0 +1,135 @@
+/*
+ * Themes that glow. Nightwatch (tokens.css) stays the default and is not changed here: a theme
+ * changes only the accent and the light around things, never the text or severity colours, so
+ * what is readable in Nightwatch stays readable. e2e/contrast.spec.ts checks each accent.
+ */
+html[data-theme="neon"] {
+  --accent: #38e1ff;
+  --accent-hover: #7aebff;
+  --accent-subtle: rgba(56, 225, 255, 0.1);
+  --glow-a: #38e1ff;
+  --glow-b: #9d6bff;
+}
+html[data-theme="synth"] {
+  --accent: #c77dff;
+  --accent-hover: #d9a3ff;
+  --accent-subtle: rgba(199, 125, 255, 0.12);
+  --glow-a: #c77dff;
+  --glow-b: #ff5fb8;
+}
+html[data-theme="aurora"] {
+  --accent: #4cf0b0;
+  --accent-hover: #86f5c9;
+  --accent-subtle: rgba(76, 240, 176, 0.1);
+  --glow-a: #4cf0b0;
+  --glow-b: #5aa7e8;
+}
+
+/* Light that drifts slowly behind the pages. */
+html[data-glow] body::before {
+  content: "";
+  position: fixed;
+  inset: -20vmax;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(40vmax 30vmax at 20% 10%, color-mix(in oklab, var(--glow-a) 13%, transparent), transparent 70%),
+    radial-gradient(36vmax 30vmax at 85% 30%, color-mix(in oklab, var(--glow-b) 11%, transparent), transparent 70%),
+    radial-gradient(30vmax 24vmax at 50% 95%, color-mix(in oklab, var(--glow-a) 7%, transparent), transparent 70%);
+  animation: aurora 26s ease-in-out infinite alternate;
+}
+html[data-glow] body {
+  background: var(--bg-base);
+  isolation: isolate;
+}
+@keyframes aurora {
+  to {
+    transform: translate3d(4vmax, -3vmax, 0) rotate(8deg) scale(1.08);
+  }
+}
+
+html[data-glow] section.rounded-card {
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--accent) 10%, transparent),
+    0 0 28px -14px var(--accent);
+  transition: box-shadow 250ms ease-out, border-color 250ms ease-out;
+}
+html[data-glow] section.rounded-card:hover {
+  border-color: color-mix(in oklab, var(--accent) 35%, var(--border-subtle));
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--accent) 22%, transparent),
+    0 0 36px -10px var(--accent);
+}
+html[data-glow] nav[aria-label="Main"] a[aria-current="page"] {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 25%, transparent), 0 0 20px -8px var(--accent);
+}
+html[data-glow] nav[aria-label="Main"] a[aria-current="page"]::before {
+  box-shadow: 0 0 10px 1px var(--accent);
+}
+html[data-glow] nav[aria-label="Main"] svg {
+  transition: filter 200ms ease-out;
+}
+html[data-glow] nav[aria-label="Main"] a:hover svg,
+html[data-glow] nav[aria-label="Main"] a[aria-current="page"] svg {
+  filter: drop-shadow(0 0 6px var(--accent));
+}
+html[data-glow] .bg-accent {
+  box-shadow: 0 0 22px -6px var(--accent);
+}
+html[data-glow] .stroke-accent {
+  filter: drop-shadow(0 0 6px var(--accent));
+}
+html[data-glow] h1 {
+  text-shadow: 0 0 28px color-mix(in oklab, var(--accent) 45%, transparent);
+}
+html[data-glow] :focus-visible {
+  box-shadow: 0 0 14px 1px var(--accent);
+}
+
+/* In every theme: what needs attention keeps glowing until it is seen. */
+@keyframes alarm {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--severity-high) 55%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 12px 3px color-mix(in oklab, var(--severity-high) 45%, transparent);
+  }
+}
+.alarm {
+  animation:
+    pop-in 420ms cubic-bezier(0.2, 1.6, 0.4, 1),
+    alarm 2s ease-in-out 420ms infinite;
+}
+@keyframes pop-in {
+  from {
+    transform: scale(0.3);
+    opacity: 0;
+  }
+}
+.pop-in {
+  animation: pop-in 420ms cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+/* A detection that has just arrived. */
+.alert-toast {
+  border-color: color-mix(in oklab, var(--severity-high) 60%, var(--border-strong));
+  animation:
+    toast-in 480ms cubic-bezier(0.2, 1.2, 0.3, 1),
+    alarm 2s ease-in-out 480ms 3;
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.92);
+  }
+}
+/* Pages come in gently. */
+.page-in {
+  animation: page-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
