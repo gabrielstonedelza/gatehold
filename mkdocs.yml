@@ -61,6 +61,7 @@ nav:
       - AI-BOM: aibom.md
       - Compliance reports: reports.md
   - Run:
+      - Before you deploy: deploy.md
       - Run and maintain: operate.md
       - For a team: team.md
       - Send to other systems: integrations.md

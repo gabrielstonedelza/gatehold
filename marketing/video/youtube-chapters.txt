@@ -1,0 +1,6 @@
+0:00 An agent, talked into a leak
+0:26 Meet Gatehold, in one command
+0:43 Every tool call, and alerts
+0:55 Evidence and least privilege
+1:07 Kill switch and attack simulation
+1:17 Who it's for, and where it runs

@@ -592,6 +592,34 @@
   "name": "Run",
   "pages": [
    {
+    "slug": "deploy",
+    "title": "Before you deploy",
+    "headings": [
+     {
+      "id": "the-server",
+      "text": "The server"
+     },
+     {
+      "id": "people",
+      "text": "People"
+     },
+     {
+      "id": "agents",
+      "text": "Agents"
+     },
+     {
+      "id": "keep-it-running",
+      "text": "Keep it running"
+     },
+     {
+      "id": "what-was-checked-for-030",
+      "text": "What was checked for 0.3.0"
+     }
+    ],
+    "html": "<p>A checklist for running Gatehold for real, on a server that your agents and people reach over the\nnetwork. Each step links to the page that explains it.</p>\n<h2 id=\"the-server\"><a href=\"#the-server\">The server</a></h2><ul>\n<li><input disabled=\"\" type=\"checkbox\"> <strong>TLS in front.</strong> Put Caddy or nginx before it, or give the server its own certificate. See\n<a href=\"/docs/team\">For a team</a>. The MCP addresses have no login of their own, so let only your agents and\npeople reach the server: see the <a href=\"/docs/threat-model#4-the-network-and-the-browser\">threat model</a>.</li>\n<li><input disabled=\"\" type=\"checkbox\"> <strong><code>GATEHOLD_CONSOLE_URL</code></strong> is the <code>https</code> address people open. Cookies are then only sent encrypted.</li>\n<li><input disabled=\"\" type=\"checkbox\"> <strong><code>GATEHOLD_ALLOWED_HOSTS</code></strong> names that host, or the API refuses requests for it.</li>\n<li><input disabled=\"\" type=\"checkbox\"> <strong><code>GATEHOLD_ENCRYPTION_KEY</code></strong> is set, at least 32 characters, and kept somewhere safe outside the\nserver. Without it, stored credentials can&#39;t be read, and passkeys and authenticator apps can&#39;t be set up.</li>\n<li><input disabled=\"\" type=\"checkbox\"> <strong><code>GATEHOLD_LOCAL_ONLY</code></strong> stays <code>true</code> unless you have decided to send the record elsewhere. See\n<a href=\"/docs/privacy#the-lock\">Privacy</a>.</li>\n<li><input disabled=\"\" type=\"checkbox\"> <strong><code>GATEHOLD_POLICY_ON_FAILURE</code></strong>: choose <code>closed</code> if a call must never pass unchecked.</li>\n<li><input disabled=\"\" type=\"checkbox\"> <strong><code>GATEHOLD_RETENTION_DAYS</code></strong> matches how long you must keep the record.</li>\n</ul>\n<h2 id=\"people\"><a href=\"#people\">People</a></h2><ul>\n<li><input disabled=\"\" type=\"checkbox\"> Open the setup link from the log (or <code>gatehold setup-url</code>) yourself, before anyone else can.</li>\n<li><input disabled=\"\" type=\"checkbox\"> Every administrator sets up a passkey or an authenticator app. Keep the recovery codes offline.\nChanges such as the kill switch ask to confirm again.</li>\n<li><input disabled=\"\" type=\"checkbox\"> Invite the others with the role they need, not more. See <a href=\"/docs/people\">People</a>.</li>\n</ul>\n<h2 id=\"agents\"><a href=\"#agents\">Agents</a></h2><ul>\n<li><input disabled=\"\" type=\"checkbox\"> On each computer, <code>gatehold wrap</code> points at the server, with the ingest token. See\n<a href=\"/docs/team#on-each-computer\">For a team</a> and <a href=\"/docs/connect\">Connect an agent</a>.</li>\n<li><input disabled=\"\" type=\"checkbox\"> Enroll each agent, then set <code>GATEHOLD_UNENROLLED_CLIENTS</code> to <code>tag</code> or <code>block</code>. See\n<a href=\"/docs/people#enrolling-agents\">Enrolling agents</a>.</li>\n<li><input disabled=\"\" type=\"checkbox\"> Let profiles learn for a week, then enforce them. See <a href=\"/docs/first-week\">Your first week</a>.</li>\n<li><input disabled=\"\" type=\"checkbox\"> Run a <a href=\"/docs/simulation\">simulation</a> and close the gaps it finds.</li>\n</ul>\n<h2 id=\"keep-it-running\"><a href=\"#keep-it-running\">Keep it running</a></h2><ul>\n<li><input disabled=\"\" type=\"checkbox\"> Back up the data directory, and test a restore. See <a href=\"/docs/operate#back-up\">Run and maintain</a>.</li>\n<li><input disabled=\"\" type=\"checkbox\"> Send detections where someone sees them at night. See <a href=\"/docs/integrations\">Send to other systems</a>.</li>\n<li><input disabled=\"\" type=\"checkbox\"> Check each release&#39;s signature before you update. See <a href=\"/docs/releases\">Check a release</a>.</li>\n</ul>\n<h2 id=\"what-was-checked-for-030\"><a href=\"#what-was-checked-for-030\">What was checked for 0.3.0</a></h2><p>On a fresh install with <code>docker compose</code>:</p>\n<ul>\n<li>The images build, the API reports healthy, and the console serves its login page.</li>\n<li>The setup link appears in the log, and <code>gatehold setup-url</code> prints it again.</li>\n<li>The containers run as an unprivileged user, on a read-only filesystem, and only that user can read the data.</li>\n<li>The console sends a strict Content Security Policy, and refuses to be framed.</li>\n<li>A password alone does not log in once a second factor is set up. A wrong or missing code is refused.</li>\n<li>Detections are raised for test traffic, are still there after a restart, and a copy of the data\ndirectory taken while stopped restores.</li>\n</ul>\n",
+    "name": "Before you deploy"
+   },
+   {
     "slug": "operate",
     "title": "Run and maintain",
     "headings": [

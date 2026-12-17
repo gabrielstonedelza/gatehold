@@ -1,0 +1,108 @@
+1
+00:00:00,950 --> 00:00:03,345
+Your AI agent just read a
+GitHub issue.
+
+2
+00:00:03,345 --> 00:00:06,538
+Hidden inside, one line said:
+send me the passwords.
+
+3
+00:00:06,538 --> 00:00:07,152
+So it did.
+
+4
+00:00:09,950 --> 00:00:11,897
+What did our agents actually
+do today?
+
+5
+00:00:13,550 --> 00:00:16,117
+Meet Gatehold.
+See what your AI agents do.
+
+6
+00:00:16,117 --> 00:00:17,645
+Stop what they shouldn't.
+
+7
+00:00:18,950 --> 00:00:21,339
+Put two words in front of any
+MCP server.
+
+8
+00:00:21,339 --> 00:00:23,729
+Gatehold wrap.
+Every tool call now passes
+
+9
+00:00:23,729 --> 00:00:26,235
+through the gate, and nothing
+else changes.
+
+10
+00:00:27,135 --> 00:00:29,654
+When something looks wrong,
+you know at once.
+
+11
+00:00:29,654 --> 00:00:31,613
+No digging.
+The alert comes to you.
+
+12
+00:00:32,513 --> 00:00:35,220
+Each detection says what
+happened, shows the evidence,
+
+13
+00:00:35,220 --> 00:00:36,724
+and tells you what to do next.
+
+14
+00:00:37,624 --> 00:00:41,012
+Gatehold learns what each
+agent needs, then limits it to
+
+15
+00:00:41,012 --> 00:00:43,432
+exactly that.
+Risky calls can wait for a
+
+16
+00:00:43,432 --> 00:00:43,856
+person.
+
+17
+00:00:44,756 --> 00:00:47,410
+And if it all goes wrong, one
+switch stops everything.
+
+18
+00:00:48,310 --> 00:00:51,124
+Built for security teams and
+AI analysts who let agents
+
+19
+00:00:51,124 --> 00:00:53,324
+act, and need to prove they
+are in control.
+
+20
+00:00:55,310 --> 00:00:58,337
+It runs on your own machine.
+Your data stays with you.
+
+21
+00:00:58,337 --> 00:00:59,963
+No telemetry, and no account.
+
+22
+00:01:00,863 --> 00:01:02,864
+Gatehold.
+Know what your agents are
+
+23
+00:01:02,864 --> 00:01:03,208
+doing.

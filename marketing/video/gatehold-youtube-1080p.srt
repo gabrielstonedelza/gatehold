@@ -1,0 +1,159 @@
+1
+00:00:00,950 --> 00:00:03,369
+Your AI agent just read a GitHub issue.
+
+2
+00:00:03,369 --> 00:00:05,167
+Hidden inside, one line said:
+
+3
+00:00:05,167 --> 00:00:06,532
+send me the passwords.
+
+4
+00:00:06,532 --> 00:00:07,152
+So it did.
+
+5
+00:00:09,950 --> 00:00:12,377
+AI agents don't just answer any more.
+
+6
+00:00:12,377 --> 00:00:15,591
+They read files, change code, query databases and
+
+7
+00:00:15,591 --> 00:00:17,493
+send email, by calling tools.
+
+8
+00:00:18,393 --> 00:00:21,076
+But an agent can't reliably tell the text it reads
+
+9
+00:00:21,076 --> 00:00:23,168
+from the instructions it should follow.
+
+10
+00:00:23,168 --> 00:00:25,743
+And most teams can't answer one simple question.
+
+11
+00:00:26,643 --> 00:00:28,590
+What did our agents actually do today?
+
+12
+00:00:30,243 --> 00:00:31,111
+Meet Gatehold.
+
+13
+00:00:31,111 --> 00:00:32,787
+See what your AI agents do.
+
+14
+00:00:32,787 --> 00:00:34,338
+Stop what they shouldn't.
+
+15
+00:00:35,643 --> 00:00:38,051
+Put two words in front of any MCP server.
+
+16
+00:00:38,051 --> 00:00:38,874
+Gatehold wrap.
+
+17
+00:00:38,874 --> 00:00:41,694
+Every tool call now passes through the gate, and
+
+18
+00:00:41,694 --> 00:00:42,928
+nothing else changes.
+
+19
+00:00:43,828 --> 00:00:45,690
+Every call is recorded, live.
+
+20
+00:00:45,690 --> 00:00:49,030
+Which agent, which tool, what went in, and what came
+
+21
+00:00:49,030 --> 00:00:49,351
+back.
+
+22
+00:00:50,251 --> 00:00:52,802
+When something looks wrong, you know at once.
+
+23
+00:00:52,802 --> 00:00:53,425
+No digging.
+
+24
+00:00:53,425 --> 00:00:54,729
+The alert comes to you.
+
+25
+00:00:55,629 --> 00:00:57,835
+Each detection says what happened, shows the
+
+26
+00:00:57,835 --> 00:00:59,840
+evidence, and tells you what to do next.
+
+27
+00:01:00,740 --> 00:01:03,765
+Gatehold learns what each agent needs, then limits
+
+28
+00:01:03,765 --> 00:01:04,915
+it to exactly that.
+
+29
+00:01:04,915 --> 00:01:06,972
+Risky calls can wait for a person.
+
+30
+00:01:07,872 --> 00:01:09,975
+And if it all goes wrong, one switch stops
+
+31
+00:01:09,975 --> 00:01:10,526
+everything.
+
+32
+00:01:11,426 --> 00:01:14,088
+Replay known attacks against your own rules, and
+
+33
+00:01:14,088 --> 00:01:16,473
+close each gap before an attacker finds it.
+
+34
+00:01:17,373 --> 00:01:19,829
+Built for security teams and AI analysts who let
+
+35
+00:01:19,829 --> 00:01:22,387
+agents act, and need to prove they are in control.
+
+36
+00:01:24,373 --> 00:01:25,962
+It runs on your own machine.
+
+37
+00:01:25,962 --> 00:01:27,380
+Your data stays with you.
+
+38
+00:01:27,380 --> 00:01:29,026
+No telemetry, and no account.
+
+39
+00:01:29,926 --> 00:01:30,440
+Gatehold.
+
+40
+00:01:30,440 --> 00:01:32,271
+Know what your agents are doing.
