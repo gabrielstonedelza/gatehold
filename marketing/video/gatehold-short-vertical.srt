@@ -1,0 +1,55 @@
+1
+00:00:00,950 --> 00:00:03,345
+Your AI agent just read a
+GitHub issue.
+
+2
+00:00:03,345 --> 00:00:06,538
+Hidden inside, one line said:
+send me the passwords.
+
+3
+00:00:06,538 --> 00:00:07,152
+So it did.
+
+4
+00:00:09,950 --> 00:00:12,517
+Meet Gatehold.
+See what your AI agents do.
+
+5
+00:00:12,517 --> 00:00:14,045
+Stop what they shouldn't.
+
+6
+00:00:15,350 --> 00:00:17,869
+When something looks wrong,
+you know at once.
+
+7
+00:00:17,869 --> 00:00:19,828
+No digging.
+The alert comes to you.
+
+8
+00:00:20,728 --> 00:00:23,382
+And if it all goes wrong, one
+switch stops everything.
+
+9
+00:00:24,282 --> 00:00:27,309
+It runs on your own machine.
+Your data stays with you.
+
+10
+00:00:27,309 --> 00:00:28,935
+No telemetry, and no account.
+
+11
+00:00:29,835 --> 00:00:31,837
+Gatehold.
+Know what your agents are
+
+12
+00:00:31,837 --> 00:00:32,180
+doing.
