@@ -114,12 +114,13 @@ jobs:
         run: |
           set -o pipefail
           R="$RUNNER_TEMP/release"; mkdir -p "$R"
-          docker tag gatehold-gatehold ghcr.io/ci/gatehold:v0.0.0
-          docker tag gatehold-web ghcr.io/ci/gatehold-web:v0.0.0
+          # The real version: uv refuses a wheel whose name says another.
+          V="v$(uv version --short --directory backend)"
+          docker tag gatehold-gatehold "ghcr.io/ci/gatehold:$V"
+          docker tag gatehold-web "ghcr.io/ci/gatehold-web:$V"
           uv build --wheel --directory backend --out-dir "$R"
-          mv "$R"/gatehold-*.whl "$R/gatehold-0.0.0-py3-none-any.whl"
           sed "s|__OWNER__|ci|g" deploy/compose.release.yaml > "$R/compose.yaml"
-          sed -e "s|__REPO__|ci/gatehold|g" -e "s|__VERSION__|v0.0.0|g" deploy/install.sh > "$R/install.sh"
+          sed -e "s|__REPO__|ci/gatehold|g" -e "s|__VERSION__|$V|g" deploy/install.sh > "$R/install.sh"
           cat "$R/install.sh" | GATEHOLD_DOWNLOAD="file://$R" GATEHOLD_PROJECT=gatehold-ci GATEHOLD_PORT=7570 \
             GATEHOLD_CONSOLE_PORT=7571 GATEHOLD_NO_OPEN=1 sh | tee "$RUNNER_TEMP/install.log"
           grep -q "localhost:7571/setup#token=" "$RUNNER_TEMP/install.log"
