@@ -96,7 +96,7 @@ function Administrator() {
       {!token && (
         <div className="mb-5 space-y-2">
           <Snippet text="gatehold setup-url" />
-          <p className="text-xs text-muted">With Docker: docker compose exec gatehold gatehold setup-url</p>
+          <p className="text-xs text-muted">With Docker: docker compose -p gatehold exec gatehold gatehold setup-url</p>
         </div>
       )}
       <EntryForm

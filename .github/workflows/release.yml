@@ -119,6 +119,20 @@ jobs:
         with:
           path: assets
           merge-multiple: true
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          path: source
+      - name: The installer and its compose file, for this release
+        env:
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          sed "s|__OWNER__|${OWNER,,}|g" source/deploy/compose.release.yaml > assets/compose.yaml
+          sed -e "s|__REPO__|$REPO|g" -e "s|__VERSION__|$VERSION|g" source/deploy/install.sh > assets/install.sh
+          ! grep -n "__[A-Z]*__" assets/compose.yaml assets/install.sh
+          rm -rf source
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

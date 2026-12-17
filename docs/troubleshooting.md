@@ -41,7 +41,7 @@ so. Policies from files cannot be changed in the console.
 ## I cannot log in
 
 - **The setup link does not work:** it works once, for 30 minutes. Make a new one with
-  `docker compose exec gatehold gatehold setup-url`. Until someone has set Gatehold up, the console answers
+  `docker compose -p gatehold exec gatehold gatehold setup-url`. Until someone has set Gatehold up, the console answers
   "not set up yet" to everything else.
 - **It asks for a code:** enter the six digits from your authenticator app, or one of your recovery codes.
 - **Locked out for good:** on the server, `gatehold admin reset --email you@example.com` prints a new link.

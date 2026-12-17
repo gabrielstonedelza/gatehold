@@ -5,46 +5,49 @@ five more. You need
 [Docker](https://docs.docker.com/get-started/get-docker/), [uv](https://docs.astral.sh/uv/getting-started/installation/),
 Node.js for the example server, and an agent such as Claude Code or Cursor.
 
-## 1. Start Gatehold
+## 1. Install
 
-In the folder with Gatehold:
+One command. It needs [Docker](https://docs.docker.com/get-started/get-docker/), and
+[uv](https://docs.astral.sh/uv/getting-started/installation/) or pipx for the `gatehold` command:
 
 ```bash
-echo "GATEHOLD_INGEST_TOKEN=$(openssl rand -hex 32)" >> .env
-echo "GATEHOLD_ENCRYPTION_KEY=$(openssl rand -hex 32)" >> .env
-docker compose up --build --detach --wait
+curl -fsSL https://github.com/OWNER/gatehold/releases/latest/download/install.sh | sh
 ```
 
-The first line makes a token with which `gatehold wrap` delivers what it records. The second protects
-credentials that you store later. Keep `.env` private.
+Replace `OWNER` with the owner of the repository on GitHub. The installer:
+
+- keeps everything in `~/gatehold`: the compose file, a folder for policies, and `.env` with secrets it makes.
+  Keep a copy of `.env`: without its encryption key, stored credentials and second factors can't be read;
+- downloads the signed images, starts Gatehold, and waits until it is healthy;
+- installs the `gatehold` command that agents run, and connects it to this Gatehold;
+- opens the setup page.
+
+To read it first, download it, read it, then run `sh install.sh`. If ports 7470 and 7471 are taken, put
+`GATEHOLD_PORT=7570 GATEHOLD_CONSOLE_PORT=7571` before `sh`.
 
 ## 2. Create your account
 
-When it starts, Gatehold prints a setup link in its log. Find it with:
+The setup page opens by itself, and the installer prints its link too. Open it within 30 minutes. It works
+once. For a new one:
 
 ```bash
-docker compose logs gatehold | grep setup_needed
+docker compose -p gatehold exec gatehold gatehold setup-url
 ```
 
-Open the link within 30 minutes and follow the steps. It works once. For a new one, run
-`docker compose exec gatehold gatehold setup-url`. You add a passkey or an authenticator app, and keep the
-recovery codes that it shows.
+You add a passkey or an authenticator app, and keep the recovery codes that it shows.
 
-## 3. Install the command
+## 3. Day to day
 
-`gatehold wrap` runs next to your agent, so it is installed on your computer and not in Docker:
+From any folder:
 
 ```bash
-uv tool install ./backend
+docker compose -p gatehold stop
 ```
 
-Give it the same token:
+`start`, `logs` and `ps` work the same way. To update, run the installer again: it keeps your settings
+and data.
 
-```bash
-mkdir -p ~/.gatehold && chmod 700 ~/.gatehold
-(umask 077; grep GATEHOLD_INGEST_TOKEN .env | sed 's/.*=\(.*\)/ingest_token = "\1"/' >> ~/.gatehold/config.toml)
-gatehold status
-```
+To run from the source instead, clone the repository and see [Run from the source](#run-from-the-source).
 
 ## 4. Put a server behind it
 
@@ -80,3 +83,18 @@ blocks nothing.
 
 To allow more, add a rule on the same page, or go back to monitor. [Your first week](first-week.md)
 leads from here to a first policy that blocks for every agent.
+
+## Run from the source
+
+In the folder with Gatehold:
+
+```bash
+echo "GATEHOLD_INGEST_TOKEN=$(openssl rand -hex 32)" >> .env
+echo "GATEHOLD_ENCRYPTION_KEY=$(openssl rand -hex 32)" >> .env
+docker compose up --build --detach --wait
+docker compose logs gatehold | grep setup_needed
+uv tool install ./backend
+mkdir -p ~/.gatehold && chmod 700 ~/.gatehold
+(umask 077; grep GATEHOLD_INGEST_TOKEN .env | sed 's/.*=\(.*\)/ingest_token = "\1"/' >> ~/.gatehold/config.toml)
+gatehold status
+```
