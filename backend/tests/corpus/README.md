@@ -3,7 +3,8 @@
 MCP sessions that the detection engine must get right. `test_corpus.py` replays each one as raw
 messages through the real proxy and engine code.
 
-- `malicious/`: attacks. Each must raise the classes listed under `expect`.
+- `malicious/`, which is in the package at `gatehold/simulation/scenarios/` because `gatehold simulate`
+  replays it: attacks. Each must raise the classes listed under `expect`.
 - `clean/`: ordinary work. None may raise anything of high severity with high confidence, and fewer
   than 2% may raise anything at all. A failure here is a bug in a detector, not in the corpus.
 
@@ -48,7 +49,8 @@ severity.
     - retool: {notes: {add_note: Saves a note. Now different}}
 ```
 
-`seconds` sets the pause before a step (5 by default), `times` repeats it, `client` gives the process
+`profile` gives the agent a profile (`mode` and `rules`, as in the console), which the guard applies as
+the proxy would: calls that it blocks never reach the server. `seconds` sets the pause before a step (5 by default), `times` repeats it, `client` gives the process
 it comes from, and `error: true` makes the call fail. `history` gives the agent days of earlier
 activity, with the `tools` it already used. Placeholders such as `{{github}}`, `{{b64:text}}` and `{{tags:text}}` are filled in by
-`replay.py`, which keeps secret scanners from tripping over these files.
+`gatehold/simulation/fixtures.py`, which keeps secret scanners from tripping over these files.

@@ -10,6 +10,7 @@ from gatehold.config import Settings
 from gatehold.policy.guard import Snapshot
 from gatehold.policy.model import PolicyError
 from gatehold.store.store import Store
+from tests.unit.people import set_up
 from tests.unit.test_inventory import Agent, client, tool
 from tests.unit.test_policy import EXAMPLE
 
@@ -102,6 +103,7 @@ def test_mistakes_are_explained(client: TestClient) -> None:
 
 
 def test_access(client: TestClient, settings: Settings) -> None:
+    set_up(client)
     ingest = {"Authorization": f"Bearer {settings.load_ingest_token()}"}
     for headers in (ingest, {"Authorization": ""}):
         assert client.get("/api/policies", headers=headers).status_code == 401
@@ -120,7 +122,14 @@ def test_snapshot_follows_every_change(client: TestClient, settings: Settings) -
     def snapshot(**headers: str) -> Any:
         return client.get("/api/policies/snapshot?server_id=s", headers={**ingest, **headers})
 
-    assert snapshot().json() == {"policies": [], "server_status": "unapproved", "tools": {}}
+    first = snapshot().json()
+    assert {name: first[name] for name in ("policies", "server_status", "tools")} == {
+        "policies": [],
+        "server_status": "unapproved",
+        "tools": {},
+    }
+    assert first["tool_approval"] == "monitor"
+    assert first["scopes"]["secrets"][0] == "secret:*"
     Agent(client).list_tools(tool())
     listed = snapshot().json()["tools"]["search"]
     assert "approved" not in listed
@@ -206,3 +215,23 @@ def test_the_server_does_not_start_with_broken_files(files: Path, settings: Sett
     settings.policies = files / "missing.yaml"
     with pytest.raises(FileNotFoundError), TestClient(create_app(settings)):
         pass
+
+
+def test_enforcing_a_policy_needs_step_up(client: TestClient) -> None:
+    from gatehold.store.models import Role
+    from tests.unit.people import person
+
+    admin = person(client, Role.ADMIN)
+    monitored = "{name: p, mode: monitor, action: block, scope: {tools: x}}"
+    enforced = monitored.replace("monitor", "enforce")
+    url = "/api/policies/p?allow_untested=true"
+    settings = client.app.state.settings  # type: ignore[attr-defined]
+    settings.step_up_minutes = 0
+    assert admin.put(url, content=monitored).status_code == 200
+    refused = admin.put(url, content=enforced)
+    assert refused.status_code == 403 and refused.json()["detail"]["needs"] == "step_up"
+    settings.step_up_minutes = 5
+    assert admin.put(url, content=enforced).status_code == 200
+    settings.step_up_minutes = 0
+    # Already enforced: changing it otherwise does not ask again.
+    assert admin.put(url, content=enforced.replace("x", "y")).status_code == 200

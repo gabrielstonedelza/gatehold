@@ -1,0 +1,196 @@
+"""Holding a call until a person decides about it (addendum 01, A3).
+
+The guard says that a call has to wait. A proxy then asks for a request, waits for its state, and
+passes the call on or answers the agent itself:
+
+- approved: the call goes on to the server;
+- denied, or nobody decided in time: the agent gets an error;
+- the agent stopped waiting, or the proxy may not hold it longer: the agent is told to try again
+  once the call was approved. The same call then goes through once, within ten minutes.
+
+``gatehold wrap`` asks the server over HTTP; the HTTP proxy, which runs in the server, asks the
+store directly.
+"""
+
+import hashlib
+import hmac
+import json
+import threading
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from typing import Any, Protocol
+
+import anyio
+import httpx2
+from anyio import to_thread
+
+from gatehold.config import Settings
+from gatehold.control import RequestState
+from gatehold.events import Asked, Ruling
+from gatehold.policy.guard import Check, refuse
+from gatehold.proxy.conversation import Conversation
+from gatehold.proxy.redact import Redactor
+
+MAX_ARGUMENTS = 4000
+"""Characters of the redacted arguments that a person sees."""
+STEP = 0.1
+"""How often the HTTP proxy, in the server, looks at the state of a request."""
+WAIT = 25.0
+"""How long ``gatehold wrap`` asks the server to wait for a decision at a time."""
+
+
+class Waiter(Protocol):
+    def ask(self, asked: Asked) -> tuple[str, RequestState, float]:
+        """The request's id, state, and the seconds left until it expires."""
+        ...
+
+    def wait(self, request_id: str, seconds: float) -> RequestState | None:
+        """Its state once it is decided, or after this many seconds."""
+        ...
+
+
+def asked_for(
+    conversation: Conversation, ruling: Ruling, tool: str, arguments: Any, key: bytes
+) -> Asked:
+    """What a person needs to know about a call that waits. Secrets are redacted."""
+    assert ruling.approval is not None  # noqa: S101 (the guard set it)
+    redactor = Redactor()
+    safe = redactor.value(arguments)
+    analysis = conversation.analyzer.request("", tool, safe, redactor)
+    tags = sorted({*redactor.tags, *analysis.tags})
+    canonical = json.dumps(arguments, sort_keys=True, ensure_ascii=False).encode()
+    return Asked(
+        session=conversation.info,
+        tool=tool,
+        args_redacted=json.dumps(safe, ensure_ascii=False)[:MAX_ARGUMENTS],
+        # Keyed, so that a short secret in the arguments cannot be found by trying.
+        args_digest=hmac.new(key, canonical, hashlib.sha256).hexdigest(),
+        reason=ruling.approval.reason,
+        risk_summary=", ".join(tags),
+        rule_id=ruling.approval.rule_id,
+        policy=ruling.approval.policy,
+        timeout_s=ruling.approval.timeout_s,
+    )
+
+
+@dataclass(frozen=True)
+class Outcome:
+    request_id: str
+    state: RequestState
+    """``PENDING`` if the proxy stopped waiting before anyone decided."""
+    timeout_s: float = 0
+
+
+def settle(raw: bytes, check: Check, outcome: Outcome, stopped: str | None = None) -> Check:
+    """What happens to the held call: it goes on, or the agent gets an error."""
+    ruling = check.held
+    assert ruling is not None  # noqa: S101 (only held calls are settled)
+    decided = replace(ruling, approval=None, approval_request_id=outcome.request_id)
+    if outcome.state is RequestState.APPROVED and stopped is None:
+        tags = (*ruling.tags, "approval:approved")
+        return Check(
+            tuple(replace(decided, tags=tags) if r is ruling else r for r in check.rulings)
+        )
+    if stopped:
+        message = stopped
+    elif outcome.state is RequestState.DENIED:
+        message = "Gatehold blocked this call: a person denied it."
+    elif outcome.state is RequestState.EXPIRED:
+        message = "Gatehold blocked this call: nobody approved it in time."
+    else:
+        message = (
+            f"Waiting for approval (ref APR-{outcome.request_id}); retry after approval. "
+            "Gatehold holds this call until a person decides."
+        )
+    tags = (*ruling.tags, f"approval:{outcome.state.value}")
+    return refuse(raw, replace(decided, message=message, tags=tags))
+
+
+def hold(
+    waiter: Waiter, asked: Asked, *, longest: float | None, cancelled: threading.Event
+) -> Outcome:
+    """Wait for a decision, in a thread of its own. ``cancelled`` ends the wait early."""
+    request_id, state, left = waiter.ask(asked)
+    deadline = time.monotonic() + (left if longest is None else min(left, longest))
+    while state is RequestState.PENDING and not cancelled.is_set():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        state = waiter.wait(request_id, min(remaining, WAIT)) or state
+    return Outcome(request_id, state, left)
+
+
+async def hold_here(
+    waiter: Waiter, asked: Asked, *, longest: float | None, gone: Callable[[], Awaitable[bool]]
+) -> Outcome:
+    """The same, in the server's event loop, without holding a thread."""
+    request_id, state, left = await to_thread.run_sync(waiter.ask, asked)
+    deadline = time.monotonic() + (left if longest is None else min(left, longest))
+    while state is RequestState.PENDING and time.monotonic() < deadline:
+        if await gone():
+            break
+        await anyio.sleep(STEP)
+        state = waiter.wait(request_id, 0) or state
+    return Outcome(request_id, state, left)
+
+
+class Local:
+    """In the server."""
+
+    def __init__(self, approvals: Any) -> None:
+        self._approvals = approvals
+
+    def ask(self, asked: Asked) -> tuple[str, RequestState, float]:
+        request = self._approvals.ask(asked)
+        return request.id, request.state, _left(request)
+
+    def wait(self, request_id: str, seconds: float) -> RequestState | None:
+        deadline = time.monotonic() + seconds
+        while True:
+            state: RequestState | None = self._approvals.state(request_id)
+            if state is not RequestState.PENDING or time.monotonic() >= deadline:
+                return state
+            time.sleep(STEP)
+
+
+def _left(request: Any) -> float:
+    passed = float((datetime.now(UTC) - request.ts).total_seconds())
+    return max(0.0, float(request.timeout_s) - passed)
+
+
+class Remote:
+    """In ``gatehold wrap``, which asks the server."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._client = httpx2.Client(
+            base_url=f"{settings.local_url}/api",
+            verify=settings.ssl_context(),
+            trust_env=False,
+            timeout=httpx2.Timeout(WAIT + 10, connect=2),
+            headers={"Authorization": f"Bearer {settings.load_ingest_token()}"},
+        )
+
+    def ask(self, asked: Asked) -> tuple[str, RequestState, float]:
+        body = {
+            "session": asked.session.model_dump(mode="json"),
+            "tool": asked.tool,
+            "args_redacted": asked.args_redacted,
+            "args_digest": asked.args_digest,
+            "reason": asked.reason,
+            "risk_summary": asked.risk_summary,
+            "rule_id": asked.rule_id,
+            "policy": asked.policy,
+            "timeout_s": asked.timeout_s,
+        }
+        answer = self._client.post("/approval-requests", json=body).raise_for_status().json()
+        return answer["id"], RequestState(answer["state"]), float(answer["seconds_left"])
+
+    def wait(self, request_id: str, seconds: float) -> RequestState | None:
+        try:
+            answer = self._client.get(f"/approval-requests/{request_id}", params={"wait": seconds})
+            return RequestState(answer.raise_for_status().json()["state"])
+        except (httpx2.HTTPError, ValueError, KeyError):
+            time.sleep(min(seconds, 1.0))  # the server may come back; the deadline still counts
+            return None

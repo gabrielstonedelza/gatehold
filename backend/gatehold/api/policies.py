@@ -1,14 +1,16 @@
 """Policy endpoints. Policies are sent as YAML, of which JSON is a part."""
 
 import hashlib
+import time
 from datetime import timedelta
 from typing import Annotated
 
+import anyio
 from anyio import to_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
 
-from gatehold.api.auth import Admin, Analyst, Viewer, check_bearer
+from gatehold.api.auth import Admin, Analyst, Viewer, check_bearer, check_step_up
 from gatehold.api.body import read_body
 from gatehold.events import PolicyMode
 from gatehold.policy.model import Policy, PolicyError, parse
@@ -65,23 +67,43 @@ def _view(policies: Policies, policy: Policy) -> PolicyView:
     )
 
 
+WAIT_STEP = 0.1
+
+
 @router.get("/snapshot")
-def get_snapshot(server_id: str, request: Request, policies: Stored) -> Response:
-    """What a ``gatehold wrap`` process needs to decide about calls to its server."""
+async def get_snapshot(
+    server_id: str,
+    request: Request,
+    policies: Stored,
+    wait: Annotated[float, Query(ge=0, le=30)] = 0,
+) -> Response:
+    """What a ``gatehold wrap`` process needs to decide about calls to its server.
+
+    With ``wait``, an unchanged snapshot is answered only once it changes, or after that many
+    seconds: wrappers learn of a kill switch within moments, without asking all the time. Waiting
+    takes no thread, so that many wrappers can wait at once."""
     check_bearer(request, request.app.state.ingest_token)
-    content = policies.snapshot(server_id).model_dump_json(exclude_none=True).encode()
-    etag = f'"{hashlib.sha256(content).hexdigest()}"'
-    if request.headers.get("if-none-match") == etag:
-        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers={"ETag": etag})
-    return Response(content, media_type="application/json", headers={"ETag": etag})
+    deadline = time.monotonic() + wait
+    while True:
+        version = policies.version
+        snapshot = await to_thread.run_sync(policies.snapshot, server_id)
+        content = snapshot.model_dump_json(exclude_none=True).encode()
+        etag = f'"{hashlib.sha256(content).hexdigest()}"'
+        if request.headers.get("if-none-match") != etag:
+            return Response(content, media_type="application/json", headers={"ETag": etag})
+        while policies.version == version and time.monotonic() < deadline:
+            if await request.is_disconnected():
+                return Response(status_code=status.HTTP_304_NOT_MODIFIED)
+            await anyio.sleep(WAIT_STEP)
+        if policies.version == version:
+            return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers={"ETag": etag})
 
 
 @router.get("", response_model_exclude_none=True)
 def list_policies(_: Viewer, policies: Stored) -> PolicyList:
     found = policies.all()
-    enforcing = any(policy.enforces for policy in found)
     return PolicyList(
-        mode=PolicyMode.ENFORCE if enforcing else PolicyMode.MONITOR,
+        mode=PolicyMode.ENFORCE if policies.enforcing() else PolicyMode.MONITOR,
         problem=policies.problem,
         policies=[_view(policies, policy) for policy in found],
     )
@@ -127,13 +149,22 @@ async def try_policies(
 
 @router.put("/{name}", response_model_exclude_none=True)
 def set_policy(
-    name: str, principal: Admin, given: Given, policies: Stored, allow_untested: bool = False
+    name: str,
+    principal: Admin,
+    given: Given,
+    policies: Stored,
+    request: Request,
+    allow_untested: bool = False,
 ) -> PolicyView:
-    """Create or replace a policy."""
+    """Create or replace a policy. Making one enforced needs step-up."""
     if len(given) != 1 or given[0].name != name:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, f"Send one policy, with the name {name!r}."
         )
+    if given[0].mode is PolicyMode.ENFORCE:
+        current = next((one for one in policies.all() if one.name == name), None)
+        if current is None or current.mode is not PolicyMode.ENFORCE:
+            check_step_up(request, principal)
     try:
         policies.put(given[0], untested=allow_untested, actor=principal.actor)
     except FromFileError:

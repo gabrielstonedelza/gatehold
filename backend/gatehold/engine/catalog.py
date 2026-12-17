@@ -42,6 +42,8 @@ class Catalog(_Section):
     internal_remotes: list[str]
     sources: Sources
     sinks: Sinks
+    scopes: dict[str, list[str]] = {}
+    """Data scopes for agent profiles, by name: patterns of tags."""
 
     @classmethod
     def load(cls, path: Path | None = None) -> Self:

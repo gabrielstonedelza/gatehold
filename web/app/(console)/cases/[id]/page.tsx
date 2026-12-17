@@ -1,5 +1,6 @@
 "use client";
 
+import { AiLabel, CitedText } from "@/components/cited";
 import { Bell, CirclePlus, Download, MessageSquare, MoreHorizontal, PencilLine, Printer, ShieldAlert, Wrench } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -121,8 +122,10 @@ function AiSummary({ data, canWork }: { data: CaseDetail; canWork: boolean }) {
     >
       {data.ai_summary ? (
         <>
-          <p className="break-words whitespace-pre-wrap text-primary">{visible(data.ai_summary)}</p>
-          <p className="mt-3 text-xs text-muted">Written by {data.ai_summary_model ?? "a model"}{data.ai_summary_at && `, ${fullTime(data.ai_summary_at)}`}. It can be wrong, so check it against the evidence.</p>
+          <CitedText text={data.ai_summary} />
+          <div className="mt-3">
+            <AiLabel model={data.ai_summary_model ?? "unknown"} extra={data.ai_summary_at ? `Written ${fullTime(data.ai_summary_at)}.` : undefined} />
+          </div>
         </>
       ) : (
         <p>You see what would be sent before anything is.</p>

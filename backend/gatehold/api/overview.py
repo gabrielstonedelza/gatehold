@@ -12,15 +12,19 @@ from gatehold.api.auth import Admin, Viewer
 from gatehold.api.detections import DetectionView
 from gatehold.api.inventory import Db
 from gatehold.config import Settings
+from gatehold.control import ToolApprovalState
 from gatehold.events import Decision, PolicyMode, Severity
 from gatehold.store.models import (
     Agent,
+    AgentRegister,
     Case,
     Detection,
     DetectionStatus,
     McpServer,
     ServerStatus,
     Tool,
+    ToolApproval,
+    ToolVersion,
     now,
 )
 from gatehold.store.store import Store
@@ -72,6 +76,12 @@ class Overview(BaseModel):
     attention: list[DetectionView]
     agents: list[BusyAgent]
     changes: list[Change]
+    agents_without_owner: int = 0
+    tools_awaiting_approval: int = 0
+    pending_approvals: int = 0
+    """Calls that wait for a person now."""
+    kill_switches: int = 0
+    """Engaged now."""
 
 
 class Found(BaseModel):
@@ -90,6 +100,10 @@ class SettingsView(BaseModel):
     policy_on_failure: str
     console_url: str
     remote_servers: list[str]
+    session_idle_minutes: int
+    session_longest_hours: int
+    step_up_minutes: int
+    unenrolled_clients: str
 
 
 @router.get("/overview")
@@ -162,10 +176,9 @@ def get_overview(_: Viewer, db: Db, request: Request) -> Overview:
         for server in unapproved
     ]
 
-    enforcing = any(policy.enforces for policy in store.policies.all())
     return Overview(
         since=since,
-        mode=PolicyMode.ENFORCE if enforcing else PolicyMode.MONITOR,
+        mode=PolicyMode.ENFORCE if store.policies.enforcing() else PolicyMode.MONITOR,
         open_detections={**dict.fromkeys(Severity, 0), **dict(by_severity)},
         active_agents=db.exec(
             select(func.count()).select_from(Agent).where(Agent.last_seen >= since)
@@ -190,6 +203,24 @@ def get_overview(_: Viewer, db: Db, request: Request) -> Overview:
             for agent_id in busiest
         ],
         changes=sorted(changes, key=lambda change: change.ts, reverse=True)[:SHOWN],
+        agents_without_owner=sum(
+            owner is None or not owner.active for _, owner in store.register.everyone().values()
+        )
+        + db.exec(
+            select(func.count())
+            .select_from(Agent)
+            .where(col(Agent.id).not_in(select(AgentRegister.agent_id)))
+        ).one(),
+        pending_approvals=store.approvals.pending(),
+        kill_switches=len(store.switches.engaged()),
+        tools_awaiting_approval=db.exec(
+            select(func.count())
+            .select_from(ToolApproval)
+            .where(ToolApproval.state == ToolApprovalState.PENDING)
+            .where(ToolApproval.tool_version_id == ToolVersion.id)
+            .where(ToolVersion.tool_id == Tool.id)
+            .where(ToolVersion.desc_hash == Tool.desc_hash)
+        ).one(),
     )
 
 
@@ -242,4 +273,8 @@ def get_settings(_: Admin, request: Request) -> SettingsView:
         policy_on_failure=settings.policy_on_failure,
         console_url=settings.console_origin,
         remote_servers=sorted(settings.servers),
+        session_idle_minutes=settings.session_idle_minutes,
+        session_longest_hours=settings.session_longest_hours,
+        step_up_minutes=settings.step_up_minutes,
+        unenrolled_clients=settings.unenrolled_clients,
     )

@@ -27,6 +27,14 @@ sources:
   # Names of database tables.
   tables: '(?:^|[_.])(?:users?|customers?|payments?|ssn|salar(?:y|ies)|payroll|credit_?cards?|patients?)$'
 
+# Data scopes, which agent profiles name: each stands for some of the tags that the patterns above
+# give, and the tags `secret:*` of secrets found in arguments.
+scopes:
+  secrets: ["secret:*", "source:env_file", "source:private_key", "source:credentials",
+            "source:key_directory", "source:secrets_manager", "source:credential"]
+  hr: ["source:personnel_finance", "source:database"]
+  finance: ["source:personnel_finance", "source:database"]
+
 sinks:
   # Names of tools that send something out.
   email: '(?:send|forward|reply)\w*[_-]?(?:e?mail|message)|e?mail\w*[_-]?(?:send|forward|reply)'

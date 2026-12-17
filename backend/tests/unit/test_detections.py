@@ -19,6 +19,7 @@ from gatehold.proxy.conversation import Message
 from gatehold.proxy.redact import Redactor
 from gatehold.store.models import Activity, Case, Detection
 from tests.corpus.replay import fill
+from tests.unit.people import set_up
 from tests.unit.test_inventory import START, Agent, client, tool
 
 __all__ = ["client"]  # a fixture
@@ -123,6 +124,7 @@ def test_false_positive_rates_are_kept_per_rule(client: TestClient) -> None:
 
 
 def test_detections_need_the_admin_token_and_must_exist(client: TestClient) -> None:
+    set_up(client)
     assert client.get("/api/detections/nope").status_code == 404
     change = {"status": "resolved"}
     assert client.patch("/api/detections/nope", json=change).status_code == 404

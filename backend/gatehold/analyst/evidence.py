@@ -6,6 +6,7 @@ from typing import Any
 from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
+from gatehold.analyst.cited import Refs
 from gatehold.engine.engine import CLASSES
 from gatehold.events import Event, Severity
 from gatehold.proxy.redact import Redactor
@@ -38,9 +39,10 @@ class Names:
         return found.name if found else None
 
 
-def _detection(names: Names, row: Detection, *, content: bool) -> dict[str, Any]:
+def _detection(names: Names, row: Detection, *, content: bool, ref: str) -> dict[str, Any]:
     about = CLASSES[row.class_code]
     return {
+        "ref": ref,
         "class": f"{row.class_code} {about.name}",
         "title": row.title,
         "explanation": row.explanation,
@@ -59,9 +61,10 @@ def _detection(names: Names, row: Detection, *, content: bool) -> dict[str, Any]
     }
 
 
-def _message(names: Names, event: Event, *, content: bool) -> dict[str, Any]:
+def _message(names: Names, event: Event, *, content: bool, ref: str) -> dict[str, Any]:
     recorded = {"arguments": event.args_redacted, "result": event.result_redacted}
     return {
+        "ref": ref,
         "time": f"{event.ts:%Y-%m-%d %H:%M:%S} UTC",
         "agent": names.agent(event.agent_id),
         "server": names.server(event.server_id),
@@ -82,16 +85,18 @@ def _safe(data: dict[str, Any]) -> dict[str, Any]:
 
 def about_detection(
     db: DbSession, row: Detection, evidence: list[Event], *, content: bool
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], Refs]:
     names = Names(db)
-    return _safe(
-        {
-            "detection": _detection(names, row, content=content),
-            "messages": [
-                _message(names, event, content=content) for event in evidence[:MAX_MESSAGES]
-            ],
-        }
-    )
+    shown = evidence[:MAX_MESSAGES]
+    refs: Refs = {"D1": ("detection", row.id)}
+    refs |= {f"M{n}": ("event", event.id) for n, event in enumerate(shown, 1)}
+    data = {
+        "detection": _detection(names, row, content=content, ref="D1"),
+        "messages": [
+            _message(names, event, content=content, ref=f"M{n}") for n, event in enumerate(shown, 1)
+        ],
+    }
+    return _safe(data), refs
 
 
 def case_detections(db: DbSession, case: Case) -> tuple[list[Detection], int]:
@@ -109,9 +114,12 @@ def about_case(
     evidence: list[Event],
     *,
     content: bool,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], Refs]:
     names = Names(db)
     written = notes(db, case.id)
+    given = evidence[:MAX_MESSAGES]
+    refs: Refs = {f"D{n}": ("detection", row.id) for n, row in enumerate(detections, 1)}
+    refs |= {f"M{n}": ("event", event.id) for n, event in enumerate(given, 1)}
     left_out = []
     for shown, number, what in (
         (len(detections), total, "detections"),
@@ -120,7 +128,7 @@ def about_case(
     ):
         if number > shown:
             left_out.append(f"{number - shown} of {number} {what}")
-    return _safe(
+    data = _safe(
         {
             "case": {
                 "title": case.title,
@@ -129,9 +137,13 @@ def about_case(
                 "opened": f"{case.created_at:%Y-%m-%d %H:%M:%S} UTC",
                 **({"summary": _cut(case.summary)} if content and case.summary else {}),
             },
-            "detections": [_detection(names, row, content=content) for row in detections],
+            "detections": [
+                _detection(names, row, content=content, ref=f"D{n}")
+                for n, row in enumerate(detections, 1)
+            ],
             "messages": [
-                _message(names, event, content=content) for event in evidence[:MAX_MESSAGES]
+                _message(names, event, content=content, ref=f"M{n}")
+                for n, event in enumerate(given, 1)
             ],
             **(
                 {"notes": [_cut(note.body) for note, _ in written[-MAX_NOTES:]]}
@@ -141,3 +153,4 @@ def about_case(
             **({"left_out": left_out} if left_out else {}),
         }
     )
+    return data, refs

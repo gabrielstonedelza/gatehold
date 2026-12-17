@@ -4,15 +4,17 @@ Everything that the console does goes through this API, so scripts can do the sa
 
 ## Log in
 
-Send the administrator token with each request:
+Make an API token under **Settings**, **Security**, and send it with each request:
 
 ```bash
-TOKEN=$(cat ~/.gatehold/data/admin.token)
-curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:7470/api/servers
+curl -H "Authorization: Bearer $GATEHOLD_API_TOKEN" http://127.0.0.1:7470/api/servers
 ```
 
-With Docker, read it with `docker compose exec gatehold cat /data/admin.token`. The token can do everything,
-so do not put it into scripts that others can read.
+It can do what its scope allows, and never more than your role. Some changes need someone to confirm in the
+console, and no token can make them: see [Confirming it is you](people.md#confirming-it-is-you). The
+administrator token in the data directory can do everything; keep it for recovery on the server.
+
+Until Gatehold is set up, the API answers 503 to everyone without the administrator token.
 
 ## Activity
 
@@ -29,13 +31,29 @@ so do not put it into scripts that others can read.
 
 | Request | Purpose |
 |---|---|
-| `GET /api/agents` | Agents |
+| `GET /api/agents?needs_owner=true` | Agents, with their profile mode and owner |
 | `GET /api/servers?status=unapproved` | Servers, optionally by status |
 | `GET /api/servers/{id}` | One server with its tools, its agents and its current `revision` |
 | `PATCH /api/servers/{id}` | `{"status": "approved", "revision": "..."}`, or `blocked` or `unapproved` |
 | `GET /api/tools?state=changed` | Tools, most recently changed first. States: `new`, `approved`, `changed` |
 | `GET /api/tools/{id}` | One tool with all versions of its definition |
-| `POST /api/tools/{id}/approve` | `{"desc_hash": "..."}` accepts a changed definition |
+| `POST /api/tools/{id}/approve` | `{"desc_hash": "...", "note": "..."}` approves this definition |
+| `POST /api/tools/{id}/reject` | `{"desc_hash": "...", "note": "..."}` rejects it |
+| `GET /api/tool-approvals?state=pending` | Tools by approval: `pending`, `approved` or `rejected` |
+| `GET /api/access`, `PUT /api/access` | `{"tool_approval_mode": "monitor"}`, or `off` or `enforce` |
+
+## Profiles and the register
+
+| Request | Purpose |
+|---|---|
+| `GET /api/agents/{id}/profile`, `PUT /api/agents/{id}/profile` | The profile, as JSON: `{"mode": "...", "rules": [...]}` |
+| `GET /api/agents/{id}/profile.yaml`, `PUT /api/agents/{id}/profile.yaml` | The profile as YAML |
+| `POST /api/agents/{id}/profile/replay` | `{"rules": [...], "days": 7}`: what these rules would have decided. Analysts and administrators |
+| `GET /api/agents/{id}/profile/suggestions` | `allow` rules for the tools the agent used |
+| `GET /api/agents/{id}/register`, `PUT /api/agents/{id}/register` | Owner, purpose, business unit, data categories, risk level, next review |
+| `POST /api/agents/{id}/register/reviewed` | The agent was reviewed today |
+
+See [Agents](agents.md) for what they mean. Enforcing a profile, or tool approval, asks for step-up.
 
 The `revision` proves that you saw the current tools: if one changed while you were looking, the request is
 refused.
@@ -77,20 +95,29 @@ The API refuses to let a blocking policy block before it was tested as it is, un
 
 | Request | Purpose |
 |---|---|
-| `POST /api/auth/login`, `POST /api/auth/logout` | Log in with a password, and out |
-| `POST /api/auth/passkeys/options`, `POST /api/auth/passkeys` | Add a passkey, within 15 minutes of logging in |
+| `POST /api/auth/login`, `POST /api/auth/logout` | Log in with a password and `code`, and out. Without a code the answer says that one is needed |
+| `POST /api/auth/logout-everywhere` | End every login of your account |
+| `POST /api/auth/passkeys/options`, `POST /api/auth/passkeys` | Add a passkey. The first second factor also returns recovery codes |
 | `POST /api/auth/passkey-login/options`, `POST /api/auth/passkey-login` | Log in with a passkey |
+| `POST /api/auth/totp`, `POST /api/auth/totp/confirm`, `DELETE /api/auth/totp` | Set up an authenticator app, confirm it with a code, remove it |
+| `POST /api/auth/recovery-codes` | New recovery codes, which replace the old ones |
+| `POST /api/auth/step-up`, `POST /api/auth/step-up/options`, `POST /api/auth/step-up/passkey` | Confirm that it is you, with a code or a passkey |
 | `POST /api/auth/password` | Change your password, and log out everywhere else |
+| `GET /api/tokens`, `POST /api/tokens`, `DELETE /api/tokens/{id}` | Your API tokens. The answer to `POST` has the token, shown only there |
+| `GET /api/enrollment`, `POST /api/enrollment`, `DELETE /api/enrollment/{id}` | Enrollment tokens for agents |
 | `GET /api/users`, `PATCH /api/users/{id}` | See accounts, change a role, switch an account off |
-| `POST /api/users` | Invite someone. The answer has a code with which they set their password, valid for 7 days |
-| `POST /api/users/{id}/invite` | A new code for someone who lost access. Using it removes their old password and passkeys |
+| `POST /api/users` | Invite someone. The answer has a code with which they set their password, valid for 24 hours |
+| `POST /api/users/{id}/invite` | A new code for someone who lost access. Using it removes their old password and second factors |
 
-To create the first administrator without the console:
+To create the first administrator without the console, take the token from the setup link
+(`gatehold setup-url` prints one):
 
 ```bash
-curl -H 'X-Gatehold: 1' --json "{\"token\": \"$TOKEN\", \"email\": \"you@example.com\", \"password\": \"...\"}" \
+curl -H 'X-Gatehold: 1' --json "{\"token\": \"$SETUP_TOKEN\", \"email\": \"you@example.com\", \"password\": \"...\"}" \
   http://127.0.0.1:7470/api/auth/setup
 ```
+
+That account then needs a passkey or an authenticator app before it can do anything else.
 
 Requests from a browser need the header `X-Gatehold: 1`, so that other websites cannot act for someone who
 is logged in. `GET /api/audit/verify` checks the audit log.

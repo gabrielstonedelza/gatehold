@@ -4,7 +4,7 @@ import asyncio
 import secrets
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
@@ -13,6 +13,8 @@ from anyio import to_thread
 from sqlmodel import Session as DbSession
 
 from gatehold.analyst import evidence, question
+from gatehold.analyst import profile as profiles
+from gatehold.analyst.cited import RULES, Refs
 from gatehold.analyst.providers import ADDRESSES, PATHS, Answer, ProviderError, ask, build
 from gatehold.config import Settings
 from gatehold.events import Event
@@ -42,7 +44,9 @@ servers and their tools. Summarize the case for a colleague who has not seen it:
 in which order, how serious it is and why, what is not known, and what to check next. Use at most \
 250 words, in short paragraphs.
 
-{_RULES}"""
+{_RULES}
+
+{RULES}"""
 
 _DETECTION = f"""\
 You help a security analyst with Gatehold, which records what AI agents do through MCP servers and \
@@ -50,13 +54,17 @@ their tools, and reports what looks dangerous. Explain this detection to someone
 specialist: what the agent did, why that can be a problem, what would make it harmless, and how to \
 find out which it is. Use at most 200 words, in short paragraphs.
 
-{_RULES}"""
+{_RULES}
+
+{RULES}"""
 
 
 class Task(StrEnum):
     SUMMARIZE_CASE = "summarize_case"
     EXPLAIN_DETECTION = "explain_detection"
     ASK = "ask"
+    SUGGEST_PROFILE = "suggest_profile"
+    """A least-privilege profile for an agent, as a draft (addendum 01, A10)."""
 
 
 class OffError(Exception):
@@ -88,6 +96,8 @@ class Prepared:
     settings: AnalystSettings
     actor: str
     expires: float
+    refs: Refs = field(default_factory=dict)
+    """What the references in the data stand for, which the answer has to cite."""
 
     @property
     def url(self) -> str:
@@ -120,15 +130,22 @@ class Analyst:
             raise LockedError
         return settings
 
-    def prepare(self, task: Task, about: str, *, actor: str) -> Prepared:
-        """``about`` is the id of the case or detection, or the question."""
+    def prepare(self, task: Task, about: str, *, actor: str, days: int = 14) -> Prepared:
+        """``about`` is the id of the case, detection or agent, or the question. ``days`` is how
+        much of an agent's activity a profile is drafted from."""
         settings = self.settings()
         schema = None
+        refs: Refs = {}
         if task is Task.ASK:
             target, system, schema = "question", question.SYSTEM, question.SCHEMA
             message = question.message(Redactor().text(about), now())
+        elif task is Task.SUGGEST_PROFILE:
+            data = profiles.evidence(self._store, about, days, content=settings.include_content)
+            target, system = f"agent:{about}", profiles.SYSTEM
+            schema = profiles.schema(data["data_scopes"])
+            message = to_json(data)
         else:
-            data, target = self._evidence(task, about, content=settings.include_content)
+            data, refs, target = self._evidence(task, about, content=settings.include_content)
             system = _CASE if task is Task.SUMMARIZE_CASE else _DETECTION
             message = to_json(data)
         prepared = Prepared(
@@ -142,24 +159,27 @@ class Analyst:
                 system=system,
                 message=message,
                 schema=schema,
-                effort="medium" if task is Task.SUMMARIZE_CASE else "low",
+                effort="low" if task in (Task.ASK, Task.EXPLAIN_DETECTION) else "medium",
             ),
             settings=settings,
             actor=actor,
             expires=time.monotonic() + KEPT_SECONDS,
+            refs=refs,
         )
         self._keep(prepared)
         return prepared
 
-    def _evidence(self, task: Task, about: str, *, content: bool) -> tuple[dict[str, Any], str]:
+    def _evidence(
+        self, task: Task, about: str, *, content: bool
+    ) -> tuple[dict[str, Any], Refs, str]:
         with DbSession(self._store.database) as db:
             if task is Task.EXPLAIN_DETECTION:
                 detection = db.get(Detection, about)
                 if detection is None:
                     raise NotFoundError
                 found = self._find_evidence(self._store, detection)
-                data = evidence.about_detection(db, detection, found, content=content)
-                return data, f"detection:{about}"
+                data, refs = evidence.about_detection(db, detection, found, content=content)
+                return data, refs, f"detection:{about}"
             case = db.get(Case, about)
             if case is None:
                 raise NotFoundError
@@ -170,8 +190,8 @@ class Analyst:
                 for event in self._find_evidence(self._store, detection)
             }
             in_order = sorted(events.values(), key=lambda event: (event.ts, event.id))
-            data = evidence.about_case(db, case, detections, total, in_order, content=content)
-            return data, f"case:{about}"
+            data, refs = evidence.about_case(db, case, detections, total, in_order, content=content)
+            return data, refs, f"case:{about}"
 
     def _keep(self, prepared: Prepared) -> None:
         for key, old in list(self._prepared.items()):

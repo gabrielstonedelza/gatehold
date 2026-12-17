@@ -4,12 +4,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Check, CircleCheck } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useState, useSyncExternalStore } from "react";
 
 import { Connect } from "@/components/connect";
 import { EntryForm } from "@/components/credentials";
 import { Card, Empty, Loaded, Snippet } from "@/components/layout";
-import { PasskeyForm } from "@/components/passkey-form";
+import { SecondFactor } from "@/components/security";
 import { useTour } from "@/components/tour";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
@@ -17,11 +17,12 @@ import { call, useAction, useApi } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type { AuthState, Call, Me, Mode } from "@/lib/types";
 
-const STEPS = ["Administrator", "Passkey", "Mode", "Connect", "First call"];
+const STEPS = ["Administrator", "Second factor", "Mode", "Connect", "First call"];
 
 export default function Setup() {
   const state = useApi<AuthState>("auth/state");
   const [step, setStep] = useState(1);
+  const [mode, setMode] = useState<Mode>("monitor");
   return (
     <Loaded query={state}>
       {({ setup_needed, passkeys_possible }) => (
@@ -31,10 +32,10 @@ export default function Setup() {
             <Administrator />
           ) : (
             <LoggedIn>
-              {step === 1 && <PasskeyStep possible={passkeys_possible} next={() => setStep(2)} />}
-              {step === 2 && <ModeStep next={() => setStep(3)} />}
+              {step === 1 && <SecondFactorStep possible={passkeys_possible} next={() => setStep(2)} />}
+              {step === 2 && <ModeStep next={(chosen) => { setMode(chosen); setStep(3); }} />}
               {step === 3 && <ConnectStep next={() => setStep(4)} />}
-              {step === 4 && <FirstCall back={() => setStep(3)} />}
+              {step === 4 && <FirstCall mode={mode} back={() => setStep(3)} />}
             </LoggedIn>
           )}
         </>
@@ -74,29 +75,40 @@ function Step({ title, about, children }: { title: string; about: ReactNode; chi
   );
 }
 
+function onHashChange(changed: () => void) {
+  addEventListener("hashchange", changed);
+  return () => removeEventListener("hashchange", changed);
+}
+
 function Administrator() {
   const client = useQueryClient();
+  // After the #, so that the token is not sent anywhere or logged before it is used.
+  const token = useSyncExternalStore(onHashChange, () => new URLSearchParams(location.hash.slice(1)).get("token") ?? "", () => "");
   return (
     <Step
       title="Create the first administrator"
-      about="The administrator token shows that you have access to the server. Gatehold made it when it first started. Read it there with:"
+      about={
+        token
+          ? "The link that you opened proves that you have access to the server. It works once, for 30 minutes."
+          : "Open the setup link from the server's log: it proves that you have access to the server. Gatehold prints a new one when it starts, or with:"
+      }
     >
-      <div className="mb-5 space-y-2">
-        <Snippet text="cat ~/.gatehold/data/admin.token" />
-        <p className="text-xs text-muted">
-          With Docker: docker compose exec gatehold cat /data/admin.token, or the value that you set
-          as GATEHOLD_ADMIN_TOKEN.
-        </p>
-      </div>
+      {!token && (
+        <div className="mb-5 space-y-2">
+          <Snippet text="gatehold setup-url" />
+          <p className="text-xs text-muted">With Docker: docker compose exec gatehold gatehold setup-url</p>
+        </div>
+      )}
       <EntryForm
         action="Create administrator"
         onSubmit={async (values) => {
           await call<Me>("auth/setup", { method: "POST", json: { ...values, token: values.token?.trim() } });
+          history.replaceState(null, "", location.pathname);
           await client.invalidateQueries();
         }}
       >
-        <Field label="Administrator token">
-          {(props) => <Input {...props} name="token" type="password" autoComplete="off" required />}
+        <Field label="Setup token" hint={token ? "Filled in from the link." : "The part of the link after #token="}>
+          {(props) => <Input {...props} key={token} name="token" type="password" defaultValue={token} autoComplete="off" required />}
         </Field>
         <Field label="Email">
           {(props) => <Input {...props} name="email" type="email" autoComplete="username" required />}
@@ -109,35 +121,20 @@ function Administrator() {
   );
 }
 
-function PasskeyStep({ possible, next }: { possible: boolean; next: () => void }) {
+function SecondFactorStep({ possible, next }: { possible: boolean; next: () => void }) {
   return (
     <Step
-      title="Add a passkey"
-      about="Log in with a fingerprint, your face or a security key. Nobody can trick you into typing it on another website."
+      title="Add a second way to log in"
+      about={
+        possible
+          ? "A password alone is not enough for Gatehold."
+          : "A password alone is not enough for Gatehold. Passkeys need a name rather than a number as the address: set GATEHOLD_CONSOLE_URL to add one later."
+      }
     >
-      {possible ? (
-        <PasskeyForm done={next} />
-      ) : (
-        <p className="text-primary">
-          Passkeys need a name rather than a number as the address. Set GATEHOLD_CONSOLE_URL to add one
-          later, in the settings.
-        </p>
-      )}
-      <div className="mt-5 border-t border-subtle pt-5">
-        <Button onClick={next}>{possible ? "Use only a password" : "Continue"}</Button>
-      </div>
+      <SecondFactor done={next} />
     </Step>
   );
 }
-
-/** Blocks little: only tools that someone approved and that were then changed. */
-const STARTER = {
-  name: "block-changed-tools",
-  mode: "enforce",
-  conditions: { tool_state: ["changed"] },
-  action: "block",
-  message: "Gatehold blocked this call: the tool has changed since it was approved.",
-};
 
 const MODES: { mode: Mode; name: string; about: string }[] = [
   {
@@ -148,23 +145,20 @@ const MODES: { mode: Mode; name: string; about: string }[] = [
   {
     mode: "enforce",
     name: "Enforce",
-    about: "Also block calls to tools that changed after you approved them. Other policies can follow.",
+    about: "Also block new and changed tools until you approve them. Agents do not see them until then.",
   },
 ];
 
-function ModeStep({ next }: { next: () => void }) {
+function ModeStep({ next }: { next: (mode: Mode) => void }) {
   const [mode, setMode] = useState<Mode>("monitor");
   const save = useAction(
     async () => {
-      if (mode === "enforce") {
-        // There are no recorded calls yet that it could be tested on.
-        await call(`policies/${STARTER.name}?allow_untested=true`, { method: "PUT", text: JSON.stringify(STARTER) });
-      }
+      await call("access", { method: "PUT", json: { tool_approval_mode: mode } });
     },
-    { done: next },
+    { done: () => next(mode) },
   );
   return (
-    <Step title="Choose how to start" about="You can change this at any time under Policies.">
+    <Step title="Choose how to start" about="You can change this at any time under Settings, Access control.">
       <fieldset className="mb-5 space-y-3">
         <legend className="sr-only">Mode</legend>
         {MODES.map((one) => (
@@ -197,12 +191,19 @@ function ConnectStep({ next }: { next: () => void }) {
   );
 }
 
-function FirstCall({ back }: { back: () => void }) {
+function FirstCall({ mode, back }: { mode: Mode; back: () => void }) {
   const router = useRouter();
   const { start } = useTour();
   const first = useApi<Call[]>("calls?limit=1", { refresh: 2000 }).data?.[0];
   return (
-    <Step title="See the first call" about="Ask your agent to do something that needs the server, such as listing files.">
+    <Step
+      title="See the first call"
+      about={
+        mode === "enforce"
+          ? "Ask your agent to do something that needs the server. Its tools wait for your approval under Inventory, Tool approval: until then the agent does not see them."
+          : "Ask your agent to do something that needs the server, such as listing files."
+      }
+    >
       <div role="status" className="mb-5 rounded-control border border-subtle bg-base p-4">
         {first ? (
           <p className="flex items-center gap-3 text-primary">

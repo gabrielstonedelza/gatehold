@@ -1,11 +1,33 @@
 """Logging setup. Everything goes to stderr: in stdio proxy mode stdout carries MCP traffic."""
 
+import contextlib
 import logging
 import sys
+from collections.abc import Iterator
+from contextvars import ContextVar
+from typing import Any
 
 import structlog
 
 from gatehold.config import Settings
+
+_QUIET: ContextVar[bool] = ContextVar("gatehold_quiet", default=False)
+
+
+@contextlib.contextmanager
+def quiet() -> Iterator[None]:
+    """Logs nothing here: a simulation's detections and audit entries are not real."""
+    token = _QUIET.set(True)
+    try:
+        yield
+    finally:
+        _QUIET.reset(token)
+
+
+def _drop_quiet(_: Any, __: str, event: Any) -> Any:
+    if _QUIET.get():
+        raise structlog.DropEvent
+    return event
 
 
 def configure_logging(settings: Settings) -> None:
@@ -44,7 +66,7 @@ def configure_logging(settings: Settings) -> None:
     logging.getLogger("httpcore2").setLevel(logging.WARNING)
 
     structlog.configure(
-        processors=[*shared, structlog.stdlib.ProcessorFormatter.wrap_for_formatter],
+        processors=[_drop_quiet, *shared, structlog.stdlib.ProcessorFormatter.wrap_for_formatter],
         logger_factory=structlog.stdlib.LoggerFactory(),
         wrapper_class=structlog.stdlib.BoundLogger,
     )

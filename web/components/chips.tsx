@@ -7,6 +7,8 @@ import {
   CircleDot,
   CircleHelp,
   CircleX,
+  Eye,
+  GraduationCap,
   Info,
   type LucideIcon,
   OctagonAlert,
@@ -24,6 +26,7 @@ import type {
   Decision,
   DetectionStatus,
   Mode,
+  ProfileMode,
   ServerStatus,
   Severity,
   ToolState,
@@ -124,4 +127,16 @@ export function Tags({ tags, most }: { tags: string[]; most?: number }) {
       )}
     </span>
   );
+}
+
+const PROFILE_MODE: Record<ProfileMode, [LucideIcon, string, string]> = {
+  learning: [GraduationCap, "border border-info text-info", "Learning"],
+  monitor: [Eye, "bg-severity-medium-chip text-severity-medium", "Monitor"],
+  enforce: [ShieldCheck, "border border-success text-success", "Enforce"],
+};
+
+/** What an agent's profile does (addendum 01, §8). */
+export function ProfileModeChip({ mode }: { mode: ProfileMode }) {
+  const [icon, className, text] = PROFILE_MODE[mode];
+  return <Chip icon={icon} className={className}>{text}</Chip>;
 }

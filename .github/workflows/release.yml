@@ -1,4 +1,4 @@
-# Runs for tags such as v0.1.0. Builds and signs everything, and prepares a draft release, which a
+# Runs for tags such as v0.3.0. Builds and signs everything, and prepares a draft release, which a
 # person has to publish.
 name: Release
 

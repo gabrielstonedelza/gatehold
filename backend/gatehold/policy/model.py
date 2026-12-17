@@ -23,8 +23,9 @@ from pydantic import (
     model_validator,
 )
 
+from gatehold.control import PolicyAction
 from gatehold.engine.analyze import RISKS, Analysis
-from gatehold.events import Decision, PolicyMode, Ruling, ServerStatus
+from gatehold.events import ApprovalNeed, Decision, PolicyMode, Ruling, ServerStatus
 from gatehold.policy.destinations import destinations, hosts, in_domains
 
 TAG_KINDS = ("secret:", "source:", "sink:", "payload:", "chain:")
@@ -226,7 +227,7 @@ class Policy(_Part):
     mode: PolicyMode = PolicyMode.MONITOR
     scope: Scope = Scope()
     conditions: Conditions = Conditions()
-    action: Decision
+    action: PolicyAction
     message: Annotated[str, StringConstraints(max_length=500)] = ""
 
     @model_validator(mode="after")
@@ -237,7 +238,11 @@ class Policy(_Part):
 
     @property
     def enforces(self) -> bool:
-        return self.enabled and self.mode is PolicyMode.ENFORCE and self.action is Decision.BLOCK
+        return (
+            self.enabled
+            and self.mode is PolicyMode.ENFORCE
+            and self.action in (PolicyAction.BLOCK, PolicyAction.REQUIRE_APPROVAL)
+        )
 
     @property
     def digest(self) -> str:
@@ -278,7 +283,7 @@ class Policy(_Part):
         if wanted.tags is not None or wanted.risks is not None:
             analysis, partial = call.analysis
             # What is too long to be searched could hold anything. Only blocking assumes it does.
-            unknown = partial and self.action is Decision.BLOCK
+            unknown = partial and self.action in (PolicyAction.BLOCK, PolicyAction.REQUIRE_APPROVAL)
             if wanted.tags is not None and not (unknown or _any_like(analysis.tags, wanted.tags)):
                 return False
             rules = [
@@ -297,17 +302,24 @@ ALLOWED = Ruling(Decision.ALLOW)
 
 
 def decide(policies: Iterable[Policy], call: Call) -> Ruling:
-    """Block wins over allow, and allow over alert. A policy in monitor mode that would have
-    blocked the call raises an alert instead."""
+    """Block wins over approval, approval over allow, and allow over alert. A policy in monitor
+    mode that would have blocked the call, or held it for approval, raises an alert instead."""
     matching = [policy for policy in policies if policy.enabled and policy.applies_to(call)]
-    for policy in matching:
-        if policy.enforces:
+    enforced = [policy for policy in matching if policy.enforces]
+    for policy in enforced:
+        if policy.action is PolicyAction.BLOCK:
             message = policy.message or f"Gatehold blocked this call (policy: {policy.name})."
             return Ruling(Decision.BLOCK, policy.name, message)
+    for policy in enforced:
+        reason = policy.message or f"The policy {policy.name} asks a person to approve it."
+        return Ruling(
+            Decision.ALLOW, policy.name, approval=ApprovalNeed(reason, policy=policy.name)
+        )
     for action, decision in (
-        (Decision.BLOCK, Decision.ALERT),
-        (Decision.ALLOW, Decision.ALLOW),
-        (Decision.ALERT, Decision.ALERT),
+        (PolicyAction.BLOCK, Decision.ALERT),
+        (PolicyAction.REQUIRE_APPROVAL, Decision.ALERT),
+        (PolicyAction.ALLOW, Decision.ALLOW),
+        (PolicyAction.ALERT, Decision.ALERT),
     ):
         for policy in matching:
             if policy.action is action:

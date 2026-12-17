@@ -65,6 +65,17 @@ def client_type(name: str) -> ClientType:
 
 
 @dataclass(frozen=True)
+class ApprovalNeed:
+    """Why a call waits for a person, and for how long at most."""
+
+    reason: str
+    timeout_s: int | None = None
+    """Nothing for the default."""
+    rule_id: str | None = None
+    policy: str | None = None
+
+
+@dataclass(frozen=True)
 class Ruling:
     """What the policies say about a call."""
 
@@ -72,6 +83,20 @@ class Ruling:
     policy: str | None = None
     message: str = ""
     """For the agent, if the call is blocked."""
+    ref: str | None = None
+    """The id of the event that records the call, which the agent is told if it is blocked."""
+    profile_decision: str | None = None
+    """What the agent's profile says, whether or not that was enforced."""
+    matched_rule_id: str | None = None
+    grant_id: str | None = None
+    """The temporary grant that allowed the call, which the profile alone would not."""
+    tags: tuple[str, ...] = ()
+    """What the steps before the policies noticed, such as a tool that waits for approval."""
+    approval: ApprovalNeed | None = None
+    """Set if the call may only go on once a person allows it."""
+    approval_request_id: str | None = None
+    cap_triggered: str | None = None
+    """The usage cap that the call went over."""
 
 
 class Event(BaseModel):
@@ -97,6 +122,15 @@ class Event(BaseModel):
     latency_ms: float | None = None
     policy_decision: Decision = Decision.ALLOW
     sensitivity_tags: list[str] = []
+    # What each step of the decision found (addendum 01, section 3.0). Missing in older events.
+    profile_decision: str | None = None
+    matched_rule_id: str | None = None
+    grant_id: str | None = None
+    approval_request_id: str | None = None
+    quarantine_action: str | None = None
+    quarantine_hash: str | None = None
+    """SHA-256 of the result as the server sent it, if Gatehold changed it."""
+    cap_triggered: str | None = None
 
 
 class Severity(StrEnum):
@@ -147,6 +181,8 @@ class SessionInfo(BaseModel):
     client: str | None = None
     """Tells apart several running copies of the same agent, where that is possible."""
     ended_at: AwareDatetime | None = None
+    enrolled: bool | None = None
+    """Set by the server: whether the agent came with an enrollment token."""
 
 
 class ToolDefinition(BaseModel):
@@ -184,3 +220,19 @@ class EventBatch(BaseModel):
     sessions: list[SessionInfo] = []
     tool_lists: list[ToolList] = []
     signals: list[Signal] = []
+
+
+@dataclass(frozen=True)
+class Asked:
+    """What a proxy knows about a call that has to wait."""
+
+    session: SessionInfo
+    tool: str
+    args_redacted: str
+    args_digest: str
+    """Of the original arguments, keyed so that it says nothing about them."""
+    reason: str
+    risk_summary: str = ""
+    rule_id: str | None = None
+    policy: str | None = None
+    timeout_s: int | None = None

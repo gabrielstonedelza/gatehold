@@ -1,0 +1,198 @@
+"""Calls that wait for a person (addendum 01, A3).
+
+``/approval-requests`` is for ``gatehold wrap``, with the token that lets it submit events:
+it asks, then waits for the decision. ``/approvals`` is for people: analysts and administrators
+decide, viewers only look.
+"""
+
+import time
+from datetime import datetime, timedelta
+from typing import Annotated
+
+import anyio
+from anyio import to_thread
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel, Field
+from sqlmodel import Session as DbSession
+
+from gatehold.api.auth import Analyst, Viewer, check_bearer
+from gatehold.control import ApprovalDecision, RequestState
+from gatehold.events import Asked, Direction, SessionInfo
+from gatehold.store.approvals import DecidedError
+from gatehold.store.inventory import NotFoundError
+from gatehold.store.models import Agent, ApprovalRequest, McpServer, now
+from gatehold.store.store import Store
+
+router = APIRouter()
+
+STEP = 0.1
+RECENT_CALLS = 10
+
+
+def _store(request: Request) -> Store:
+    store: Store = request.app.state.store
+    return store
+
+
+Stored = Annotated[Store, Depends(_store)]
+
+
+# --- For gatehold wrap
+
+
+class AskBody(BaseModel):
+    session: SessionInfo
+    tool: str = Field(max_length=500)
+    args_redacted: str = Field(default="", max_length=20_000)
+    args_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    reason: str = Field(max_length=1000)
+    risk_summary: str = Field(default="", max_length=2000)
+    rule_id: str | None = Field(default=None, max_length=100)
+    policy: str | None = Field(default=None, max_length=100)
+    timeout_s: int | None = Field(default=None, ge=10, le=86_400)
+
+
+class Waiting(BaseModel):
+    id: str
+    state: RequestState
+    seconds_left: float
+
+
+def _waiting(request: ApprovalRequest) -> Waiting:
+    passed = (now() - request.ts).total_seconds()
+    return Waiting(
+        id=request.id, state=request.state, seconds_left=max(0.0, request.timeout_s - passed)
+    )
+
+
+@router.post("/approval-requests", include_in_schema=False)
+async def ask(body: AskBody, request: Request, store: Stored) -> Waiting:
+    check_bearer(request, request.app.state.ingest_token)
+    asked = Asked(**body.model_dump(exclude={"session"}), session=body.session)
+    found = await to_thread.run_sync(store.approvals.ask, asked)
+    return _waiting(found)
+
+
+@router.get("/approval-requests/{request_id}", include_in_schema=False)
+async def wait(
+    request_id: str,
+    request: Request,
+    store: Stored,
+    wait: Annotated[float, Query(ge=0, le=30)] = 0,
+) -> dict[str, str]:
+    """The state, once it is decided or after ``wait`` seconds. Waiting takes no thread."""
+    check_bearer(request, request.app.state.ingest_token)
+    deadline = time.monotonic() + wait
+    while True:
+        state = store.approvals.state(request_id)
+        if state is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "No such request.")
+        if state is not RequestState.PENDING or time.monotonic() >= deadline:
+            return {"id": request_id, "state": state.value}
+        if await request.is_disconnected():
+            return {"id": request_id, "state": state.value}
+        await anyio.sleep(STEP)
+
+
+# --- For people
+
+
+class RecentCall(BaseModel):
+    id: str
+    ts: datetime
+    tool: str | None
+    decision: str | None
+
+
+class ApprovalView(BaseModel):
+    id: str
+    ts: datetime
+    expires_at: datetime
+    agent_id: str
+    agent: str
+    session_id: str
+    server_id: str
+    server: str
+    tool_name: str
+    args_redacted: str
+    reason: str
+    risk_summary: str
+    rule_id: str | None
+    policy: str | None
+    state: RequestState
+    for_session: bool
+    decided_by: str | None
+    decided_at: datetime | None
+    recent: list[RecentCall] = []
+    """Other calls of the session, newest first. Only for one request at a time."""
+
+
+class Decide(BaseModel):
+    decision: ApprovalDecision
+
+
+def _views(store: Store, found: list[ApprovalRequest]) -> list[ApprovalView]:
+    with DbSession(store.database) as db:
+        agents = {r.agent_id: db.get(Agent, r.agent_id) for r in found}
+        servers = {r.server_id: db.get(McpServer, r.server_id) for r in found}
+    views = []
+    for r in found:
+        agent, server = agents[r.agent_id], servers[r.server_id]
+        views.append(
+            ApprovalView(
+                **r.model_dump(),
+                expires_at=r.ts + timedelta(seconds=r.timeout_s),
+                agent=agent.name if agent else r.agent_id,
+                server=server.name if server else r.server_id,
+            )
+        )
+    return views
+
+
+@router.get("/approvals")
+def list_approvals(
+    _: Viewer, store: Stored, state: Annotated[RequestState | None, Query()] = None
+) -> list[ApprovalView]:
+    return _views(store, store.approvals.everyone(state))
+
+
+@router.get("/approvals/{request_id}")
+def get_approval(request_id: str, _: Viewer, store: Stored) -> ApprovalView:
+    found = store.approvals.get(request_id.removeprefix("APR-"))
+    if found is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such request.")
+    (view,) = _views(store, [found])
+    calls = store.events.search(
+        limit=RECENT_CALLS,
+        session_id=found.session_id,
+        method="tools/call",
+        direction=Direction.REQUEST,
+    )
+    view.recent = [
+        RecentCall(
+            id=event.id,
+            ts=event.ts,
+            tool=event.tool_name,
+            decision=event.policy_decision.value if event.policy_decision else None,
+        )
+        for event in store.events.load(calls)
+    ]
+    return view
+
+
+@router.post("/approvals/{request_id}/decide")
+async def decide(
+    request_id: str, change: Decide, principal: Analyst, store: Stored
+) -> ApprovalView:
+    try:
+        decided = await to_thread.run_sync(
+            lambda: store.approvals.decide(
+                request_id.removeprefix("APR-"), change.decision, actor=principal.actor
+            )
+        )
+    except NotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such request.") from None
+    except DecidedError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"It is {error} already.") from None
+    (view,) = _views(store, [decided])
+    return view

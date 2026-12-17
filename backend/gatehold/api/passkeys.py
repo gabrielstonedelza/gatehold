@@ -123,27 +123,37 @@ class Passkeys:
         self._accounts.add_passkey(user, passkey)
         return passkey
 
-    def login_options(self) -> dict[str, Any]:
-        """The same for everyone, so that they do not give away who has an account."""
+    def login_options(self, user: User | None = None) -> dict[str, Any]:
+        """The same for everyone, so that they do not give away who has an account. With ``user``,
+        for proving again who one is: then only that person's passkeys answer."""
         self._check_possible()
+        allowed = [
+            PublicKeyCredentialDescriptor(id=base64url_to_bytes(passkey.id))
+            for passkey in (self._accounts.passkeys(user.id) if user else [])
+        ]
+        if user and not allowed:
+            raise ConflictError("You have no passkey.")
         options = generate_authentication_options(
-            rp_id=self._host, user_verification=UserVerificationRequirement.REQUIRED
+            rp_id=self._host,
+            user_verification=UserVerificationRequirement.REQUIRED,
+            allow_credentials=allowed or None,
         )
-        self._challenges.add(options.challenge, "login")
+        self._challenges.add(options.challenge, f"step-up {user.id}" if user else "login")
         return cast(dict[str, Any], json.loads(options_to_json(options)))
 
-    def log_in(self, credential: dict[str, Any]) -> User:
+    def log_in(self, credential: dict[str, Any], user: User | None = None) -> User:
+        """With ``user``, proves that it is that person."""
         self._check_possible()
         try:
-            challenge = self._take_challenge(credential, "login")
+            challenge = self._take_challenge(credential, f"step-up {user.id}" if user else "login")
             found = self._accounts.find_passkey(
                 bytes_to_base64url(base64url_to_bytes(credential["id"]))
             )
-            if found is None:
+            if found is None or (user is not None and found[1].id != user.id):
                 raise RejectedError
-            passkey, user = found
+            passkey, owner = found
             handle = credential["response"].get("userHandle")
-            if handle and base64url_to_bytes(handle) != user.id.encode():
+            if handle and base64url_to_bytes(handle) != owner.id.encode():
                 raise RejectedError
             verified = verify_authentication_response(
                 credential=credential,
@@ -158,4 +168,4 @@ class Passkeys:
         except Exception:
             raise RejectedError from None
         self._accounts.used_passkey(passkey.id, verified.new_sign_count, now())
-        return user
+        return owner

@@ -8,9 +8,18 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** What the server wants first: "code", "step_up" or "second_factor". */
+    readonly needs?: string,
   ) {
     super(message);
   }
+}
+
+let confirmIdentity: (() => Promise<boolean>) | null = null;
+
+/** Asks the person to prove again who they are, for changes that need it. */
+export function onStepUp(handler: (() => Promise<boolean>) | null) {
+  confirmIdentity = handler;
 }
 
 const GENERAL: Record<number, string> = {
@@ -21,6 +30,7 @@ const GENERAL: Record<number, string> = {
 };
 
 function explain(status: number, detail: unknown): string {
+  if (detail && typeof detail === "object" && "message" in detail) return String(detail.message);
   if (typeof detail === "string" && detail !== "Not Found" && detail !== "Unauthorized") {
     return detail;
   }
@@ -34,7 +44,7 @@ function explain(status: number, detail: unknown): string {
   return GENERAL[status] ?? `The server answered with an error (${status}).`;
 }
 
-type Options = { method?: string; json?: unknown; text?: string };
+type Options = { method?: string; json?: unknown; text?: string; again?: boolean };
 
 export async function call<T = void>(path: string, options: Options = {}): Promise<T> {
   const { method = "GET", json, text } = options;
@@ -54,7 +64,12 @@ export async function call<T = void>(path: string, options: Options = {}): Promi
   }
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as { detail?: unknown };
-    throw new ApiError(response.status, explain(response.status, body.detail));
+    const needs =
+      body.detail && typeof body.detail === "object" && "needs" in body.detail ? String(body.detail.needs) : undefined;
+    if (needs === "step_up" && confirmIdentity && !options.again && (await confirmIdentity())) {
+      return call<T>(path, { ...options, again: true });
+    }
+    throw new ApiError(response.status, explain(response.status, body.detail), needs);
   }
   return (response.status === 204 ? undefined : await response.json()) as T;
 }

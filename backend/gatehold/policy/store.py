@@ -4,20 +4,44 @@ import hashlib
 import json
 from collections.abc import Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import structlog
 from sqlalchemy import Engine
 from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
+from gatehold.control import (
+    CapAction,
+    ProfileMode,
+    SwitchScope,
+    ToolApprovalMode,
+    ToolApprovalState,
+)
 from gatehold.events import ServerStatus
-from gatehold.policy.guard import Snapshot, ToolHashes
+from gatehold.policy.guard import GrantRule, Snapshot, Switch, ToolHashes
 from gatehold.policy.model import Conditions, Policy, PolicyError, Scope, parse
 from gatehold.store import audit
+from gatehold.store.grants import rule_of
 from gatehold.store.inventory import NotFoundError
-from gatehold.store.models import AuditLog, McpServer, PolicyTest, Tool
+from gatehold.store.models import (
+    AgentProfile,
+    AuditLog,
+    McpServer,
+    PolicyTest,
+    Tool,
+    ToolApproval,
+    ToolVersion,
+)
 from gatehold.store.models import Policy as PolicyRow
 from gatehold.store.writer import Writer
+
+if TYPE_CHECKING:
+    from gatehold.policy.profiles import Profiles
+    from gatehold.store.caps import UsageCaps
+    from gatehold.store.grants import Grants
+    from gatehold.store.options import Options
+    from gatehold.store.switches import KillSwitches
 
 log = structlog.get_logger(__name__)
 
@@ -49,6 +73,11 @@ class Policies:
         self._fingerprint: tuple[tuple[str, int, int], ...] | None = None
         self._version = 0
         self._snapshots: dict[str, Snapshot] = {}
+        self.switches: KillSwitches | None = None
+        self.caps: UsageCaps | None = None
+        self.profiles: Profiles | None = None
+        self.grants: Grants | None = None
+        self.options: Options | None = None
         self.problem: str | None = None
         """Why the policy files as they are now are not in force."""
         if path is not None:
@@ -131,6 +160,21 @@ class Policies:
 
     def names_from_files(self) -> set[str]:
         return {policy.name for policy in self._from_files}
+
+    def enforcing(self) -> bool:
+        """Whether anything can refuse a call: a policy, tool approval, an agent's profile or a
+        usage cap."""
+        if any(policy.enforces for policy in self.all()):
+            return True
+        if self.caps is not None and any(c.action is CapAction.BLOCK for c in self.caps.enabled()):
+            return True
+        if self.options is not None and self.options.tool_approval is ToolApprovalMode.ENFORCE:
+            return True
+        with DbSession(self._database) as db:
+            found = db.exec(
+                select(AgentProfile.agent_id).where(AgentProfile.mode == ProfileMode.ENFORCE)
+            ).first()
+        return found is not None
 
     def all(self) -> list[Policy]:
         """In order of name, which decides whose message is shown if several block a call."""
@@ -217,6 +261,11 @@ class Policies:
         self._version += 1
         self._snapshots = {}
 
+    @property
+    def version(self) -> int:
+        """Changes whenever a snapshot may have changed."""
+        return self._version
+
     def snapshot(self, server_id: str) -> Snapshot:
         if known := self._snapshots.get(server_id):
             return known
@@ -224,13 +273,55 @@ class Policies:
         with DbSession(self._database) as db:
             server = db.get(McpServer, server_id)
             tools = db.exec(select(Tool).where(Tool.server_id == server_id)).all()
+            rejected: dict[str, list[str]] = {}
+            for tool_id, desc_hash in db.exec(
+                select(ToolApproval.tool_id, ToolVersion.desc_hash)
+                .where(ToolApproval.tool_version_id == ToolVersion.id)
+                .where(ToolApproval.state == ToolApprovalState.REJECTED)
+                .where(col(ToolApproval.tool_id).in_([tool.id for tool in tools]))
+            ):
+                rejected.setdefault(tool_id, []).append(desc_hash)
             snapshot = Snapshot(
+                switches=[
+                    Switch(
+                        id=switch.id,
+                        scope=switch.scope,
+                        target_id=switch.target_id,
+                        reason=switch.reason,
+                    )
+                    for switch in (self.switches.engaged() if self.switches else [])
+                    if switch.scope is not SwitchScope.SERVER or switch.target_id == server_id
+                ],
                 policies=self.all(),
                 server_status=server.status if server else ServerStatus.UNAPPROVED,
                 tools={
-                    tool.name: ToolHashes(current=tool.desc_hash, approved=tool.approved_hash)
+                    tool.name: ToolHashes(
+                        current=tool.desc_hash,
+                        approved=tool.approved_hash,
+                        rejected=sorted(rejected.get(tool.id, [])),
+                    )
                     for tool in tools
                 },
+                tool_approval=self.options.tool_approval if self.options else ToolApprovalMode.OFF,
+                profiles=self.profiles.for_server(db, server_id) if self.profiles else {},
+                scopes=self.profiles.scopes if self.profiles else {},
+                grants={
+                    agent_id: [
+                        GrantRule(
+                            id=grant.id,
+                            rule=rule_of(grant),
+                            starts_at=grant.starts_at,
+                            expires_at=grant.expires_at,
+                        )
+                        for grant in found
+                    ]
+                    for agent_id, found in self.grants.for_server(db, server_id).items()
+                }
+                if self.grants
+                else {},
+                caps=self.caps.enabled() if self.caps else [],
+                quarantine=self.options.quarantine_for(server_id) if self.options else None,
+                exceeded=self.caps.exceeded() if self.caps else [],
             )
         if version == self._version:  # otherwise something changed while this was read
             cache[server_id] = snapshot

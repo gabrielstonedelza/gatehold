@@ -15,20 +15,29 @@ from gatehold import __version__
 from gatehold.analyst.analyst import Analyst
 from gatehold.api import (
     accounts,
+    agents,
     analyst,
+    approvals,
     audit,
+    caps,
     cases,
     detections,
     events,
     exporters,
+    governance,
+    grants,
     health,
     ingest,
     inventory,
     live,
     overview,
+    pins,
     policies,
     privacy,
+    switches,
+    tokens,
 )
+from gatehold.api.auth import SetupToken
 from gatehold.api.limits import ApiLimits
 from gatehold.api.passkeys import Passkeys
 from gatehold.config import Settings
@@ -59,6 +68,7 @@ async def _maintain(store: Store, settings: Settings) -> None:
             await to_thread.run_sync(store.collect_spool, settings.spool_dir)
             await to_thread.run_sync(store.events.maintain, settings.retention_days)
             await to_thread.run_sync(store.forget, max(settings.retention_days, 8))
+            await to_thread.run_sync(store.review_register)
         except Exception:
             log.exception("maintenance_failed")
         await asyncio.sleep(MAINTENANCE_SECONDS)
@@ -68,6 +78,7 @@ async def _watch_policies(store: Store) -> None:
     while True:
         await asyncio.sleep(POLICY_SECONDS)
         await to_thread.run_sync(store.policies.reload)
+        await to_thread.run_sync(store.profiles.reload)
 
 
 def create_app(settings: Settings) -> FastAPI:
@@ -81,6 +92,15 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.passkeys = Passkeys(store.accounts, settings.console_origin)
         app.state.ingest_token = settings.load_ingest_token()
         app.state.admin_token = settings.load_admin_token()
+        app.state.setup_token = SetupToken()
+        if not store.accounts.exist():
+            token = app.state.setup_token.new()
+            log.warning(
+                "setup_needed",
+                advice="Open this link within 30 minutes to create the first administrator. "
+                "Run 'gatehold setup-url' for a new one.",
+                url=f"{settings.console_origin}/setup#token={token}",
+            )
         app.state.analyzer = Analyzer(Catalog.load(settings.catalog))
         app.state.guard = Guard(store.policies.snapshot, settings.policy_on_failure)
         app.state.conversations = http.Conversations(app.state.analyzer)
@@ -128,8 +148,17 @@ def create_app(settings: Settings) -> FastAPI:
         ingest.router,
         accounts.auth,
         accounts.users,
+        tokens.api_tokens,
+        tokens.enrollment,
         audit.router,
         inventory.router,
+        agents.router,
+        switches.router,
+        approvals.router,
+        caps.router,
+        grants.router,
+        governance.router,
+        pins.router,
         detections.router,
         cases.router,
         policies.router,

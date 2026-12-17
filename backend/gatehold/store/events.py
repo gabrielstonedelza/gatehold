@@ -35,11 +35,22 @@ _COLUMNS = {
     "latency_ms": "DOUBLE",
     "policy_decision": "VARCHAR",
     "sensitivity_tags": "VARCHAR[]",
+    "profile_decision": "VARCHAR",
+    "matched_rule_id": "VARCHAR",
+    "grant_id": "VARCHAR",
+    "approval_request_id": "VARCHAR",
+    "quarantine_action": "VARCHAR",
+    "cap_triggered": "VARCHAR",
+    "quarantine_hash": "VARCHAR",
 }
-_SELECT = (
-    f"SELECT DISTINCT ON (id) {', '.join(_COLUMNS)} "  # noqa: S608 (constants only)
-    "FROM read_parquet(?, hive_partitioning = false)"
+# Every column, even when all the files read were written before it was added: those read it
+# as empty. ``union_by_name`` alone only fills columns that some of the files have.
+_EMPTY = ", ".join(f"NULL::{kind} AS {column}" for column, kind in _COLUMNS.items())
+_FILES = (
+    "(SELECT * FROM read_parquet(?, hive_partitioning = false, union_by_name = true) "  # noqa: S608
+    f"UNION ALL BY NAME SELECT {_EMPTY} WHERE false)"
 )
+_SELECT = f"SELECT DISTINCT ON (id) {', '.join(_COLUMNS)} FROM {_FILES}"  # noqa: S608
 
 MERGE_MIN_FILES = 20
 MERGE_MAX_BYTES = 16 * 1024 * 1024
@@ -51,6 +62,18 @@ def _connect() -> duckdb.DuckDBPyConnection:
     return duckdb.connect(
         config={"autoinstall_known_extensions": "false", "autoload_known_extensions": "false"}
     )
+
+
+@dataclass(frozen=True)
+class ToolUsage:
+    server_id: str
+    tool: str
+    calls: int
+    denied: int
+    """By the profile, whether or not that was enforced."""
+    tags: list[str]
+    samples: list[str]
+    """Redacted arguments, JSON text that may be cut off."""
 
 
 @dataclass(frozen=True)
@@ -182,7 +205,7 @@ class EventStore:
                 if files:
                     rows = db.execute(
                         "SELECT DISTINCT id, ts, agent_id "  # noqa: S608 (constants only)
-                        "FROM read_parquet(?, hive_partitioning = false) "
+                        f"FROM {_FILES} "
                         f"WHERE {where} ORDER BY ts DESC, id LIMIT ?",
                         [files, *(v for _, values in tests for v in values), limit - len(found)],
                     ).fetchall()
@@ -203,9 +226,9 @@ class EventStore:
             if not files:
                 return counts
             rows = db.execute(
-                "SELECT agent_id, policy_decision, date_diff('second', ?, ts) // 3600, "
+                "SELECT agent_id, policy_decision, date_diff('second', ?, ts) // 3600, "  # noqa: S608
                 "count(DISTINCT id) "
-                "FROM read_parquet(?, hive_partitioning = false) "
+                f"FROM {_FILES} "
                 "WHERE ts >= ? AND method = 'tools/call' AND direction = 'request' "
                 "GROUP BY ALL",
                 [first.replace(tzinfo=None), files, first.replace(tzinfo=None)],
@@ -213,6 +236,58 @@ class EventStore:
         for agent_id, decision, hour, number in rows:
             counts[agent_id, Decision(decision), hour] = number
         return counts
+
+    def count_denials(self, since: datetime) -> dict[str, int]:
+        """Tool calls that agents' profiles denied, by agent, since then."""
+        first = since.astimezone(UTC)
+        with self._lock, _connect() as db:
+            files = [
+                str(path)
+                for day in self._root.glob("date=*")
+                if day.name.removeprefix("date=") >= first.date().isoformat()
+                for path in day.glob("agent=*/*.parquet")
+            ]
+            if not files:
+                return {}
+            rows = db.execute(
+                "SELECT agent_id, count(DISTINCT id) "  # noqa: S608
+                f"FROM {_FILES} "
+                "WHERE ts >= ? AND method = 'tools/call' AND direction = 'request' "
+                "AND profile_decision = 'deny' AND policy_decision <> 'allow' "
+                "GROUP BY ALL",
+                [files, first.replace(tzinfo=None)],
+            ).fetchall()
+        return {agent_id: number for agent_id, number in rows}
+
+    def tool_usage(self, agent_id: str, since: datetime, samples: int = 3) -> list[ToolUsage]:
+        """What one agent called since then, by server and tool, with a few redacted arguments."""
+        first = since.astimezone(UTC)
+        with self._lock, _connect() as db:
+            files = [
+                str(path)
+                for day in self._root.glob("date=*")
+                if day.name.removeprefix("date=") >= first.date().isoformat()
+                for path in day.glob(f"agent={agent_id}/*.parquet")
+            ]
+            if not files:
+                return []
+            rows = db.execute(
+                "SELECT server_id, tool_name, count(DISTINCT id), "  # noqa: S608
+                "count(DISTINCT id) FILTER (WHERE profile_decision = 'deny'), "
+                "list_sort(list_distinct(flatten(list(sensitivity_tags)))), "
+                "list(DISTINCT args_redacted)[1:?] "
+                f"FROM {_FILES} "
+                "WHERE ts >= ? AND agent_id = ? AND method = 'tools/call' "
+                "AND direction = 'request' AND tool_name IS NOT NULL "
+                "GROUP BY ALL ORDER BY ALL",
+                [samples, files, first.replace(tzinfo=None), agent_id],
+            ).fetchall()
+        return [
+            ToolUsage(
+                server_id, tool, calls, denied, list(tags or []), [a for a in args or [] if a]
+            )
+            for server_id, tool, calls, denied, tags, args in rows
+        ]
 
     def query_calls(
         self,
@@ -279,7 +354,7 @@ class EventStore:
             if not files:
                 return CallQuery(0, [], [])
             found = (
-                "WITH files AS (SELECT * FROM read_parquet(?, hive_partitioning = false)), "  # noqa: S608
+                f"WITH files AS (SELECT * FROM {_FILES}), "  # noqa: S608
                 f"found AS (SELECT DISTINCT ON (id) * FROM files WHERE {' AND '.join(tests)}) "
             )
             (total,) = db.execute(

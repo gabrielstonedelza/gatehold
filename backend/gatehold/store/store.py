@@ -9,27 +9,52 @@ import structlog
 from pydantic import ValidationError
 from sqlalchemy import Engine as Database
 from sqlalchemy import delete
-from sqlmodel import col
+from sqlmodel import Session as DbSession
+from sqlmodel import col, select
 
 from gatehold.config import Settings
+from gatehold.engine.catalog import Catalog
 from gatehold.engine.engine import Engine
-from gatehold.events import EventBatch
+from gatehold.events import EventBatch, new_id
+from gatehold.policy.profiles import Profiles
 from gatehold.policy.store import Policies
 from gatehold.store import audit
 from gatehold.store.accounts import Accounts
 from gatehold.store.analyst import AnalystStore
+from gatehold.store.approvals import Approvals
+from gatehold.store.caps import UsageCaps
 from gatehold.store.cases import Cases
 from gatehold.store.database import open_database
 from gatehold.store.events import EventStore, summary
 from gatehold.store.exporters import Exporters
+from gatehold.store.governance import Reports, Simulations
+from gatehold.store.grants import Grants
 from gatehold.store.inventory import Inventory, NotFoundError
 from gatehold.store.live import Live
-from gatehold.store.models import Activity, Detection, DetectionStatus, ProcessedBatch
+from gatehold.store.models import (
+    Activity,
+    Agent,
+    AgentRegister,
+    Detection,
+    DetectionStatus,
+    ProcessedBatch,
+    Subject,
+    User,
+    now,
+)
+from gatehold.store.options import Options
 from gatehold.store.outbox import Outbox
+from gatehold.store.pins import Pins
+from gatehold.store.register import Register
+from gatehold.store.switches import KillSwitches
+from gatehold.store.tokens import ApiTokens, EnrollmentTokens
 from gatehold.store.vault import Vault
 from gatehold.store.writer import Writer
 
 log = structlog.get_logger(__name__)
+
+DIGEST_AT = "register_digest_at"
+DIGEST_EVERY = timedelta(days=7)
 
 
 @dataclass(frozen=True)
@@ -40,6 +65,18 @@ class Store:
     engine: Engine
     policies: Policies
     accounts: Accounts
+    api_tokens: ApiTokens
+    enrollment: EnrollmentTokens
+    profiles: Profiles
+    options: Options
+    register: Register
+    switches: KillSwitches
+    grants: Grants
+    simulations: Simulations
+    reports: Reports
+    caps: UsageCaps
+    pins: Pins
+    approvals: Approvals
     cases: Cases
     live: Live
     outbox: Outbox
@@ -56,13 +93,67 @@ class Store:
         write = Writer(database, live, outbox)
         vault = Vault(settings)
         policies = Policies(database, write, settings.policies)
-        return cls(
+        inventory = Inventory(write, policies.invalidate)
+        profiles = Profiles(
+            database,
+            write,
+            Catalog.load(settings.catalog).scopes,
+            settings.profiles,
+            policies.invalidate,
+        )
+        options = Options(database, write, policies.invalidate)
+
+        def switched() -> None:
+            policies.invalidate()
+            live.publish([("switch", {})])
+
+        switches = KillSwitches(database, write, switched)
+
+        def granted() -> None:
+            policies.invalidate()
+            live.publish([("grant", {})])
+
+        grants = Grants(database, write, granted)
+        policies.grants = grants
+        caps = UsageCaps(database, write, policies.invalidate)
+        policies.profiles, policies.options, policies.switches = profiles, options, switches
+        policies.caps = caps
+        inventory.on_new_agent = profiles.ensure
+        engine = Engine(probing_denials=settings.probing_denials)
+        store = cls(
             database=database,
             events=EventStore(settings.events_dir),
-            inventory=Inventory(write, policies.invalidate),
-            engine=Engine(),
+            inventory=inventory,
+            engine=engine,
             policies=policies,
-            accounts=Accounts(database, write),
+            accounts=Accounts(
+                database,
+                write,
+                vault,
+                idle=timedelta(minutes=settings.session_idle_minutes),
+                longest=timedelta(hours=settings.session_longest_hours),
+            ),
+            api_tokens=ApiTokens(database, write),
+            enrollment=EnrollmentTokens(database, write),
+            profiles=profiles,
+            options=options,
+            register=Register(database, write),
+            switches=switches,
+            grants=grants,
+            simulations=Simulations(database, write),
+            reports=Reports(database, write),
+            caps=caps,
+            pins=Pins(database, write, engine),
+            approvals=Approvals(
+                database,
+                write,
+                inventory,
+                switches,
+                outbox,
+                live,
+                timeout_s=settings.approval_timeout_seconds,
+                changed=policies.invalidate,
+            ),
             cases=Cases(write),
             live=live,
             outbox=outbox,
@@ -70,10 +161,13 @@ class Store:
             analyst=AnalystStore(database, write, vault),
             _write=write,
         )
+        store.approvals.grants = grants
+        return store
 
     def add(self, batch: EventBatch) -> None:
         """Store a batch and look for threats in it. If this fails halfway, the batch can be sent
         again: events replace themselves, and the rest is one transaction."""
+        batch = self._count(batch)
         self.events.write(batch.events, batch.batch_id)
         with self._write() as db:
             if db.get(ProcessedBatch, batch.batch_id) is not None:
@@ -92,8 +186,25 @@ class Store:
             self.outbox.add_messages(db, batch.events, batch.sessions)
         if self.live.watched:
             self.live.publish([("event", summary(event)) for event in batch.events])
-        if changes:
+        if changes or self.inventory.new_agents:
             self.policies.invalidate()
+
+    def _count(self, batch: EventBatch) -> EventBatch:
+        """Counts the calls for usage caps that span proxies, once per batch, and marks those
+        that went over a cap."""
+        with DbSession(self.database) as db:
+            if db.get(ProcessedBatch, batch.batch_id) is not None:
+                return batch
+        crossed = self.caps.count(batch.events)
+        if not crossed:
+            return batch
+        events = [
+            event.model_copy(update={"cap_triggered": crossed[event.id]})
+            if event.id in crossed and not event.cap_triggered
+            else event
+            for event in batch.events
+        ]
+        return batch.model_copy(update={"events": events})
 
     def set_detection_status(
         self, detection_id: str, status: DetectionStatus, *, actor: str
@@ -107,6 +218,42 @@ class Store:
             audit.record(
                 db, actor, "detection.set_status", f"detection:{detection_id}", status=status.value
             )
+
+    def review_register(self) -> None:
+        """Detections for overdue reviews, and once a week, for exporters that want it, the agents
+        that nobody owns."""
+        at = now()
+        with self._write() as db:
+            self.engine.check_register(db, at)
+            last = self.options.get(DIGEST_AT)
+            if not self.outbox.wants(Subject.REGISTER) or (
+                last and datetime.fromisoformat(last) > at - DIGEST_EVERY
+            ):
+                return
+            active = {user.id for user in db.exec(select(User).where(User.active))}
+            unowned = [
+                {"id": agent.id, "name": agent.name, "last_seen": agent.last_seen.isoformat()}
+                for agent, entry in db.exec(
+                    select(Agent, AgentRegister).join(
+                        AgentRegister, col(AgentRegister.agent_id) == Agent.id, isouter=True
+                    )
+                )
+                if entry is None or entry.owner_user_id not in active
+            ]
+            if unowned:
+                self.outbox.add_digest(
+                    db,
+                    {
+                        "id": new_id(),
+                        "ts": at.isoformat(),
+                        "title": f"{len(unowned)} agents without an owner",
+                        "summary": "Agents nobody answers for: "
+                        + ", ".join(agent["name"] for agent in unowned[:20]),
+                        "severity": "info",
+                        "agents": unowned,
+                    },
+                )
+            self.options.put(db, DIGEST_AT, at.isoformat())
 
     def forget(self, retention_days: int) -> None:
         """Delete bookkeeping that is no longer needed."""

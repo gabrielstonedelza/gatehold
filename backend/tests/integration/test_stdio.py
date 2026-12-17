@@ -15,8 +15,14 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp_types import Implementation
 
 from gatehold.config import Settings
-from gatehold.events import Direction
-from tests.integration.conftest import SERVER, EventReader, use_policies
+from gatehold.events import Decision, Direction
+from tests.integration.conftest import (
+    MANY_POLICIES,
+    SERVER,
+    EventReader,
+    use_policies,
+    use_profiles,
+)
 
 GATEHOLD = str(Path(sys.executable).with_name("gatehold"))
 SECRET = "ghp_" + "Zx9Qw8Er7Ty6Ui5Op4As3Df2Gh1Jk0LmNbVcXz"
@@ -64,7 +70,9 @@ def test_agent_works_normally_and_is_recorded(
     request, response = calls[:2]
     assert request.args_redacted and "«redacted:github_token:VcXz»" in request.args_redacted
     assert response.result_redacted and "«redacted:github_token:VcXz»" in response.result_redacted
-    assert request.sensitivity_tags == ["secret:github_token"]
+    # Nobody approved the tool yet: after an upgrade that is only reported.
+    assert request.sensitivity_tags == ["tool:pending", "secret:github_token"]
+    assert request.policy_decision is Decision.ALERT
     assert response.latency_ms is not None and 0 < response.latency_ms < 5000
     assert request.bytes_out > 0 and response.bytes_in > 0
     assert {event.agent_id.rsplit("-", 1)[0] for event in calls} == {"test-client"}
@@ -209,9 +217,20 @@ def round_trips(command: list[str], count: int) -> list[float]:
 def test_added_latency_is_within_budget(
     live_settings: Settings, run_gatehold: Callable[[Settings], None]
 ) -> None:
-    use_policies(live_settings)
+    # As busy as the addendum's budget assumes: 200 profile rules and 50 policies.
+    use_policies(live_settings, MANY_POLICIES)
+    use_profiles(live_settings, ["unknown"])
     run_gatehold(live_settings)
     direct, wrapped = round_trips([], 2000), round_trips([GATEHOLD, "wrap"], 2000)
     p95 = [statistics.quantiles(times, n=20)[-1] for times in (direct, wrapped)]
     print(f"\nstdio p95: direct {p95[0]:.2f} ms, through Gatehold {p95[1]:.2f} ms")
     assert p95[1] - p95[0] < 15
+    other = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "other"}}
+    refused = subprocess.run(  # noqa: S603
+        [GATEHOLD, "wrap", sys.executable, "-c", "import sys; sys.stdin.read()"],
+        input=json.dumps(other).encode() + b"\n",
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+    assert b"does not allow" in refused.stdout  # the profile was applied

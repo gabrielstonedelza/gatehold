@@ -33,21 +33,40 @@ nav:
       - What Gatehold is: what-is-gatehold.md
       - Get started: start.md
       - Your first week: first-week.md
+      - Upgrade: upgrade.md
       - The console: console.md
       - How it works: how-it-works.md
       - Privacy: privacy.md
-  - Use:
+  # The next three follow the domains of CompTIA SecAI+ (CY0-001).
+  - Secure AI systems:
       - Connect agents: connect.md
+      - How a call is decided: agents.md
+      - Profiles: profiles.md
+      - Tool approval: tool-approval.md
       - Policies: policies.md
+      - Approval requests: approvals.md
+      - Temporary access: grants.md
+      - Quarantine: quarantine.md
+      - Kill switches and caps: kill-switches.md
+      - Server pins: pins.md
       - Detections: detections.md
-      - Send to other systems: integrations.md
-      - AI analyst: analyst.md
       - People and access: people.md
+  - AI-assisted security:
+      - AI analyst: analyst.md
+      - Profiles drafted by AI: ai-profiles.md
+      - Attack simulation: simulation.md
+  - Governance, risk and compliance:
+      - Agent register: register.md
+      - Profile templates: templates.md
+      - AI-BOM: aibom.md
+      - Compliance reports: reports.md
   - Run:
       - Run and maintain: operate.md
       - For a team: team.md
+      - Send to other systems: integrations.md
       - Troubleshooting: troubleshooting.md
       - Check a release: releases.md
+      - Changes: changelog.md
   - Reference:
       - Configuration: configuration.md
       - Command line: command-line.md

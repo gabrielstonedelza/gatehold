@@ -16,6 +16,7 @@ from gatehold.config import Settings
 from gatehold.store import live
 from tests.integration.conftest import EventReader, use_policies
 from tests.integration.test_http import CALL, fake_upstream, with_server
+from tests.unit.people import secure
 
 Run = Callable[[Settings], None]
 Messages = queue.Queue[tuple[str, Any] | None]
@@ -35,9 +36,12 @@ def admin(settings: Settings) -> httpx2.Client:
 def logged_in(settings: Settings) -> Iterator[httpx2.Client]:
     """The first administrator, as a browser."""
     url = f"{settings.local_url}/api"
-    setup = {"token": settings.load_admin_token(), "email": "a@b.example", "password": PASSWORD}
+    admin = {"Authorization": f"Bearer {settings.load_admin_token()}"}
+    link = httpx2.post(f"{url}/auth/setup-token", headers=admin).json()["url"]
+    setup = {"token": link.partition("#token=")[2], "email": "a@b.example", "password": PASSWORD}
     with httpx2.Client(base_url=url, headers={"X-Gatehold": "1"}) as browser:
         assert browser.post("/auth/setup", json=setup).is_success
+        secure(browser, api="")
         yield browser
 
 

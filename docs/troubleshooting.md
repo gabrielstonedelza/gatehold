@@ -40,8 +40,11 @@ so. Policies from files cannot be changed in the console.
 
 ## I cannot log in
 
-- **The token is refused:** read it again with `docker compose exec gatehold cat /data/admin.token`. If you
-  set `GATEHOLD_ADMIN_TOKEN`, that is the token, and there is no such file.
+- **The setup link does not work:** it works once, for 30 minutes. Make a new one with
+  `docker compose exec gatehold gatehold setup-url`. Until someone has set Gatehold up, the console answers
+  "not set up yet" to everything else.
+- **It asks for a code:** enter the six digits from your authenticator app, or one of your recovery codes.
+- **Locked out for good:** on the server, `gatehold admin reset --email you@example.com` prints a new link.
 - **The passkey does not work:** open the console at exactly the address in `GATEHOLD_CONSOLE_URL`. By default
   that is `http://localhost:7471`, and not `http://127.0.0.1:7471`.
 - **Otherwise,** see [People and access](people.md#if-someone-cannot-log-in).

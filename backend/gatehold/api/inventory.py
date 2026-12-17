@@ -1,28 +1,36 @@
 """Inventory endpoints: agents, MCP servers and tools."""
 
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
-from gatehold.api.auth import Admin, Viewer
+from gatehold.api.auth import Admin, Principal, Viewer
+from gatehold.control import ProfileMode, RiskLevel, SwitchScope, ToolApprovalState
 from gatehold.events import Transport
 from gatehold.policy.model import ToolState
 from gatehold.store.inventory import ChangedError, Inventory, NotFoundError, revision
 from gatehold.store.models import (
     Agent,
+    AgentProfile,
+    AgentRegister,
     ClientType,
+    Detection,
     McpServer,
     ServerStatus,
     Session,
     Tool,
     ToolUse,
     ToolVersion,
+    User,
+    now,
 )
+from gatehold.store.models import ToolApproval as ToolApprovalRow
+from gatehold.store.store import Store
 
 router = APIRouter()
 
@@ -54,6 +62,25 @@ class AgentView(_View):
     host: str
     first_seen: datetime
     last_seen: datetime
+    enrolled: bool | None = None
+    """Whether it came with an enrollment token. Unknown when nothing asks for one."""
+
+
+class AgentRow(AgentView):
+    """An agent with what decides about it and who answers for it."""
+
+    profile_mode: ProfileMode | None
+    owner_email: str | None
+    risk_level: RiskLevel | None
+    needs_owner: bool
+    denials_24h: int = 0
+    """Calls that its profile denied in the last 24 hours."""
+    caps: int = 0
+    """Usage caps for this agent, or for all agents."""
+    over_cap: bool = False
+    """Over one of them now."""
+    switch_id: str | None = None
+    """An engaged kill switch that stops this agent."""
 
 
 class ServerView(_View):
@@ -74,6 +101,8 @@ class ToolView(_View):
     desc_hash: str
     version: int
     state: ToolState
+    approval: ToolApprovalState
+    """Of the current definition."""
     first_seen: datetime
     changed_at: datetime
     last_seen: datetime
@@ -108,27 +137,80 @@ class StatusChange(BaseModel):
     """Required to approve: the server's ``revision`` as reviewed."""
 
 
-class ToolApproval(BaseModel):
+class ToolDecision(BaseModel):
     desc_hash: str
     """Of the definition that was reviewed."""
+    note: str = Field(default="", max_length=1000)
 
 
-def _tool_fields(tool: Tool) -> dict[str, Any]:
+def _approval(db: DbSession, tool: Tool) -> ToolApprovalRow | None:
+    return db.exec(
+        select(ToolApprovalRow)
+        .where(ToolApprovalRow.tool_id == tool.id)
+        .where(ToolApprovalRow.tool_version_id == ToolVersion.id)
+        .where(ToolVersion.desc_hash == tool.desc_hash)
+    ).first()
+
+
+def _tool_fields(tool: Tool, db: DbSession) -> dict[str, Any]:
     if tool.approved_hash is None:
         state = ToolState.NEW
     elif tool.approved_hash == tool.desc_hash:
         state = ToolState.APPROVED
     else:
         state = ToolState.CHANGED
-    return {**tool.model_dump(), "state": state}
+    approval = _approval(db, tool)
+    decided = approval.state if approval else ToolApprovalState.PENDING
+    if state is ToolState.APPROVED:
+        decided = ToolApprovalState.APPROVED
+    return {**tool.model_dump(), "state": state, "approval": decided}
 
 
 @router.get("/agents")
-def list_agents(_: Viewer, db: Db, limit: Limit = 100, offset: Offset = 0) -> list[AgentView]:
-    agents = db.exec(
-        select(Agent).order_by(col(Agent.last_seen).desc(), Agent.id).limit(limit).offset(offset)
-    )
-    return [AgentView.model_validate(agent) for agent in agents]
+def list_agents(
+    _: Viewer,
+    db: Db,
+    request: Request,
+    limit: Limit = 100,
+    offset: Offset = 0,
+    needs_owner: bool | None = None,
+) -> list[AgentRow]:
+    store: Store = request.app.state.store
+    denials = store.events.count_denials(now() - timedelta(hours=24))
+    caps = store.caps.enabled()
+    exceeded = {one.agent_id for one in store.caps.exceeded()}
+    switches = {
+        switch.target_id: switch.id
+        for switch in store.switches.engaged()
+        if switch.scope is SwitchScope.AGENT
+    }
+    owners = {user.id: user for user in db.exec(select(User))}
+    rows = db.exec(
+        select(Agent, AgentProfile, AgentRegister)
+        .join(AgentProfile, col(AgentProfile.agent_id) == Agent.id, isouter=True)
+        .join(AgentRegister, col(AgentRegister.agent_id) == Agent.id, isouter=True)
+        .order_by(col(Agent.last_seen).desc(), Agent.id)
+    ).all()
+    found = []
+    for agent, profile, entry in rows:
+        owner = owners.get(entry.owner_user_id or "") if entry else None
+        unowned = owner is None or not owner.active
+        if needs_owner is not None and unowned is not needs_owner:
+            continue
+        found.append(
+            AgentRow(
+                **AgentView.model_validate(agent).model_dump(),
+                profile_mode=profile.mode if profile else None,
+                owner_email=owner.email if owner else None,
+                risk_level=entry.risk_level if entry else None,
+                needs_owner=unowned,
+                denials_24h=denials.get(agent.id, 0),
+                caps=sum(cap.agent_id in (None, agent.id) for cap in caps),
+                over_cap=agent.id in exceeded or None in exceeded,
+                switch_id=switches.get(agent.id),
+            )
+        )
+    return found[offset : offset + limit]
 
 
 @router.get("/servers")
@@ -157,7 +239,7 @@ def get_server(server_id: str, _: Viewer, db: Db) -> ServerDetail:
         **server.model_dump(),
         revision=revision(tools),
         agents=[AgentView.model_validate(agent) for agent in agents],
-        tools=[ToolView(**_tool_fields(tool)) for tool in tools],
+        tools=[ToolView(**_tool_fields(tool, db)) for tool in tools],
     )
 
 
@@ -203,7 +285,8 @@ def list_tools(
         query = query.where(Tool.approved_hash == Tool.desc_hash)
     elif state is ToolState.CHANGED:
         query = query.where(Tool.approved_hash != Tool.desc_hash)
-    return [ToolView(**_tool_fields(tool)) for tool in db.exec(query.limit(limit).offset(offset))]
+    tools = db.exec(query.limit(limit).offset(offset)).all()
+    return [ToolView(**_tool_fields(tool, db)) for tool in tools]
 
 
 @router.get("/tools/{tool_id}")
@@ -221,7 +304,7 @@ def get_tool(tool_id: str, _: Viewer, db: Db) -> ToolDetail:
     )
     agents = db.exec(select(Agent).where(col(Agent.id).in_(users)).order_by(Agent.name))
     return ToolDetail(
-        **_tool_fields(tool),
+        **_tool_fields(tool, db),
         agents=[AgentView.model_validate(agent) for agent in agents],
         versions=[VersionView.model_validate(version) for version in versions],
     )
@@ -229,11 +312,73 @@ def get_tool(tool_id: str, _: Viewer, db: Db) -> ToolDetail:
 
 @router.post("/tools/{tool_id}/approve")
 def approve_tool(
-    tool_id: str, approval: ToolApproval, principal: Admin, inventory: Changes, db: Db
+    tool_id: str, decision: ToolDecision, principal: Admin, inventory: Changes, db: Db
 ) -> ToolDetail:
     """Accept a tool's current definition."""
+    return _decide(tool_id, decision, ToolApprovalState.APPROVED, principal, inventory, db)
+
+
+@router.post("/tools/{tool_id}/reject")
+def reject_tool(
+    tool_id: str, decision: ToolDecision, principal: Admin, inventory: Changes, db: Db
+) -> ToolDetail:
+    """Refuse a tool's current definition. With tool approval enforced, agents can no longer see
+    or call it."""
+    return _decide(tool_id, decision, ToolApprovalState.REJECTED, principal, inventory, db)
+
+
+class QueuedTool(ToolView):
+    server_name: str
+    approval_id: str | None
+    waiting_since: datetime
+    detection_ids: list[str]
+    """Detections about this definition, such as GH-02."""
+
+
+@router.get("/tool-approvals")
+def list_tool_approvals(
+    _: Viewer, db: Db, state: ToolApprovalState = ToolApprovalState.PENDING, limit: Limit = 100
+) -> list[QueuedTool]:
+    """Tools whose current definition is in this state, the longest waiting first."""
+    rows = db.exec(
+        select(Tool, McpServer, ToolApprovalRow)
+        .where(Tool.server_id == McpServer.id)
+        .where(ToolApprovalRow.tool_id == Tool.id)
+        .where(ToolApprovalRow.tool_version_id == ToolVersion.id)
+        .where(ToolVersion.desc_hash == Tool.desc_hash)
+        .where(ToolApprovalRow.state == state)
+        .order_by(col(ToolApprovalRow.created_at), Tool.name)
+        .limit(limit)
+    ).all()
+    queued = []
+    for tool, server, approval in rows:
+        detections = db.exec(
+            select(Detection.id).where(Detection.tool_approval_id == approval.id)
+        ).all()
+        queued.append(
+            QueuedTool(
+                **_tool_fields(tool, db),
+                server_name=server.name,
+                approval_id=approval.id,
+                waiting_since=approval.created_at,
+                detection_ids=list(detections),
+            )
+        )
+    return queued
+
+
+def _decide(
+    tool_id: str,
+    decision: ToolDecision,
+    state: ToolApprovalState,
+    principal: Principal,
+    inventory: Inventory,
+    db: DbSession,
+) -> ToolDetail:
     try:
-        inventory.approve_tool(tool_id, approval.desc_hash, actor=principal.actor)
+        inventory.decide_tool(
+            tool_id, decision.desc_hash, state, actor=principal.actor, note=decision.note
+        )
     except NotFoundError:
         raise HTTPException(status.HTTP_404_NOT_FOUND) from None
     except ChangedError:

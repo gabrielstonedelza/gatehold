@@ -20,6 +20,21 @@ Says whether the server works, and ends with an error if not. `--url` checks ano
 gatehold status
 ```
 
+## gatehold setup-url
+
+Prints a new link for setting up Gatehold, if nobody has yet. It works once, for 30 minutes. Runs on the
+server's computer, as it reads the administrator token.
+
+## gatehold admin reset
+
+For someone who cannot log in, even the only administrator. Unlocks and switches on the account, and prints an
+invitation link, valid for 24 hours. Using it replaces the password, passkeys and authenticator app. It works on
+the data directory directly, so only on the server's computer.
+
+```bash
+gatehold admin reset --email you@example.com
+```
+
 ## gatehold policy test
 
 Shows what policies would have done to calls that were recorded.
@@ -38,6 +53,33 @@ gatehold export detections --days 7 --format jsonl --output detections.jsonl
 ```
 
 `--format` is `jsonl` or `cef`. Without `--output`, the result is printed.
+
+`gatehold export aibom` writes the [AI-BOM](aibom.md), with `--format cyclonedx` (the
+default) or `csv`.
+
+## gatehold simulate
+
+Replays known attacks against the rules in force now, and says how many would be stopped. Nothing
+reaches a server. See [Simulation](simulation.md).
+
+```bash
+gatehold simulate
+gatehold simulate --scenario GH-03 --agent claude-code
+```
+
+`--scenario` is `all` (the default), a detection class such as `GH-03`, or one scenario such as
+`GH-03-02`. `--agent` applies that agent's profile and grants; without it, only policies apply. `--json`
+prints the results as JSON. It exits with 1 when some scenario was not stopped, so it can fail a
+pipeline.
+
+`gatehold policy test`, `gatehold export` and `gatehold simulate` use the API token in `GATEHOLD_API_TOKEN`, or else the
+administrator token of the computer they run on.
+
+## gatehold kill
+
+Engages a [kill switch](kill-switches.md): `--agent NAME`, `--server NAME`, `--session ID` or
+`--all`, with `--reason`. `--release ID` releases one. It needs `GATEHOLD_API_TOKEN` of an analyst, or of
+an administrator to release.
 
 ## gatehold up
 

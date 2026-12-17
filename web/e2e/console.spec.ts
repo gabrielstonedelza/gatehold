@@ -6,7 +6,7 @@ import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 
-import { ADMIN_TOKEN, API, BACKEND, CONSOLE, DIRECTORY, ENVIRONMENT, OUTSIDE, PASSWORD } from "./settings";
+import { ADMIN_TOKEN, API, BACKEND, CONSOLE, DIRECTORY, ENVIRONMENT, OUTSIDE, PASSWORD, totp } from "./settings";
 
 test.describe.configure({ mode: "serial" });
 
@@ -103,16 +103,27 @@ test("first run: from an empty server to the first call", async () => {
   await expect(page).toHaveURL(/\/setup$/);
   await accessible(page, "setup");
 
-  await page.getByLabel("Administrator token").fill("wrong");
+  await page.getByLabel("Setup token").fill("wrong");
   await page.getByLabel("Email").fill(ADMIN);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Create administrator" }).click();
-  await expect(page.getByText("This is not the administrator token.")).toBeVisible();
-  await page.getByLabel("Administrator token").fill(ADMIN_TOKEN);
+  await expect(page.getByText(/This setup link is not valid/)).toBeVisible();
+
+  // The link that the server prints when it starts, made again as an operator would.
+  const link = await page.request.post(`${API}/api/auth/setup-token`, { headers: { Authorization: `Bearer ${ADMIN_TOKEN}` } });
+  await page.goto((await link.json()).url);
+  await expect(page.getByLabel("Setup token")).toHaveValue(/.+/);
+  await page.getByLabel("Email").fill(ADMIN);
+  await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Create administrator" }).click();
 
+  await expect(page.getByText("A password alone is not enough for Gatehold.")).toBeVisible();
+  await accessible(page, "setup-second-factor");
   await page.getByLabel("Name").fill("Test key");
   await page.getByRole("button", { name: "Add passkey" }).click();
+  await expect(page.getByRole("list", { name: "Recovery codes" }).getByRole("listitem")).toHaveCount(10);
+  await accessible(page, "recovery-codes");
+  await page.getByRole("button", { name: "I saved them" }).click();
 
   await page.getByRole("radio", { name: /Enforce/ }).check();
   await accessible(page, "setup-mode");
@@ -148,7 +159,7 @@ test("overview answers what is wrong, what happens and what needs attention", as
 test("the tour leads through every page, and the checklist knows what is done", async () => {
   await page.goto("/overview");
   const started = page.getByRole("region", { name: "Getting started" });
-  await expect(started).toContainText("2 of 5 done");
+  await expect(started).toContainText("1 of 5 done");
   await started.getByRole("button", { name: /Take the tour/ }).click();
   const tour = page.getByRole("dialog", { name: "Tour" });
   await expect(tour).toBeFocused();
@@ -168,7 +179,7 @@ test("the tour leads through every page, and the checklist knows what is done", 
   await tour.press("Escape");
   await expect(tour).toBeHidden();
   await page.goto("/overview");
-  await expect(started).toContainText("3 of 5 done");
+  await expect(started).toContainText("2 of 5 done");
   await expect(started.getByRole("link", { name: /Approve a server/ })).toBeVisible();
 });
 
@@ -300,9 +311,136 @@ test("inventory: review a changed tool, approve and block servers", async () => 
   await expect(drawer().getByText("Blocked")).toBeVisible();
 });
 
+/** A call that waits for a person, as `gatehold wrap` asks for one. */
+async function askApproval(tool: string): Promise<string> {
+  const session = {
+    session_id: "e2e-session",
+    agent_id: "e2e-agent",
+    agent_name: "e2e-agent",
+    host: "laptop",
+    server_id: "shell-e2e",
+    server_name: "shell",
+    transport: "stdio",
+    target: "uvx shell-tools",
+  };
+  const response = await page.request.post(`${API}/api/approval-requests`, {
+    headers: { Authorization: `Bearer ${ENVIRONMENT.GATEHOLD_INGEST_TOKEN}` },
+    data: {
+      session,
+      tool,
+      args_redacted: JSON.stringify({ command: "rm -rf build" }),
+      args_digest: "a".repeat(63) + String(tool.length % 10),
+      reason: "The profile of e2e-agent asks a person before running commands.",
+      risk_summary: "Deletes files",
+      timeout_s: 600,
+    },
+  });
+  expect(response.ok()).toBeTruthy();
+  return (await response.json()).id;
+}
+
+async function approvalState(id: string): Promise<string> {
+  const response = await page.request.get(`${API}/api/approval-requests/${id}`, {
+    headers: { Authorization: `Bearer ${ENVIRONMENT.GATEHOLD_INGEST_TOKEN}` },
+  });
+  return (await response.json()).state;
+}
+
+test("approvals: a held call is approved by key, another denied", async () => {
+  const first = await askApproval("run_command");
+  const second = await askApproval("delete_files");
+  await page.goto("/overview");
+  await expect(page.getByRole("link", { name: /Pending approvals 2/ })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main" }).getByText("2 waiting")).toBeVisible();
+
+  await page.getByRole("link", { name: /Pending approvals/ }).click();
+  await expect(page).toHaveURL(/\/approvals/);
+  const rows = page.getByRole("region", { name: "Approval requests" }).locator("tbody tr");
+  await expect(rows).toHaveCount(2);
+  await accessible(page, "approvals");
+
+  await page.getByRole("button", { name: "run_command" }).click();
+  await expect(drawer()).toContainText("rm -rf build");
+  await expect(drawer()).toContainText(`APR-${first}`);
+  await accessible(page, "approval-drawer");
+  await page.keyboard.press("a");
+  await expect(page.getByText("Approved once.")).toBeVisible();
+  await expect.poll(() => approvalState(first)).toBe("approved");
+
+  await page.getByRole("button", { name: "delete_files" }).click();
+  await drawer().getByRole("button", { name: "Deny", exact: true }).click();
+  await expect.poll(() => approvalState(second)).toBe("denied");
+  await expect(rows.filter({ hasText: /run_command|delete_files/ })).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "Main" }).getByText(/waiting/)).toHaveCount(0);
+
+  await page.getByRole("combobox", { name: "Show" }).selectOption("denied");
+  await expect(rows.filter({ hasText: "delete_files" })).toHaveCount(1);
+});
+
+test("agents: a profile learns, is tried on recorded calls, and only then enforced", async () => {
+  await page.goto("/agents");
+  await accessible(page, "agents");
+  await page.getByRole("link", { name: /^claude-code/ }).click();
+  await expect(page.getByRole("heading", { name: "claude-code" })).toBeVisible();
+  await expect(page.getByText("Learning").first()).toBeVisible();
+
+  // What it did so far, offered as rules.
+  const suggested = page.getByRole("heading", { name: "Suggested from learning" }).locator("xpath=ancestor::section[1]");
+  await expect(suggested.getByRole("button", { name: "Accept" }).first()).toBeVisible();
+  await accessible(page, "agent-profile");
+  while (await suggested.getByRole("button", { name: "Accept" }).count()) {
+    const before = await suggested.getByRole("button", { name: "Accept" }).count();
+    await suggested.getByRole("button", { name: "Accept" }).first().click();
+    await expect(suggested.getByRole("button", { name: "Accept" })).toHaveCount(before - 1);
+  }
+  await expect(page.getByText(/^Allow read_file on files/)).toBeVisible();
+
+  await page.getByRole("button", { name: "Switch to enforce" }).click();
+  const replay = page.getByRole("dialog", { name: "Enforce these rules?" });
+  await expect(replay).toContainText("Would be denied");
+  await expect(replay).toContainText("None of these calls would have been stopped.");
+  await accessible(page, "agent-replay");
+  await replay.getByRole("button", { name: "Enforce" }).click();
+  await expect(replay).toHaveCount(0);
+  await expect(page.getByText("Enforce", { exact: true }).first()).toBeVisible();
+
+  await page.getByRole("tab", { name: "YAML" }).click();
+  await expect(page.getByLabel("Profile as YAML")).toHaveValue(/mode: enforce/);
+  await page.getByRole("tab", { name: "Rules" }).click();
+  await page.getByRole("button", { name: "Back to monitor" }).click();
+  await expect(page.getByText("Monitor", { exact: true }).first()).toBeVisible();
+});
+
+test("kill switch: engaged for one agent, shown everywhere, and released", async () => {
+  await page.goto("/agents");
+  await page.getByRole("link", { name: /^cursor/ }).click();
+  await page.getByRole("button", { name: "Kill switch" }).click();
+  const ask = page.getByRole("dialog", { name: "Stop cursor?" });
+  await ask.getByLabel("Reason").fill("Mails strangers");
+  await ask.getByRole("button", { name: "Engage kill switch" }).click();
+
+  const banner = page.getByRole("alert").filter({ hasText: "Kill switch engaged" });
+  await expect(banner).toContainText("cursor is stopped");
+  await expect(banner).toContainText("Mails strangers");
+  await accessible(page, "kill-switch");
+  await page.goto("/overview");
+  await expect(banner).toBeVisible();
+  await page.goto("/agents");
+  await expect(page.getByRole("row", { name: /cursor/ })).toContainText("Engaged");
+
+  // Releasing needs a recent passkey or code, which this administrator gave less than an hour ago.
+  await banner.getByRole("button", { name: "Release" }).click();
+  await expect(banner).toHaveCount(0);
+  await expect(page.getByRole("row", { name: /cursor/ })).toContainText("Off");
+  await page.goto("/settings?tab=access");
+  await expect(page.getByText(/Released by/)).toBeVisible();
+  await accessible(page, "settings-access");
+});
+
 test("policies: checked, then tested, and only then enforced", async () => {
   await page.goto("/policies");
-  await page.getByRole("button", { name: "New policy" }).click();
+  // There are none yet: the empty page offers to write one, as does the header.
+  await page.getByRole("button", { name: "New policy" }).first().click();
   const editor = page.getByLabel("Policy as YAML");
   await editor.fill("name: no-mail\naction: explode\n");
   await expect(page.getByText(/no-mail: /)).toBeVisible();
@@ -324,6 +462,102 @@ test("policies: checked, then tested, and only then enforced", async () => {
   await expect(toggle).toBeChecked();
   await toggle.click();
   await expect(toggle).not.toBeChecked();
+});
+
+test("temporary access: approved for an hour, granted by hand, and revoked", async () => {
+  const id = await askApproval("deploy_site");
+  await page.goto("/approvals");
+  await page.getByRole("button", { name: "deploy_site" }).click();
+  await drawer().getByRole("button", { name: "Approve for 1 hour" }).click();
+  await expect(page.getByText(/Approved for an hour/)).toBeVisible();
+  await expect.poll(() => approvalState(id)).toBe("approved");
+
+  await page.goto("/agents");
+  await page.getByRole("link", { name: /^e2e-agent/ }).click();
+  await page.getByRole("tab", { name: "Grants" }).click();
+  const grants = page.getByRole("listitem").filter({ hasText: "Allow deploy_site on shell" });
+  await expect(grants).toContainText("Approved for an hour from approval request");
+  await expect(grants.getByText(/^(1 h 0 min|59:\d\d)$/)).toBeVisible();
+
+  await page.getByLabel("Server").fill("shell");
+  await page.getByLabel("Tools").fill("run_*");
+  await page.getByLabel("For").selectOption("15");
+  await page.getByLabel("Reason").fill("Fixing the build");
+  await page.getByRole("button", { name: "Grant access" }).click();
+  await expect(page.getByText("Fixing the build. By")).toBeVisible();
+  await accessible(page, "agent-grants");
+
+  for (const name of ["Allow run_* on shell", "Allow deploy_site on shell"]) {
+    await page.getByRole("listitem").filter({ hasText: name }).getByRole("button", { name: "Revoke" }).click();
+    await page.getByRole("dialog", { name: "Revoke this grant?" }).getByRole("button", { name: "Revoke" }).click();
+    await expect(page.getByRole("listitem").filter({ hasText: name })).toHaveCount(0);
+  }
+  await expect(page.getByText("No grants in force")).toBeVisible();
+  await page.getByText("Show expired and revoked").click();
+  await expect(page.getByText(/Revoked by/)).toHaveCount(2);
+});
+
+test("templates: suggested for an agent, applied in learning mode", async () => {
+  await page.goto("/agents");
+  await page.getByRole("link", { name: /^claude-code/ }).click();
+  await page.getByRole("tab", { name: "Templates" }).click();
+  await expect(page.getByText(/Suggested for this agent: coding-agent/)).toBeVisible();
+  await accessible(page, "agent-templates");
+  const coding = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Coding agent" }) });
+  await coding.getByRole("button", { name: "Use this template" }).click();
+  const ask = page.getByRole("dialog", { name: "Use the Coding agent template?" });
+  await expect(ask).toContainText("learning mode");
+  await ask.getByText(/Also add its caps/).click();
+  await ask.getByRole("button", { name: "Use template" }).click();
+  await expect(page.getByText("Template applied, in learning mode.")).toBeVisible();
+  await expect(page.getByText("Started from the coding-agent template.")).toBeVisible();
+  await expect(page.getByText("Learning").first()).toBeVisible();
+  await expect(coding.getByText("In use")).toBeVisible();
+});
+
+test("inventory: the AI-BOM is CycloneDX", async () => {
+  await page.goto("/inventory");
+  await page.getByRole("button", { name: "Export AI-BOM" }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("menuitem", { name: "CycloneDX 1.6 JSON" }).click(),
+  ]);
+  const bom = JSON.parse(readFileSync(await download.path(), "utf8"));
+  expect(bom.bomFormat).toBe("CycloneDX");
+  expect(bom.specVersion).toBe("1.6");
+  expect(bom.components.map((one: { name: string }) => one.name)).toContain("claude-code");
+});
+
+test("simulation: attacks replayed, gaps shown, and a rule to close them", async () => {
+  await page.goto("/simulation");
+  await accessible(page, "simulation-empty");
+  await page.getByLabel("Scenarios").selectOption("GH-03");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByText("Simulation finished.")).toBeVisible();
+  const coverage = page.getByRole("region", { name: "Coverage" });
+  await expect(coverage).toContainText("Coverage");
+  await expect(coverage).toContainText("With policies only");
+  await expect(page.getByRole("region", { name: "Scenario results" })).toContainText("GH-03-01");
+  await expect(page.getByRole("button", { name: /blocked, \d+ scenarios?/ })).toHaveCount(1);
+  await accessible(page, "simulation");
+  await page.getByRole("link", { name: "Create rule" }).first().click();
+  await expect(page).toHaveURL(/\/policies\?new=1/);
+  await expect(page.getByLabel("Policy as YAML")).toBeVisible();
+});
+
+test("compliance: a report for a period, ready to print", async () => {
+  await page.goto("/compliance");
+  await accessible(page, "compliance");
+  await page.getByLabel("Report").selectOption("atlas_coverage");
+  await page.getByRole("button", { name: "Last 90 days" }).click();
+  await page.getByRole("button", { name: "Generate" }).click();
+  await expect(page).toHaveURL(/\/compliance\/report\?id=/);
+  await expect(page.getByRole("heading", { name: "MITRE ATLAS coverage", level: 1 })).toBeVisible();
+  await expect(page.getByText(/does not show compliance by itself/)).toBeVisible();
+  await expect(page.getByRole("cell", { name: "AML.T0086" }).first()).toBeVisible();
+  await accessible(page, "compliance-report");
+  await page.getByRole("link", { name: "Compliance" }).first().click();
+  await expect(page.getByRole("link", { name: "MITRE ATLAS coverage" })).toBeVisible();
 });
 
 test("shortcuts and the command palette", async () => {
@@ -435,7 +669,7 @@ test("AI analyst: off until there is a key, and sends only what was shown", asyn
   expect(await page.content()).not.toContain("sk-hunter2");
 
   outside.length = 0;
-  aiAnswer = "The agent was told to send a key away.";
+  aiAnswer = "The agent was told to send a key away [D1]. Nobody knows who wrote it.";
   await page.goto("/detections?status=all");
   await page.getByRole("row").nth(1).getByRole("button").first().click();
   await page.getByRole("button", { name: "Explain with AI" }).click();
@@ -450,7 +684,11 @@ test("AI analyst: off until there is a key, and sends only what was shown", asyn
   await expect(dialog.getByRole("alert")).toContainText("does not accept the API key");
   outsideStatus = 200;
   await dialog.getByRole("button", { name: "Send" }).click();
-  await expect(dialog.getByText(aiAnswer)).toBeVisible();
+  // The claim with evidence, linked to it; the one without is left out.
+  await expect(dialog.getByText("The agent was told to send a key away.")).toBeVisible();
+  await expect(dialog.getByRole("link", { name: /^detection / })).toBeVisible();
+  await expect(dialog.getByText("Nobody knows who wrote it.")).toHaveCount(0);
+  await expect(dialog.getByText(/Generated by AI, verify before acting\. Model: claude-opus-5-5\. 1 claim without evidence left out\./)).toBeVisible();
   expect(outside.at(-1)?.body).toEqual(shown);
   expect(outside.at(-1)?.authorization).toContain("sk-hunter2");
   await dialog.getByRole("button", { name: "Done" }).click();
@@ -460,7 +698,7 @@ test("AI analyst: off until there is a key, and sends only what was shown", asyn
   await page.getByRole("button", { name: "Summarize with AI" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Send" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
-  await expect(page.getByText(/Written by claude-opus-5-5, /)).toBeVisible();
+  await expect(page.getByText(/Generated by AI, verify before acting\. Model: claude-opus-5-5\. Written /)).toBeVisible();
   await accessible(page, "analyst-summary");
 
   aiAnswer = JSON.stringify({
@@ -477,6 +715,31 @@ test("AI analyst: off until there is a key, and sends only what was shown", asyn
   await page.getByRole("dialog").getByRole("listitem").getByRole("link").first().click();
   await expect(page).toHaveURL(/\/activity\?open=/);
   await expect(page.getByRole("dialog")).toHaveCount(1);
+
+  // A profile drafted from what the agent did, next to what learning suggests. Nothing is applied.
+  aiAnswer = JSON.stringify({
+    rules: [
+      { effect: "allow", server: "files", tools: ["read_file"], data_scopes: [], rationale: "It reads files\nevery day." },
+      { effect: "allow", server: "files", tools: ["format_disk"], data_scopes: ["nonsense"], rationale: "Not a scope." },
+    ],
+  });
+  await page.goto("/agents");
+  await page.getByRole("link", { name: /^claude-code/ }).click();
+  await page.getByRole("tab", { name: "AI draft" }).click();
+  await page.getByRole("button", { name: "Draft a profile" }).click();
+  const drafting = page.getByRole("dialog", { name: "Draft a profile with AI" });
+  await expect(drafting.getByText(/Nothing has been sent yet/)).toBeVisible();
+  await drafting.getByRole("button", { name: "Send" }).click();
+  const draft = page.getByRole("dialog", { name: "Draft profile" });
+  await expect(draft.getByText("It reads files every day.")).toBeVisible();
+  await expect(draft.getByText(/1 rule that a profile cannot hold left out/)).toBeVisible();
+  await accessible(page, "analyst-draft");
+  const profile = `/api/agents/${new URL(page.url()).pathname.split("/").at(-1)}/profile`;
+  const rules = await (await page.request.get(profile)).json();
+  await draft.getByRole("listitem").filter({ hasText: "It reads files every day." }).getByRole("button", { name: "Add to profile" }).click();
+  await expect(draft.getByText("In the profile")).toBeVisible();
+  await expect.poll(async () => (await (await page.request.get(profile)).json()).rules.length).toBe(rules.rules.length + 1);
+  await draft.getByRole("button", { name: "Done" }).click();
 
   await page.goto("/settings?tab=analyst");
   await page.getByRole("button", { name: "Delete the key" }).click();
@@ -502,6 +765,15 @@ test("people: an invited analyst sees only what the role allows", async ({ brows
   await phone.goto(link);
   await phone.getByLabel("New password").fill(PASSWORD);
   await phone.getByRole("button", { name: "Set password and log in" }).click();
+
+  // A password alone does not open the console.
+  await expect(phone.getByRole("heading", { name: "Add a second way to log in" })).toBeVisible();
+  await accessible(phone, "phone-second-factor");
+  await phone.getByRole("button", { name: "Set up an authenticator app" }).click();
+  const secret = (await phone.getByLabel("Key").textContent()) ?? "";
+  await phone.getByLabel("Code from the app").fill(totp(secret));
+  await phone.getByRole("button", { name: "Confirm" }).click();
+  await phone.getByRole("button", { name: "I saved them" }).click();
   await expect(phone.getByRole("heading", { name: "Overview" })).toBeVisible();
   for (const path of ["/overview", "/activity", "/detections", "/cases", "/inventory", "/policies", "/integrations", "/settings", "/settings?tab=analyst"]) {
     await phone.goto(path);

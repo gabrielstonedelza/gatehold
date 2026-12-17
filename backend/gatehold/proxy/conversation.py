@@ -31,6 +31,7 @@ from gatehold.events import (
     answer_id,
     new_id,
 )
+from gatehold.policy.caps import Meter
 from gatehold.proxy.redact import Redactor, to_text
 
 _CLIENT_INFO_META = "io.modelcontextprotocol/clientInfo"
@@ -48,15 +49,22 @@ def make_id(name: str, *identity: str) -> str:
     return f"{slug}-{digest.hexdigest()[:8]}"
 
 
+def definition_hash(tool: dict[str, Any]) -> str:
+    """Identifies a tool's definition as a server lists it. ``_meta`` is not part of what the
+    agent is told."""
+    tool = {key: value for key, value in tool.items() if key != "_meta"}
+    canonical = json.dumps(tool, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
 def _tools(result: Any) -> list[ToolDefinition]:
     listed = result.get("tools") if isinstance(result, dict) else None
     tools = []
     for tool in listed if isinstance(listed, list) else []:
         if not isinstance(tool, dict) or not isinstance(tool.get("name"), str):
             continue
-        # ``_meta`` is not part of what the agent is told.
+        desc_hash = definition_hash(tool)
         tool = {key: value for key, value in tool.items() if key != "_meta"}
-        canonical = json.dumps(tool, sort_keys=True, separators=(",", ":"))
         safe = Redactor().value(tool)
         schema = safe.pop("inputSchema", None)
         description = safe.pop("description", None)
@@ -66,7 +74,7 @@ def _tools(result: Any) -> list[ToolDefinition]:
                 description=description if isinstance(description, str) else "",
                 input_schema=schema if isinstance(schema, dict) else {},
                 other=safe,
-                desc_hash=hashlib.sha256(canonical.encode()).hexdigest(),
+                desc_hash=desc_hash,
             )
         )
     return tools
@@ -115,15 +123,30 @@ class Conversation:
     listed: dict[str, str] = field(default_factory=dict)
     """The tools that the server has offered here, with the hashes of their definitions."""
     parent: "Conversation | None" = None
+    enrolled_as: tuple[str, str] | None = None
+    """The agent's id and name from its enrollment token, which win over what it says."""
+    enrolled: bool | None = None
+    asked_for_tools: set[str] = field(default_factory=set)
+    """The ids of the agent's ``tools/list`` requests, as JSON, until they are answered."""
+    meter: Meter = field(default_factory=Meter)
+    """The calls that went to the server, for usage caps per session."""
+    called: set[str] = field(default_factory=set)
+    """The ids of tool calls, as JSON, whose results may have to be quarantined."""
+    quarantined: dict[str, tuple[str, str]] = field(default_factory=dict)
+    """Results that the agent got changed, by id as JSON: the action, and the original's hash."""
     _pending: OrderedDict[tuple[bool, str], _Pending] = field(default_factory=OrderedDict)
 
     @property
     def agent_name(self) -> str:
+        if self.enrolled_as:
+            return self.enrolled_as[1]
         known = self.client_name or (self.parent and self.parent.client_name)
         return known or self.fallback_name
 
     @property
     def agent_id(self) -> str:
+        if self.enrolled_as:
+            return self.enrolled_as[0]
         return make_id(self.agent_name, self.host)
 
     @property
@@ -139,6 +162,7 @@ class Conversation:
             target=self.target,
             client=self.client,
             ended_at=self.ended_at,
+            enrolled=self.enrolled,
         )
 
     def exchange(self) -> "Conversation":
@@ -178,7 +202,7 @@ class Conversation:
     ) -> Event:
         if not isinstance(item, dict):
             raise TypeError("not a JSON-RPC message")
-        event_id = new_id()
+        event_id = ruling.ref or new_id()
         redactor = Redactor()
         method = item.get("method")
         if isinstance(method, str):
@@ -212,12 +236,17 @@ class Conversation:
                 method,
                 tool,
                 args=args,
-                tags=[*redactor.tags, *analysis.tags],
+                tags=[*ruling.tags, *redactor.tags, *analysis.tags],
                 ruling=ruling,
             )
         if "result" not in item and "error" not in item:
             raise TypeError("not a JSON-RPC message")
         request = self._pending.pop(self._key(not message.from_agent, item), None)
+        quarantine = (
+            self.quarantined.pop(json.dumps(item.get("id")), None)
+            if not message.from_agent
+            else None
+        )
         if request:
             event_id = answer_id(request.event_id)
         body = {key: item[key] for key in ("result", "error") if key in item}
@@ -248,6 +277,7 @@ class Conversation:
             result=to_text(safe),
             tags=[*redactor.tags, *analysis.tags],
             latency_ms=(message.clock - request.clock) * 1000 if request else None,
+            quarantine=quarantine,
         )
 
     def identify(self, item: dict[str, Any]) -> None:
@@ -283,6 +313,7 @@ class Conversation:
         tags: list[str] | None = None,
         latency_ms: float | None = None,
         ruling: Ruling = _NOT_CHECKED,
+        quarantine: tuple[str, str] | None = None,
     ) -> Event:
         tags = list(tags or [])
         if ruling.policy:
@@ -303,4 +334,11 @@ class Conversation:
             latency_ms=latency_ms,
             policy_decision=ruling.decision,
             sensitivity_tags=tags,
+            profile_decision=ruling.profile_decision,
+            matched_rule_id=ruling.matched_rule_id,
+            grant_id=ruling.grant_id,
+            approval_request_id=ruling.approval_request_id,
+            cap_triggered=ruling.cap_triggered,
+            quarantine_action=quarantine[0] if quarantine else None,
+            quarantine_hash=quarantine[1] if quarantine else None,
         )

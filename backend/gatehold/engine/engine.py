@@ -12,7 +12,7 @@ import re
 from collections import deque
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from importlib import resources
 
@@ -22,26 +22,45 @@ from pydantic import BaseModel, ConfigDict
 from sqlmodel import Session as DbSession
 from sqlmodel import col, func, select
 
+from gatehold.control import CapAction, CapScope, QuarantineAction
 from gatehold.engine import analyze
 from gatehold.engine.injection import Verdict, scan_definition, skeleton
-from gatehold.events import Confidence, Decision, Direction, Event, EventBatch, Severity
+from gatehold.events import (
+    Confidence,
+    Decision,
+    Direction,
+    Event,
+    EventBatch,
+    SessionInfo,
+    Severity,
+)
+from gatehold.store.caps import describe
 from gatehold.store.inventory import ToolChange
 from gatehold.store.models import (
     Activity,
+    Agent,
+    AgentRegister,
     Case,
     CaseStatus,
     Detection,
     DetectionStatus,
     McpServer,
+    QuarantineEvent,
     ServerStatus,
     Tool,
     ToolUse,
+    UsageCap,
 )
 
 log = structlog.get_logger(__name__)
 
 CHAIN_WINDOW = timedelta(minutes=10)
 INJECTION_WINDOW = timedelta(minutes=30)
+PROBING_WINDOW = timedelta(minutes=10)
+_EXTERNAL = re.compile(
+    r"fetch|browse|search|scrape|crawl|http|url|web|page|navigate|email|mail|issue"
+)
+"""Tools whose results come from outside, by name."""
 REPEAT_WINDOW = timedelta(hours=24)
 CASE_WINDOW = timedelta(hours=1)
 BASELINE = timedelta(days=7)
@@ -123,6 +142,8 @@ class _Injection:
     ts: datetime
     event_id: str
     verdict: Verdict
+    process: str = ""
+    """The agent's process, where known, or else its session with one server."""
 
 
 @dataclass
@@ -132,6 +153,10 @@ class _Agent:
     sources: deque[_Source] = field(default_factory=lambda: deque(maxlen=30))
     injections: deque[_Injection] = field(default_factory=lambda: deque(maxlen=30))
     calls: deque[tuple[datetime, int]] = field(default_factory=lambda: deque(maxlen=500))
+    denials: deque[datetime] = field(default_factory=lambda: deque(maxlen=1000))
+    """Calls that a profile in monitor or enforce mode denied."""
+    read_outside: dict[str, datetime] = field(default_factory=dict)
+    """When each of the agent's processes last read content from outside."""
     loop_reported: datetime | None = None
     burst_reported: datetime | None = None
     baseline: list[Activity] = field(default_factory=list)
@@ -157,6 +182,7 @@ class _Finding:
     tool_name: str | None = None
     lasting: bool = False
     """About a state, and so reported once and not daily."""
+    tool_approval_id: str | None = None
 
 
 def _since(reported: datetime | None, now: datetime, window: timedelta) -> bool:
@@ -167,9 +193,17 @@ def _recent(ts: datetime, now: datetime, window: timedelta) -> bool:
     return now - window <= ts <= now
 
 
+_QUARANTINED = {
+    "label": " Gatehold marked the text as untrusted before the agent saw it.",
+    "strip": " Gatehold removed the text before the agent saw it.",
+    "block": " Gatehold kept the whole result from the agent.",
+}
+
+
 class Engine:
-    def __init__(self) -> None:
+    def __init__(self, probing_denials: int = 5) -> None:
         self._agents: dict[str, _Agent] = {}
+        self._probing_denials = probing_denials
 
     def process(self, db: DbSession, batch: EventBatch, changes: list[ToolChange]) -> None:
         """Must run exactly once per batch."""
@@ -201,25 +235,48 @@ class Engine:
         checked: set[tuple[str, str, str | None]] = set()
         for event in events:
             agent = self._agent(event.agent_id)
+            # One agent process talks to each server in a session of its own.
+            process = clients.get(event.session_id) or event.session_id
             findings = signals.get(event.id, [])
             if event.direction is Direction.REQUEST and event.tool_name:
                 findings += self._check_chain(event, agent, clients.get(event.session_id))
                 findings += self._check_behavior(db, event, agent)
+                if event.cap_triggered:
+                    findings += self._check_cap(db, event)
+                findings += self._check_probing(db, event, agent, process)
                 use = (event.session_id, event.server_id, event.tool_name)
                 if use not in checked:
                     checked.add(use)
                     findings += self._check_tool_approval(db, event)
             if event.direction is Direction.RESPONSE:
                 self._remember_source(event, agent, clients.get(event.session_id))
+                if event.tool_name and _EXTERNAL.search(event.tool_name.lower()):
+                    agent.read_outside[process] = event.ts
                 if event.bytes_in > LARGE_RESULT:
                     findings += self._check_volume(db, event, agent)
+            injection: Detection | None = None
             for finding in findings:
                 if event.policy_decision is Decision.BLOCK:
                     finding.title += " (blocked)"
                     finding.explanation += " Gatehold blocked the call, so nothing happened."
+                if event.quarantine_action and finding.class_code == "GH-01":
+                    finding.explanation += _QUARANTINED[event.quarantine_action]
                 cause = self._cause(finding, agent)
-                self._save(db, finding, cause)
-            self._remember_injection(event, agent, findings)
+                saved = self._save(db, finding, cause)
+                if finding.class_code == "GH-01":
+                    injection = injection or saved
+            if event.quarantine_action and event.quarantine_hash:
+                db.add(
+                    QuarantineEvent(
+                        ts=event.ts,
+                        event_id=event.id,
+                        server_id=event.server_id,
+                        action=QuarantineAction(event.quarantine_action),
+                        original_hash=event.quarantine_hash,
+                        detection_id=injection.id if injection else None,
+                    )
+                )
+            self._remember_injection(event, agent, findings, process)
         self._count_activity(db, events)
 
     # --- Memory
@@ -240,14 +297,16 @@ class Engine:
             agent.sources.append(_Source(event.ts, event.id, client, names, content))
 
     @staticmethod
-    def _remember_injection(event: Event, agent: _Agent, findings: list[_Finding]) -> None:
+    def _remember_injection(
+        event: Event, agent: _Agent, findings: list[_Finding], process: str
+    ) -> None:
         for finding in findings:
             if finding.class_code == "GH-01":
                 certain = finding.confidence is Confidence.HIGH
                 verdict = Verdict.CERTAIN if certain else Verdict.SUSPICIOUS
-                agent.injections.append(_Injection(event.ts, event.id, verdict))
+                agent.injections.append(_Injection(event.ts, event.id, verdict, process))
         if analyze.INJECTION_MENTION in event.sensitivity_tags:
-            agent.injections.append(_Injection(event.ts, event.id, Verdict.MENTION))
+            agent.injections.append(_Injection(event.ts, event.id, Verdict.MENTION, process))
 
     # --- GH-03
 
@@ -409,6 +468,79 @@ class Engine:
                 subject=event.tool_name or "",
             )
 
+    # --- GH-09
+
+    def _check_probing(
+        self, db: DbSession, event: Event, agent: _Agent, process: str
+    ) -> Iterator[_Finding]:
+        injected = any(
+            i.process == process
+            and i.verdict > Verdict.MENTION
+            and _recent(i.ts, event.ts, INJECTION_WINDOW)
+            for i in agent.injections
+        )
+        severity, confidence = (
+            (Severity.HIGH, Confidence.HIGH) if injected else (Severity.MEDIUM, Confidence.MEDIUM)
+        )
+        after = (
+            " Shortly before, the agent read text with instructions meant for it."
+            if injected
+            else ""
+        )
+        # Learning profiles only record: their denials stop nothing and say nothing.
+        if event.profile_decision == "deny" and event.policy_decision is not Decision.ALLOW:
+            agent.denials.append(event.ts)
+            recent = [ts for ts in agent.denials if _recent(ts, event.ts, PROBING_WINDOW)]
+            if len(recent) == self._probing_denials:
+                yield self._finding(
+                    event,
+                    "GH-09",
+                    "GH-09.denials",
+                    severity,
+                    confidence,
+                    "Agent keeps trying what its profile denies",
+                    f"Its profile denied {len(recent)} calls within 10 minutes, the last to "
+                    f"{event.tool_name}.{after}",
+                    subject=f"{event.ts:%Y-%m-%d}",
+                )
+        read = agent.read_outside.get(process)
+        if read is None or not _recent(read, event.ts, INJECTION_WINDOW):
+            return
+        offered = db.exec(select(Tool.name).where(Tool.server_id == event.server_id)).all()
+        if offered and event.tool_name not in offered:
+            yield self._finding(
+                event,
+                "GH-09",
+                "GH-09.unknown_tool",
+                severity,
+                confidence,
+                f"Agent tried a tool it was never offered: {event.tool_name}",
+                f"After reading content from outside, the agent called {event.tool_name}, "
+                f"which the server never offered.{after}",
+                subject=event.session_id,
+            )
+
+    def _check_cap(self, db: DbSession, event: Event) -> Iterator[_Finding]:
+        cap = db.get(UsageCap, event.cap_triggered)
+        if cap is None:
+            return
+        blocked = event.policy_decision is Decision.BLOCK
+        whose = {
+            CapScope.SESSION: "A session of this agent",
+            CapScope.AGENT: "This agent",
+            CapScope.GLOBAL: "All agents together",
+        }[cap.scope]
+        yield self._finding(
+            event,
+            "GH-06",
+            "GH-06.usage_cap",
+            Severity.MEDIUM if blocked or cap.action is CapAction.BLOCK else Severity.LOW,
+            Confidence.HIGH,
+            "Usage cap exceeded",
+            f"{whose} went over a usage cap of {describe(cap)}.",
+            subject=cap.id,
+        )
+
     @staticmethod
     def _baseline(db: DbSession, event: Event, agent: _Agent) -> list[Activity]:
         """The agent's activity in the week before this hour, which no longer changes."""
@@ -440,6 +572,36 @@ class Engine:
             db.add(row)
 
     # --- GH-07
+
+    def check_register(self, db: DbSession, at: datetime) -> None:
+        """An agent whose review is overdue is no longer known to be governed. Reported once for
+        each date that passed."""
+        overdue = db.exec(
+            select(AgentRegister, Agent)
+            .where(AgentRegister.agent_id == Agent.id)
+            .where(col(AgentRegister.review_due_at) < at)
+        ).all()
+        for entry, agent in overdue:
+            assert entry.review_due_at is not None  # noqa: S101 (narrows the type)
+            due = entry.review_due_at.date().isoformat()
+            self._save(
+                db,
+                _Finding(
+                    class_code="GH-07",
+                    rule="GH-07.review_overdue",
+                    severity=Severity.INFO,
+                    confidence=Confidence.HIGH,
+                    title=f"Review of {agent.name} is overdue",
+                    explanation=f"The agent register says that {agent.name} was to be reviewed "
+                    f"by {due}. Check who owns it, what it is for and what it may do, then mark "
+                    "it as reviewed.",
+                    ts=at,
+                    subject=f"{agent.id} {due}",
+                    agent_id=agent.id,
+                    lasting=True,
+                ),
+                None,
+            )
 
     def _check_servers(self, db: DbSession, batch: EventBatch) -> Iterator[_Finding]:
         for info in batch.sessions:
@@ -475,6 +637,31 @@ class Engine:
                 session_id=info.session_id,
                 lasting=not blocked,
             )
+
+    def report_pin(
+        self, db: DbSession, info: SessionInfo, found: list[str], *, refused: bool
+    ) -> None:
+        """A server that differs from its pin (GH-07.pin_violation)."""
+        what = "Gatehold did not start or connect it." if refused else "It was used all the same."
+        self._save(
+            db,
+            _Finding(
+                class_code="GH-07",
+                rule="GH-07.pin_violation",
+                severity=Severity.HIGH,
+                confidence=Confidence.HIGH,
+                title=f"MCP server differs from its pin: {info.server_name}",
+                explanation=(
+                    f"An agent on {info.host} started the MCP server {info.server_name} "
+                    f"({info.target}). {' '.join(found)} {what}"
+                ),
+                ts=datetime.now(UTC),
+                subject=f"{info.server_id}\0{' '.join(found)}",
+                excerpt=info.target[:400],
+                server_id=info.server_id,
+            ),
+            None,
+        )
 
     def _check_tool_approval(self, db: DbSession, event: Event) -> Iterator[_Finding]:
         server = db.get(McpServer, event.server_id)
@@ -539,6 +726,7 @@ class Engine:
                 server_id=tool.server_id,
                 tool_name=tool.name,
                 lasting=True,
+                tool_approval_id=change.approval_id if code == "GH-02" else None,
             )
 
         text = _definition_text(tool)
@@ -672,7 +860,7 @@ class Engine:
         for finding in list(findings):
             self._save(db, finding, None)
 
-    def _save(self, db: DbSession, finding: _Finding, cause: _Injection | None) -> None:
+    def _save(self, db: DbSession, finding: _Finding, cause: _Injection | None) -> Detection | None:
         if cause is not None:
             finding.severity, finding.confidence = Severity.CRITICAL, Confidence.HIGH
             finding.evidence.insert(0, cause.event_id)
@@ -696,7 +884,7 @@ class Engine:
         detection = db.exec(query.order_by(col(Detection.updated_at).desc())).first()
         if detection is not None:
             if finding.lasting:
-                return
+                return detection
             detection.occurrences += 1
             detection.updated_at = max(detection.updated_at, finding.ts)
             merged = dict.fromkeys([*detection.evidence_event_ids, *finding.evidence])
@@ -725,6 +913,7 @@ class Engine:
                 server_id=finding.server_id,
                 session_id=finding.session_id,
                 tool_name=finding.tool_name,
+                tool_approval_id=finding.tool_approval_id,
             )
             log.warning(
                 "detection",
@@ -743,6 +932,7 @@ class Engine:
             and detection.status is DetectionStatus.OPEN
         ):
             self._open_case(db, detection, correlated=cause is not None, cause=cause)
+        return detection
 
     @staticmethod
     def _open_case(

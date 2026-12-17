@@ -8,10 +8,24 @@ from sqlalchemy import JSON, DateTime, Dialect, String, UniqueConstraint
 from sqlalchemy.types import TypeDecorator
 from sqlmodel import Field, SQLModel
 
+from gatehold.control import (
+    CapAction,
+    CapMetric,
+    CapScope,
+    Effect,
+    PinType,
+    PolicyAction,
+    ProfileMode,
+    QuarantineAction,
+    ReportType,
+    RequestState,
+    RiskLevel,
+    SwitchScope,
+    ToolApprovalState,
+)
 from gatehold.events import (
     ClientType,
     Confidence,
-    Decision,
     PolicyMode,
     ServerStatus,
     Severity,
@@ -90,6 +104,10 @@ class Subject(StrEnum):
     DETECTIONS = "detections"
     CASES = "cases"
     MESSAGES = "messages"
+    REGISTER = "register"
+    """A weekly digest of agents without an owner."""
+    APPROVALS = "approvals"
+    """Calls that wait for a person, as they arrive."""
 
 
 class Provider(StrEnum):
@@ -110,6 +128,8 @@ class Agent(SQLModel, table=True):
     host: str
     first_seen: datetime = Field(default_factory=now, sa_type=UTCDateTime)
     last_seen: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    enrolled: bool | None = None
+    """Whether it came with an enrollment token. Unknown if nothing asks for one."""
 
 
 class Session(SQLModel, table=True):
@@ -233,6 +253,8 @@ class Detection(SQLModel, table=True):
         default=DetectionStatus.OPEN, sa_type=StrEnumType(DetectionStatus)
     )
     case_id: str | None = Field(default=None, foreign_key="case.id", index=True)
+    tool_approval_id: str | None = Field(default=None, foreign_key="toolapproval.id")
+    """For a changed tool: the approval that it waits for."""
 
 
 class CaseNote(SQLModel, table=True):
@@ -250,7 +272,7 @@ class Policy(SQLModel, table=True):
     mode: PolicyMode = Field(default=PolicyMode.MONITOR, sa_type=StrEnumType(PolicyMode))
     scope: dict[str, Any] = Field(default_factory=dict, sa_type=JSON)
     conditions: dict[str, Any] = Field(default_factory=dict, sa_type=JSON)
-    action: Decision = Field(sa_type=StrEnumType(Decision))
+    action: PolicyAction = Field(sa_type=StrEnumType(PolicyAction))
     message: str = ""
     enabled: bool = True
 
@@ -316,6 +338,14 @@ class User(SQLModel, table=True):
     created_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
     invite_hash: str | None = None
     invite_expires: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    totp_secret_encrypted: bytes | None = None
+    totp_confirmed_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    """Codes from an authenticator app are only asked for once one was entered correctly."""
+    totp_last_step: int | None = None
+    """Of the last code that was accepted. Each code works once."""
+    failures: int = 0
+    """Wrong passwords or codes in a row. Each one makes the next lockout longer."""
+    locked_until: datetime | None = Field(default=None, sa_type=UTCDateTime)
 
 
 class Passkey(SQLModel, table=True):
@@ -336,6 +366,8 @@ class LoginSession(SQLModel, table=True):
     user_id: str = Field(foreign_key="user.id", index=True)
     created_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
     used_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    stepped_up_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    """When the person last proved again who they are, with a passkey or a code."""
 
 
 class AuditLog(SQLModel, table=True):
@@ -349,3 +381,237 @@ class AuditLog(SQLModel, table=True):
     detail: dict[str, Any] = Field(default_factory=dict, sa_type=JSON)
     hash_prev: str
     hash: str
+
+
+# --- Identity (addendum 01, section 6)
+
+
+class RecoveryCode(SQLModel, table=True):
+    """For someone who lost their passkeys and authenticator app. Each works once."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    user_id: str = Field(foreign_key="user.id", index=True)
+    code_hash: str
+    created_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    used_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+
+
+class ApiToken(SQLModel, table=True):
+    """For scripts and the command line. Shown once, then only a hash is kept."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    user_id: str = Field(foreign_key="user.id", index=True)
+    name: str
+    token_hash: str = Field(unique=True)
+    scopes: list[str] = Field(default_factory=list, sa_type=JSON)
+    created_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    expires_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    last_used_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    revoked_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+
+
+class EnrollmentToken(SQLModel, table=True):
+    """Proves which agent is calling. The agent's identity comes from this, not from the name
+    that its client gives."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    agent_name: str
+    agent_id: str | None = Field(default=None, foreign_key="agent.id", index=True)
+    """Known once the token was first used."""
+    token_hash: str = Field(unique=True)
+    created_by: str
+    created_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    expires_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    used_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    revoked_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+
+
+# --- Access control (addendum 01, sections 3 and 5)
+
+
+class AgentProfile(SQLModel, table=True):
+    """What one agent may do. Every agent has exactly one."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    agent_id: str = Field(foreign_key="agent.id", unique=True)
+    mode: ProfileMode = Field(default=ProfileMode.LEARNING, sa_type=StrEnumType(ProfileMode))
+    template_id: str | None = None
+    created_by: str | None = None
+    updated_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    version: int = 1
+
+
+class ProfileRule(SQLModel, table=True):
+    """One line of a profile. Rules are tried in order of ``position``."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    profile_id: str = Field(foreign_key="agentprofile.id", index=True)
+    position: int = 0
+    effect: Effect = Field(sa_type=StrEnumType(Effect))
+    server: str = "*"
+    """A server's name, or a pattern with ``*``."""
+    tools: list[str] = Field(default_factory=list, sa_type=JSON)
+    """Tool names, or patterns with ``*``."""
+    arg_constraints: dict[str, Any] = Field(default_factory=dict, sa_type=JSON)
+    data_scopes: list[str] = Field(default_factory=list, sa_type=JSON)
+    destinations: dict[str, Any] = Field(default_factory=dict, sa_type=JSON)
+    approval_timeout_s: int | None = None
+    """For ``require_approval``: how long to wait. The setting's value if not given."""
+
+
+class ToolApproval(SQLModel, table=True):
+    """Whether a person accepted one version of a tool."""
+
+    __table_args__ = (UniqueConstraint("tool_id", "tool_version_id"),)
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    tool_id: str = Field(foreign_key="tool.id", index=True)
+    tool_version_id: str = Field(foreign_key="toolversion.id")
+    state: ToolApprovalState = Field(
+        default=ToolApprovalState.PENDING, sa_type=StrEnumType(ToolApprovalState)
+    )
+    created_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    decided_by: str | None = None
+    decided_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    note: str = ""
+
+
+class ApprovalRequest(SQLModel, table=True):
+    """A call that waits for a person to allow it."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    ts: datetime = Field(default_factory=now, sa_type=UTCDateTime, index=True)
+    agent_id: str = Field(foreign_key="agent.id", index=True)
+    session_id: str
+    """Not a foreign key: the call can come before its session is stored."""
+    server_id: str = Field(foreign_key="mcpserver.id")
+    tool_name: str
+    args_redacted: str = ""
+    args_digest: str = Field(index=True)
+    """Of the original arguments, so that a retry of the same call can be recognized."""
+    reason: str
+    risk_summary: str = ""
+    rule_id: str | None = None
+    policy: str | None = None
+    state: RequestState = Field(default=RequestState.PENDING, sa_type=StrEnumType(RequestState))
+    for_session: bool = False
+    """Approved for the rest of the session, not only once."""
+    decided_by: str | None = None
+    decided_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    timeout_s: int = 120
+    used_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    """When an approval that was given once was used up."""
+
+
+class UsageCap(SQLModel, table=True):
+    id: str = Field(default_factory=new_id, primary_key=True)
+    scope: CapScope = Field(sa_type=StrEnumType(CapScope))
+    agent_id: str | None = Field(default=None, foreign_key="agent.id", index=True)
+    metric: CapMetric = Field(sa_type=StrEnumType(CapMetric))
+    window_s: int
+    limit: int
+    action: CapAction = Field(default=CapAction.ALERT, sa_type=StrEnumType(CapAction))
+    enabled: bool = True
+
+
+class KillSwitch(SQLModel, table=True):
+    """Engaged while ``released_at`` is not set."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    scope: SwitchScope = Field(sa_type=StrEnumType(SwitchScope))
+    target_id: str | None = None
+    """The server, agent or session. Nothing for the global switch."""
+    reason: str = ""
+    engaged_by: str
+    engaged_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    released_by: str | None = None
+    released_at: datetime | None = Field(default=None, sa_type=UTCDateTime, index=True)
+
+
+class ServerPin(SQLModel, table=True):
+    """What a server has to be. ``gatehold wrap`` creates one, which a person confirms."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    server_id: str = Field(foreign_key="mcpserver.id", index=True)
+    pin_type: PinType = Field(sa_type=StrEnumType(PinType))
+    pin_value: str
+    allowed_source: dict[str, Any] = Field(default_factory=dict, sa_type=JSON)
+    enforced: bool = False
+    created_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    confirmed_by: str | None = None
+    confirmed_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+
+
+class AgentRegister(SQLModel, table=True):
+    """Who answers for an agent, and why it exists."""
+
+    agent_id: str = Field(foreign_key="agent.id", primary_key=True)
+    owner_user_id: str | None = Field(default=None, foreign_key="user.id")
+    purpose: str = ""
+    business_unit: str = ""
+    risk_level: RiskLevel | None = Field(default=None, sa_type=StrEnumType(RiskLevel))
+    data_categories: list[str] = Field(default_factory=list, sa_type=JSON)
+    review_due_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    last_reviewed_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+
+
+class QuarantineEvent(SQLModel, table=True):
+    """A tool result that was changed before the agent saw it. Only a hash of the original."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    ts: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    event_id: str = Field(index=True)
+    detection_id: str | None = Field(default=None, foreign_key="detection.id")
+    server_id: str = Field(foreign_key="mcpserver.id")
+    action: QuarantineAction = Field(sa_type=StrEnumType(QuarantineAction))
+    original_hash: str
+
+
+class Option(SQLModel, table=True):
+    """A setting that is changed in the console rather than in the configuration."""
+
+    key: str = Field(primary_key=True)
+    value: str
+    updated_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    updated_by: str | None = None
+
+
+class Grant(SQLModel, table=True):
+    """An extra rule for an agent, for a while (addendum 01, A8). Its effect is always allow."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    agent_id: str = Field(foreign_key="agent.id", index=True)
+    rule: dict[str, Any] = Field(sa_type=JSON)
+    """The same shape as a profile rule."""
+    starts_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    expires_at: datetime = Field(sa_type=UTCDateTime, index=True)
+    reason: str
+    approved_by: str
+    approval_request_id: str | None = None
+    """Set if a person approved a held call for an hour."""
+    revoked_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    revoked_by: str | None = None
+
+
+class SimulationRun(SQLModel, table=True):
+    """Attack scenarios replayed through the decision pipeline (addendum 01, A12)."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    ts: datetime = Field(default_factory=now, sa_type=UTCDateTime, index=True)
+    scenario_ids: list[str] = Field(default_factory=list, sa_type=JSON)
+    agent: str | None = None
+    results: dict[str, Any] = Field(default_factory=dict, sa_type=JSON)
+    triggered_by: str
+
+
+class Report(SQLModel, table=True):
+    """A compliance evidence report that was generated (addendum 01, A13)."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    type: ReportType = Field(sa_type=StrEnumType(ReportType))
+    period: str
+    """``<from>..<to>``, as dates."""
+    generated_at: datetime = Field(default_factory=now, sa_type=UTCDateTime, index=True)
+    generated_by: str
+    file_path: str
+    """Relative to the data directory."""

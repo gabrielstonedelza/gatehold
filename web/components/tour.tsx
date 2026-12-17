@@ -48,7 +48,7 @@ const STOPS: Stop[] = [
     href: "/inventory",
     target: "/inventory",
     title: "Inventory: what do agents use?",
-    text: "All agents, servers and tools that Gatehold has seen. Approve the servers you trust. If a tool changes afterwards, you are told, and can compare the versions.",
+    text: "All servers and tools that Gatehold has seen. Approve the servers you trust. If a tool changes afterwards, you are told, and can compare the versions.",
     attempt: "Open a server, read what its tools say, then approve or block it.",
   },
   {
