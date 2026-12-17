@@ -128,8 +128,14 @@ test("first run: from an empty server to the first call", async () => {
   await page.getByRole("radio", { name: /Enforce/ }).check();
   await accessible(page, "setup-mode");
   await page.getByRole("button", { name: "Continue" }).click();
-  await page.getByRole("tab", { name: "Cursor" }).click();
-  await expect(page.getByLabel("Configuration for Cursor")).toContainText("gatehold");
+  await expect(page.getByLabel("Command for Claude Code")).toContainText("gatehold wrap");
+  for (const agent of ["Claude Desktop", "Cursor", "VS Code", "Windsurf", "Codex CLI", "Gemini CLI"]) {
+    await page.getByLabel("Your agent").selectOption({ label: agent });
+    await expect(page.getByLabel(`Configuration for ${agent}`)).toContainText("gatehold");
+  }
+  await page.getByLabel("Your agent").selectOption({ label: "A remote server, for any agent" });
+  await expect(page.getByLabel("Address for the agent")).toContainText("/mcp/github");
+  await accessible(page, "setup-connect");
   await page.getByRole("button", { name: "Continue" }).click();
 
   await expect(page.getByText("Waiting for a call")).toBeVisible();
