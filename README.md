@@ -17,18 +17,19 @@ another computer, until you tell it to.
 [The threat model](docs/threat-model.md) says what Gatehold protects against and what it does not.
 
 ## Run
+
+```bash
+curl -fsSL https://github.com/OWNER/gatehold/releases/latest/download/install.sh | sh
+```
+
+With `OWNER` the owner of this repository. It needs Docker, keeps everything in `~/gatehold`, starts
+Gatehold, installs the `gatehold` command for your agents, and opens the setup page, where you create the
+first administrator and add a passkey or an authenticator app. Run it again to update.
+[Get started](docs/start.md) goes on from there, and also shows how to run from the source:
+
 ```bash
 docker compose up --build
 ```
-
-Gatehold prints a one-time setup link in its log, valid for 30 minutes:
-
-```bash
-docker compose logs gatehold | grep setup_needed
-```
-
-It leads you through creating the first administrator, adding a passkey or an authenticator app, and
-connecting your first MCP server. For a new link, run `docker compose exec gatehold gatehold setup-url`.
 
 The API is at http://127.0.0.1:7470, for example `/api/health`.
 
