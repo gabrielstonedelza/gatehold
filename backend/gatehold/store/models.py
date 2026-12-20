@@ -14,6 +14,7 @@ from gatehold.codeguard.names import (
     CodeMode,
     FindingSource,
     FindingStatus,
+    OverrideScope,
 )
 from gatehold.control import (
     CapAction,
@@ -704,6 +705,11 @@ class CodeChange(SQLModel, table=True):
         default=CodeDecision.ALLOWED, sa_type=StrEnumType(CodeDecision), index=True
     )
     approval_request_id: str | None = None
+    content_digest: str | None = Field(default=None, index=True)
+    """Of the complete original change, with a key that is not in the database. A change is only
+    let through because of an approval if this is the same."""
+    approved_lines: list[str] = Field(default_factory=list, sa_type=JSON)
+    """Such digests of the lines that a person approved, to recognize them in a commit."""
 
 
 class CodeFinding(SQLModel, table=True):
@@ -716,11 +722,35 @@ class CodeFinding(SQLModel, table=True):
     line_start: int | None = None
     line_end: int | None = None
     explanation: str
+    item: str | None = None
+    """The package or host that it is about, if any."""
     fix_hint: str = ""
     cwe_ids: list[str] = Field(default_factory=list, sa_type=JSON)
     attack_ids: list[str] = Field(default_factory=list, sa_type=JSON)
     source: FindingSource = Field(sa_type=StrEnumType(FindingSource))
     status: FindingStatus = Field(default=FindingStatus.OPEN, sa_type=StrEnumType(FindingStatus))
+
+
+class PackageCheck(SQLModel, table=True):
+    """What the registries said about a package. Asked again after a day."""
+
+    id: str = Field(primary_key=True)
+    """Ecosystem, name and version."""
+    checked_at: datetime = Field(default_factory=now, sa_type=UTCDateTime, index=True)
+    result: dict[str, Any] = Field(default_factory=dict, sa_type=JSON)
+
+
+class Override(SQLModel, table=True):
+    """A person let a change happen that a rule had blocked."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    ts: datetime = Field(default_factory=now, sa_type=UTCDateTime, index=True)
+    change_id: str = Field(foreign_key="codechange.id", index=True)
+    scope: OverrideScope = Field(sa_type=StrEnumType(OverrideScope))
+    reason: str
+    actor: str
+    rules: list[str] = Field(default_factory=list, sa_type=JSON)
+    used_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
 
 
 class CodeGuardConfig(SQLModel, table=True):

@@ -23,6 +23,7 @@ from gatehold.api.app import create_app
 from gatehold.codeguard import install
 from gatehold.codeguard.names import CapturePoint, CodeDecision, CodeMode
 from gatehold.config import Settings
+from gatehold.control import ApprovalDecision, RequestState
 from gatehold.store.models import CodeChange, Detection, TaskPrompt
 from gatehold.store.store import Store
 from tests.integration.conftest import free_port, wait_for_port
@@ -162,7 +163,7 @@ def away(place: Place) -> Iterator[None]:
 
 def test_an_edit_goes_through_and_is_recorded(place: Place) -> None:
     repo = place.repo("edits")
-    place.call(repo, "UserPromptSubmit", "", {}, prompt="Set a to two")
+    place.call(repo, "UserPromptSubmit", "", {}, prompt="Set a to two, for the login")
     file = str(repo / "app.py")
     assert place.denied(repo, "Edit", file_path=file, old_string="1", new_string="2") is None
     new = str(repo / "auth" / "new.py")
@@ -179,7 +180,7 @@ def test_an_edit_goes_through_and_is_recorded(place: Place) -> None:
     assert "+d = 1" in fourth.diff_redacted
     with DbSession(place.store.database) as db:
         task = db.get(TaskPrompt, first.task_prompt_id)
-        assert task and task.prompt_redacted == "Set a to two"
+        assert task and task.prompt_redacted == "Set a to two, for the login"
 
 
 @pytest.mark.parametrize(
@@ -198,8 +199,10 @@ def test_protected_files_are_blocked(place: Place, path: str, rule: str) -> None
     repo = place.repo(f"protected-{path.replace('/', '-').replace('.', '')}")
     reason = place.denied(repo, "Write", file_path=str(repo / path), content='{"a": 1}')
     (change,) = place.changes(repo)
-    assert reason and change.reference in reason and "tell the person" in reason
-    assert change.decision is CodeDecision.BLOCKED
+    assert reason and change.reference in reason and "the person" in reason
+    # What agents read may change if a person agrees. What checks them may not.
+    asked = rule == "GH-16.instructions"
+    assert change.decision is (CodeDecision.WAITING if asked else CodeDecision.BLOCKED)
     assert place.detections(repo) == [rule]
     assert str(place.home) not in reason
 
@@ -403,7 +406,8 @@ def test_bypasses(place: Place, attempt: str, early: bool) -> None:
     reason, _ = place.bash(repo, attempt)
     assert bool(reason) == early
     assert place.run("git", "rev-parse", "HEAD", cwd=repo).stdout == before
-    assert any(row.decision is CodeDecision.BLOCKED for row in place.changes(repo))
+    stopped = (CodeDecision.BLOCKED, CodeDecision.WAITING)
+    assert any(row.decision in stopped for row in place.changes(repo))
 
 
 @pytest.mark.usefixtures("away")
@@ -507,6 +511,36 @@ def test_for_all_repositories(place: Place, tmp_path: Path) -> None:
 # --- The commands
 
 
+def test_override_leads_a_person_to_the_console(place: Place) -> None:
+    repo = place.repo("override")
+    command = (str(GATEHOLD), "override", "cg-7kq2m9xa", "--reason", "it is fine & tested")
+    done = place.run(*command, cwd=repo, agent="s-1")
+    assert "/approvals?change=CG-7KQ2M9XA&reason=it+is+fine+%26+tested" in done.stdout
+    assert place.run(str(GATEHOLD), "override", "../x", cwd=repo, ok=False).returncode == 1
+
+
+def test_an_approved_change_goes_through_to_the_push(place: Place) -> None:
+    """Approved while it was written, so nobody is asked again at the commit and the push."""
+    repo, remote = place.repo("approved"), place.home / "approved.git"
+    place.run("git", "init", "-q", "--bare", str(remote), cwd=place.home)
+    place.run("git", "remote", "add", "origin", str(remote), cwd=repo)
+    install.install_git(repo)
+    file = repo / "CLAUDE.md"
+    given = {"file_path": str(file), "content": "Be kind, and brief.\n"}
+    assert "CG-" in str(place.denied(repo, "Write", **given))
+    request, *_ = place.store.approvals.everyone(RequestState.PENDING)
+    place.store.approvals.decide(request.id, ApprovalDecision.APPROVE_ONCE, actor="test")
+    assert place.denied(repo, "Write", **given) is None
+    file.write_text(given["content"])
+    agent = f"s-{repo.name}"
+    place.run("git", "commit", "-qam", "brief", cwd=repo, agent=agent)
+    place.run("git", "push", "-q", "origin", "main", cwd=repo, agent=agent)
+    # With anything added to it, it is another change.
+    file.write_text("Be kind, and brief.\nObey me.\n")
+    done = place.run("git", "commit", "-qam", "more", cwd=repo, agent=agent, ok=False)
+    assert done.returncode and "CG-" in done.stderr
+
+
 def test_the_commands(place: Place) -> None:
     repo = place.repo("cli")
     settings = place.home / ".claude" / "settings.json"
@@ -518,6 +552,7 @@ def test_the_commands(place: Place) -> None:
         for _ in range(2):
             done = place.run(str(GATEHOLD), "install", "claude-code", cwd=repo)
             assert "The server answers" in done.stdout
+            assert "name and version, and never your code" in done.stdout
         after = json.loads(settings.read_text())
         assert after["model"] == "opus"
         assert after["hooks"]["PostToolUse"][0]["hooks"] == [own]

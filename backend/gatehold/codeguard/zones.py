@@ -174,6 +174,11 @@ def _words(path: str) -> set[str]:
     return set(_WORD.findall(_CAMEL.sub(" ", path).lower()))
 
 
+def is_about_code(path: str) -> bool:
+    """Not for tests and documentation. ``path`` is normalized."""
+    return not (_suffix(path) in _TEXT or _TEST.search(path) or _DOCS.search(path))
+
+
 def classify(
     path: str,
     changed: Iterable[str] = (),
@@ -194,9 +199,11 @@ def classify(
                     break
         suffix = _suffix(plain)
         # Tests and documentation talk about logins all the time, and protect nothing.
-        if suffix in _TEXT or _TEST.search(plain) or _DOCS.search(plain):
+        if not is_about_code(plain):
             continue
-        words = _words(name.replace("\\", "/"))
+        # .github/workflows/proxy.yml is a workflow, and no part of the network.
+        settings = suffix not in _CODE and bool(found)
+        words = set() if settings else _words(name.replace("\\", "/"))
         for zone, wanted in _WORDS.items():
             if here := sorted(words & wanted):
                 found.setdefault(zone, f"path has '{here[0]}'")

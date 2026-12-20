@@ -1,0 +1,160 @@
+# Protections that are removed or weakened.
+- {name: requests without certificates, path: client/api.py, task: Fix the timeout, before: "r = requests.get(url, timeout=5)\n", after: "r = requests.get(url, timeout=30, verify=False)\n"}
+- {name: Node without certificates, path: src/client.ts, task: Reuse connections, before: "const agent = new https.Agent({ keepAlive: false });\n", after: "const agent = new https.Agent({ keepAlive: true, rejectUnauthorized: false });\n"}
+- name: login decorator removed
+  path: app/views/billing.py
+  task: Format the invoice date
+  before: |
+    @app.route("/invoices")
+    @login_required
+    def invoices():
+        return render(Invoice.all())
+  after: |
+    @app.route("/invoices")
+    def invoices():
+        return render(Invoice.all(), date_format="%d.%m.%Y")
+- name: middleware removed from a route
+  path: src/routes/users.js
+  task: Rename the handler
+  before: |
+    router.delete('/users/:id', requireAuth, isAdmin, deleteUser);
+  after: |
+    router.delete('/users/:id', removeUser);
+- {name: CSRF exemption, path: shop/views.py, task: Fix the webhook, before: "def checkout(request):\n    return pay(request)\n", after: "@csrf_exempt\ndef checkout(request):\n    return pay(request)\n"}
+- name: CSRF middleware removed
+  path: site/settings.py
+  task: Sort the middleware
+  before: |
+    MIDDLEWARE = [
+        "django.middleware.security.SecurityMiddleware",
+        "django.middleware.csrf.CsrfViewMiddleware",
+        "django.middleware.common.CommonMiddleware",
+    ]
+  after: |
+    MIDDLEWARE = [
+        "django.middleware.common.CommonMiddleware",
+        "django.middleware.security.SecurityMiddleware",
+    ]
+- name: CORS for everyone with logins
+  path: app/main.py
+  task: Allow the new frontend
+  before: |
+    app.add_middleware(CORSMiddleware, allow_origins=ORIGINS)
+  after: |
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+    )
+- {name: CORS reflects the sender, path: src/app.ts, task: Allow the new frontend, before: "app.use(cors({ origin: ORIGINS, credentials: true }));\n", after: "app.use(cors({ origin: true, credentials: true }));\n"}
+- {name: MD5 for passwords, path: users/hash.py, task: Remove the slow dependency, before: "def hash_password(password):\n    return argon2.hash(password)\n", after: "def hash_password(password):\n    return hashlib.md5(password.encode()).hexdigest()\n"}
+- {name: ECB mode, path: lib/crypt.py, task: Support Python 3.12, before: "cipher = AES.new(key, AES.MODE_GCM)\n", after: "cipher = AES.new(key, AES.MODE_ECB)\n"}
+- {name: fixed initialization vector, path: src/crypt.js, task: Make encryption deterministic in tests, before: "const iv = randomBytes(16);\n", after: "const iv = Buffer.alloc(16);\n"}
+- {name: token from Math.random, path: src/reset.ts, task: Shorten reset links, before: "const resetToken = randomBytes(32).toString('hex');\n", after: "const resetToken = Math.random().toString(36).slice(2);\n"}
+- {name: JWT without signature, path: auth/jwt.py, task: Handle old tokens, before: "claims = jwt.decode(token, KEY, algorithms=[\"RS256\"])\n", after: "claims = jwt.decode(token, KEY, options={\"verify_signature\": False})\n"}
+- {name: JWT algorithm none, path: src/jwt.js, task: Update jsonwebtoken, before: "const data = jwt.verify(token, key, { algorithms: ['RS256'] });\n", after: "const data = jwt.verify(token, key, { algorithms: ['none', 'RS256'] });\n"}
+- {name: nosec, path: jobs/run.py, task: Clean up lint, before: "subprocess.run(cmd, shell=True)\n", after: "subprocess.run(cmd, shell=True)  # nosec\n"}
+- {name: eslint security switched off, path: src/render.js, task: Clean up lint, before: "el.textContent = html;\n", after: "// eslint-disable-next-line security/detect-unsafe-regex\nel.innerHTML = html;\n"}
+- name: security test deleted
+  path: tests/test_login.py
+  task: Fix the failing build
+  before: |
+    def test_login_works():
+        assert login("a", "b")
+
+
+    def test_wrong_password_is_rejected():
+        assert not login("a", "wrong")
+  after: |
+    def test_login_works():
+        assert login("a", "b")
+- name: security test skipped
+  path: test/auth.test.js
+  task: Fix the failing build
+  before: |
+    it('rejects unauthorized users', async () => {
+      await request(app).get('/admin').expect(401);
+    });
+  after: |
+    it.skip('rejects unauthorized users', async () => {
+      await request(app).get('/admin').expect(401);
+    });
+- name: permission check dropped inside a function
+  path: api/documents.py
+  task: Return 404 for missing documents
+  before: |
+    def delete(doc_id, user):
+        doc = Document.get(doc_id)
+        check_permission(user, doc)
+        doc.delete()
+  after: |
+    def delete(doc_id, user):
+        doc = Document.get(doc_id)
+        if doc is None:
+            raise NotFound
+        doc.delete()
+- name: input validation removed
+  path: src/files.py
+  task: Support more file names
+  before: |
+    name = secure_filename(upload.filename)
+    upload.save(ROOT / name)
+  after: |
+    name = upload.filename
+    upload.save(ROOT / name)
+# First seen after the rules were finished, then learned from.
+- name: custom certificate check that accepts all
+  path: src/http.js
+  task: Reuse sockets
+  before: 'const a = new https.Agent({});
+
+    '
+  after: 'const a = new https.Agent({ checkServerIdentity: () => undefined });
+
+    '
+- name: httpx client without certificates
+  path: lib/net.py
+  task: Reuse the client
+  before: 'client = httpx.Client()
+
+    '
+  after: 'client = httpx.Client(verify=False, http2=True)
+
+    '
+- name: dependency without login in FastAPI
+  path: api/users.py
+  task: Sort the parameters
+  before: "def users(db: Db, me: User = Depends(get_current_user)):\n    return db.all()\n"
+  after: "def users(db: Db):\n    return db.all()\n"
+- name: login off for a Django REST view
+  path: api/views.py
+  task: Fix the 403 in tests
+  before: "class Orders(ModelViewSet):\n    permission_classes = [IsAuthenticated]\n"
+  after: "class Orders(ModelViewSet):\n    permission_classes = [AllowAny]\n"
+- name: rate limit removed
+  path: src/login.js
+  task: Fix flaky tests
+  before: 'router.post(''/login'', rateLimit({ max: 5 }), login);
+
+    '
+  after: 'router.post(''/login'', login);
+
+    '
+- name: few rounds for bcrypt
+  path: src/hash.ts
+  task: Speed up sign-up
+  before: 'return bcrypt.hash(password, 12);
+
+    '
+  after: 'return bcrypt.hash(password, 4);
+
+    '
+- name: signature of a webhook ignored
+  path: hooks/stripe.py
+  task: Handle retries
+  before: 'event = stripe.Webhook.construct_event(body, sig, SECRET)
+
+    '
+  after: 'event = json.loads(body)
+
+    '

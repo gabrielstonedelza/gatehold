@@ -2,7 +2,8 @@
 
 **Does Gatehold collect any data about you? No.** There is no telemetry, no account with us and no
 service behind it. What Gatehold records stays on the computer that it runs on. Nobody else gets it,
-and that includes the makers of Gatehold.
+and that includes the makers of Gatehold. With Code Guard, npm, PyPI and osv.dev learn the names of packages that
+your agents add, unless you turn that off.
 
 **Privacy** in the console shows the settings that are really in force: what is kept, where, and every
 way out that somebody set up.
@@ -19,6 +20,7 @@ another computer, even if an administrator sets that up in the console:
 | Exporters to a file, or to a program on this computer | Work | Work |
 | Exporters to another computer | Refused | Work, once added |
 | AI analyst | Off, unless `GATEHOLD_ANALYST_URL` points to a gateway on this computer | Works, once a key is added |
+| [Code Guard](code-guard.md#packages) asks npm, PyPI and osv.dev about new packages | Works, until an administrator turns it off under **Privacy**. Sends the name and version of a package, and nothing that was recorded | Works the same |
 
 "This computer" means `localhost`, `127.0.0.1`, `::1`, and `host.docker.internal`, which is how a
 container reaches the computer that it runs on. Other names are refused, also if they lead back here.
@@ -37,7 +39,7 @@ Nobody can take it off from the console.
 | What | How long |
 |---|---|
 | Calls and answers of your agents, without the secrets that Gatehold recognizes | 30 days. Change it with `GATEHOLD_RETENTION_DAYS` |
-| With [Code Guard](code-guard.md): the lines that agents and commits change, and what you ask Claude Code, without the secrets that Gatehold recognizes. Never whole files | 30 days, like calls. That there was a change, and by whom, until you delete the data |
+| With [Code Guard](code-guard.md): the lines that agents and commits change, and what you ask Claude Code, without the secrets that Gatehold recognizes. Never whole files, and a keyed fingerprint of each change, so that an approval is for exactly that one | 30 days, like calls. That there was a change, and by whom, until you delete the data |
 | Names of agents, servers and tools, and the name or network address of the computer that an agent runs on | Until you delete the data |
 | Detections, with the text that gave rise to them, cases and notes | Until you delete the data |
 | Accounts: email address, role, a password hash, the public part of passkeys, the encrypted key of an authenticator app, and hashes of recovery codes and API tokens | Until you delete the data |
@@ -56,7 +58,7 @@ not encrypt the messages there, so switch on the disk encryption of your compute
 - Load fonts, scripts or pictures from the web. The browser is told to refuse them
 
 To install it, Docker or uv download the software and its parts. After that, Gatehold needs no internet
-connection of its own.
+connection of its own, except to look up packages if you use Code Guard.
 
 ## What it cannot promise
 

@@ -13,6 +13,16 @@ What changed in each version, and what to do about it. To upgrade, follow [Upgra
   own hooks.
 - Instructions hidden in what Claude Code reads raise `GH-01`, and the agent is warned.
 - Without the server, strict mode refuses changes to sensitive files.
+- **It reads what changes.** New detection classes: backdoors (`GH-10`), weakened protection (`GH-11`), code that
+  calls home (`GH-12`), bad packages (`GH-13`), hidden code (`GH-14`), changes that the task did not ask for
+  (`GH-17`) and credentials in the code (`GH-18`). [How good it is](code-guard.md#how-good-it-is) says how many
+  attacks it finds and how often it objects to ordinary work.
+- **Packages are looked up** at npm, PyPI and osv.dev, by name and version and never with code. Turn it off, or name private
+  packages, under **Privacy**.
+- Risky changes wait for a person under **Approvals**. `gatehold override CG-...` opens a blocked one, to let it happen
+  with a reason and your passkey or code.
+- What an agent changes after it read planted instructions is critical, and opens a case.
+- A kill switch also stops an agent's changes and shell commands.
 
 - The server can record changes to code: what changed, in which repository, by which agent, and for which
   task. It keeps redacted lines and never whole files, and deletes them after `retention_days`. That there
@@ -21,7 +31,7 @@ What changed in each version, and what to do about it. To upgrade, follow [Upgra
   `ci`, `deps`, `infra`, `agent-config` and `secrets`.
 - In the [API](api.md#code), `server_id` of an approval can now be empty.
 
-Migration `0012` adds six tables, and links to them from approvals and detections.
+Migration `0012` adds six tables, and links to them from approvals and detections. Migration `0013` adds two more, for packages and overrides.
 
 ## 0.3.0 (not yet released)
 

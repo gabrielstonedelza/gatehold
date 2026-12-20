@@ -96,6 +96,29 @@ export type KillSwitch = {
 };
 export type ApprovalState = "pending" | "approved" | "denied" | "expired";
 export type ApprovalDecision = "approve_once" | "approve_session" | "approve_hour" | "deny" | "deny_and_kill";
+export type OverrideScope = "once" | "session" | "always";
+export type CodeChange = {
+  id: string;
+  reference: string;
+  ts: string;
+  repo_id: string;
+  agent_id: string | null;
+  session_id: string | null;
+  commit_sha: string | null;
+  file_path: string;
+  kind: string;
+  lines_added: number;
+  lines_removed: number;
+  zones: string[];
+  decision: "allowed" | "blocked" | "waiting" | "approved" | "overridden";
+};
+export type CodeChangeDetail = CodeChange & {
+  diff_redacted: string;
+  task_prompt: string | null;
+  findings: { id: string; rule_id: string; severity: Severity; explanation: string; fix_hint: string; line_start: number | null }[];
+  overrides: { id: string; ts: string; scope: OverrideScope; reason: string; actor: string }[];
+};
+export type PackageSettings = { package_checks: boolean; private_packages: string[] };
 export type ApprovalRequest = {
   id: string;
   ts: string;
@@ -103,8 +126,10 @@ export type ApprovalRequest = {
   agent_id: string;
   agent: string;
   session_id: string;
-  server_id: string;
+  /** Missing for a change to code. */
+  server_id: string | null;
   server: string;
+  code_change_id: string | null;
   tool_name: string;
   args_redacted: string;
   reason: string;
@@ -448,7 +473,7 @@ export type AnalystState = {
   locked: boolean;
 };
 export type PrivacyWay = {
-  kind: "exporter" | "analyst" | "server";
+  kind: "exporter" | "analyst" | "server" | "packages";
   name: string;
   host: string | null;
   here: boolean;

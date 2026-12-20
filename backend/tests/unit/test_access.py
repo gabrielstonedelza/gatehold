@@ -115,6 +115,9 @@ ACCESS: dict[str, str] = {
     "POST /api/code/prompts": WRAPPER,
     "GET /api/code/changes": VIEWER,
     "GET /api/code/changes/{key}": VIEWER,
+    "POST /api/code/changes/{key}/override": ANALYST,
+    "GET /api/code/settings": VIEWER,
+    "PUT /api/code/settings": ADMIN,
     "GET /api/code/repos": VIEWER,
     "GET /api/code/repos/{repo_id}": VIEWER,
     "PATCH /api/code/repos/{repo_id}": ADMIN,
@@ -171,6 +174,8 @@ STEP_UP = {
     "PUT /api/analyst",
     "DELETE /api/analyst",
     "POST /api/kill-switches/{switch_id}/release",
+    "POST /api/code/changes/{key}/override",
+    "PUT /api/code/settings",
     "PATCH /api/code/repos/{repo_id}",
     "PUT /api/code/repos/{repo_id}/config",
 }
@@ -308,7 +313,7 @@ def test_some_changes_need_step_up(client: TestClient, monkeypatch: pytest.Monke
     )
     with_token.headers["Authorization"] = f"Bearer {secret}"
     for endpoint in STEP_UP:
-        assert ACCESS[endpoint] in (PERSON, ADMIN), endpoint
+        assert ACCESS[endpoint] in (PERSON, ANALYST, ADMIN), endpoint
         # Logged in, but longer ago than step-up lasts.
         settings_now = client.app.state.settings  # type: ignore[attr-defined]
         monkeypatch.setattr(settings_now, "step_up_minutes", 0)

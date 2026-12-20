@@ -75,6 +75,8 @@ Filled by the hooks of [Code Guard](code-guard.md), which is in development.
 |---|---|
 | `GET /api/code/changes?zone=auth` | Changes to code. Also filters by `repo_id`, `agent_id`, `session_id`, `commit_sha`, `capture_point`, `decision`, `since` and `until` |
 | `GET /api/code/changes/{id}` | One change with its redacted diff, task and findings. Also takes a reference such as `CG-7KQ2M9XA` |
+| `POST /api/code/changes/{id}/override` | `{"reason": "...", "scope": "once"}`, or `session`, or `always` for administrators. Lets a blocked change happen. With step-up |
+| `GET /api/code/settings`, `PUT /api/code/settings` | `package_checks` and `private_packages`. Changes need an administrator and step-up |
 | `GET /api/code/repos`, `GET /api/code/repos/{id}` | Repositories |
 | `PATCH /api/code/repos/{id}` | `{"mode": "balanced"}`, or `strict` or `monitor`. Administrators, with step-up |
 | `GET /api/code/repos/{id}/config`, `PUT /api/code/repos/{id}/config` | `allow_domains`, `allow_packages` and `suppressions`, each with a reason and an expiry. Changes need step-up |

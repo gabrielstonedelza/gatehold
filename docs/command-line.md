@@ -24,6 +24,15 @@ gatehold install git
 For Claude Code, choose `--user` (the default), `--project` or `--managed`. For git, `--global` covers all your
 repositories, and `--trailer` adds the agent's session to the messages of its commits.
 
+## gatehold override
+
+Opens a change that [Code Guard](code-guard.md#let-a-blocked-change-happen) blocked in the console, where you confirm that
+it may happen.
+
+```bash
+gatehold override CG-7KQ2M9XA --reason "Test account, only in the demo"
+```
+
 ## gatehold status
 
 Says whether the server works, and ends with an error if not. `--url` checks another one.

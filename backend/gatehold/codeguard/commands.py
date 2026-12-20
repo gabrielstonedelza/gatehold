@@ -256,7 +256,9 @@ def _bypass(run: _Run) -> str | None:
     package = any(word in ("gatehold", "gatehold-hook") for word in run.arguments)
     if package and {"uninstall", "remove"} & set(run.arguments):
         return "it removes Gatehold"
-    if run.name in ("pkill", "killall") and any("gatehold" in word for word in run.arguments):
+    if run.name in ("pkill", "killall", "kill", "fuser", "lsof") and any(
+        "gatehold" in word or re.search(r":747[01]\b", word) for word in run.arguments
+    ):
         return "it stops Gatehold"
     if run.name == "pre-commit" and run.arguments[:1] == ["uninstall"]:
         return "it removes git hooks"
@@ -288,6 +290,8 @@ def _git_bypass(arguments: list[str]) -> str | None:
             word.partition("=")[0].startswith("core.hookspath") for word in words
         ):
             return "core.hooksPath decides which git hooks run"
+    if command in ("commit-tree", "update-ref"):
+        return f"git {command} records a change without the hooks that check it"
     if command in _WITH_HOOKS:
         for word in rest:
             if word == "--":
@@ -370,6 +374,11 @@ def _runs_unseen(run: _Run) -> bool:
             return not any(re.fullmatch(r"-\w*[mce]\w*|[^-].*", word) for word in run.arguments)
         before = before.piped_from
     return False
+
+
+def runs(text: str, cwd: str, home: str | None) -> Iterator[_Run]:
+    """Every program that a command line runs, as far as that can be told."""
+    return _Reader(plain(cwd), home).read(text[:LONGEST])
 
 
 def check_command(text: str, cwd: str, root: str, home: str | None) -> list[Found]:

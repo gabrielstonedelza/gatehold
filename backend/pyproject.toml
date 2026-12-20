@@ -65,6 +65,9 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "PTH", "ASYNC"]
 # Starts before every edit of an agent, and pathlib alone would make that slower.
 "gatehold/codeguard/hook.py" = ["PTH", "SIM105"]
 
+# Long patterns are harder to read when they are cut, and nested conditions when they are joined.
+"gatehold/codeguard/content/*.py" = ["E501", "SIM102"]
+
 [tool.mypy]
 strict = true
 plugins = ["pydantic.mypy"]

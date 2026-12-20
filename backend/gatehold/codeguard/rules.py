@@ -31,6 +31,10 @@ class Rule(NamedTuple):
     advice: str
     cwe: tuple[str, ...] = ()
     attack: tuple[str, ...] = ()
+    always: bool = False
+    """Also insisted on in balanced mode."""
+    people: bool = False
+    """Also holds for what people write, and not only for agents."""
 
     @property
     def class_code(self) -> str:
@@ -102,13 +106,17 @@ class Found(NamedTuple):
     """For the agent and for people: what was found where. Has no content of files."""
     subject: str
     """The file or program, by which repetitions are recognized."""
+    line: int | None = None
+    """In the new file, or in the old one for what was removed."""
+    evidence: tuple[str, ...] = ()
+    """The lines that gave rise to it, as they are. Never stored."""
 
 
 def action_in(mode: CodeMode, rule: Rule) -> Action:
     """Section 5. Balanced mode only insists on what could undo all the rest."""
     if mode is CodeMode.MONITOR:
         return Action.ALERT
-    if mode is CodeMode.BALANCED and rule.class_code not in ("GH-14", "GH-16"):
+    if mode is CodeMode.BALANCED and not rule.always and rule.class_code not in ("GH-14", "GH-16"):
         return Action.ALERT
     return rule.action
 
@@ -169,6 +177,26 @@ def check_path(path: str) -> Found | None:
             path,
         )
     return None
+
+
+def asking(found: list[Found], reference: str) -> str:
+    """What the agent is told while a person decides."""
+    whys = "; ".join(dict.fromkeys(one.why for one in found))
+    return (
+        f"Gatehold has asked a person to approve this ({reference}): {whys}. It has not happened "
+        "yet. Tell the person, and wait. Once they have approved it, do exactly the same again. Do "
+        "not change it, and do not look for another way."
+    )
+
+
+def advice_for_person(found: list[Found], reference: str) -> str:
+    """What somebody reads who commits without an agent."""
+    whys = "; ".join(dict.fromkeys(one.why for one in found))
+    advice = " ".join(dict.fromkeys(one.rule.advice for one in found))
+    return (
+        f"Gatehold stopped this commit ({reference}): {whys}. {advice} If it is right as it is, "
+        f"run: gatehold override {reference.partition(',')[0]}"
+    )
 
 
 def refusal(found: list[Found], reference: str | None = None) -> str:

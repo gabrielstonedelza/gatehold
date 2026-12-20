@@ -20,7 +20,7 @@ from gatehold.control import ApprovalDecision, RequestState
 from gatehold.events import Asked, Direction, SessionInfo
 from gatehold.store.approvals import DecidedError, NoServerError
 from gatehold.store.inventory import NotFoundError
-from gatehold.store.models import Agent, ApprovalRequest, McpServer, now
+from gatehold.store.models import Agent, ApprovalRequest, CodeChange, McpServer, Repo, now
 from gatehold.store.store import Store
 
 router = APIRouter()
@@ -136,6 +136,13 @@ class Decide(BaseModel):
 def _views(store: Store, found: list[ApprovalRequest]) -> list[ApprovalView]:
     with DbSession(store.database) as db:
         agents = {r.agent_id: db.get(Agent, r.agent_id) for r in found}
+        repos = {
+            r.id: repo.name
+            for r in found
+            if r.code_change_id
+            and (change := db.get(CodeChange, r.code_change_id))
+            and (repo := db.get(Repo, change.repo_id))
+        }
         servers = {r.server_id: db.get(McpServer, r.server_id) for r in found if r.server_id}
     views = []
     for r in found:
@@ -146,7 +153,7 @@ def _views(store: Store, found: list[ApprovalRequest]) -> list[ApprovalView]:
                 **r.model_dump(),
                 expires_at=r.ts + timedelta(seconds=r.timeout_s),
                 agent=agent.name if agent else r.agent_id,
-                server=server.name if server else r.server_id or "",
+                server=server.name if server else repos.get(r.id) or r.server_id or "",
             )
         )
     return views

@@ -14,6 +14,10 @@ from gatehold.store.writer import Writer
 TOOL_APPROVAL = "tool_approval_mode"
 QUARANTINE = "quarantine_action"
 """``off``, or a ``QuarantineAction``. New installs label; upgrades start with ``off``."""
+PACKAGE_CHECKS = "package_checks"
+"""``on``: Code Guard asks npm, PyPI and osv.dev about packages. ``off``: it asks nobody."""
+PRIVATE_PACKAGES = "private_packages"
+"""JSON: patterns of names that are never asked for."""
 QUARANTINE_SERVERS = "quarantine_servers"
 """JSON: what each server gets instead, by server id."""
 
@@ -63,6 +67,23 @@ class Options:
 
     def set_tool_approval(self, mode: ToolApprovalMode, *, actor: str) -> None:
         self._set(TOOL_APPROVAL, mode.value, actor)
+
+    @property
+    def package_checks(self) -> bool:
+        return self._get(PACKAGE_CHECKS, "on") == "on"
+
+    @property
+    def private_packages(self) -> list[str]:
+        try:
+            return [str(name) for name in json.loads(self._get(PRIVATE_PACKAGES, "[]"))]
+        except (ValueError, TypeError):
+            return []
+
+    def set_packages(self, *, checks: bool, private: list[str], actor: str) -> None:
+        if checks != self.package_checks:
+            self._set(PACKAGE_CHECKS, "on" if checks else "off", actor)
+        if private != self.private_packages:
+            self._set(PRIVATE_PACKAGES, json.dumps(private), actor)
 
     @property
     def quarantine(self) -> QuarantineSetting:

@@ -18,3 +18,8 @@ Nobody deciding within `GATEHOLD_APPROVAL_TIMEOUT_SECONDS` (120 by default, or t
 `approval_timeout_s`) is a denial. An agent that cannot wait so long, or that gives up after
 `GATEHOLD_APPROVAL_HOLD_SECONDS`, gets "Waiting for approval (ref APR-…)" instead, and passes once it
 tries the same call again after a person approved it. Every decision is in the audit log.
+
+## Changes to code
+
+[Code Guard](code-guard.md#approve-a-change) asks here too. The agent is not kept waiting: it is told that a person
+was asked. After you approve, tell it to go on. An approval is for exactly that change and ends after an hour.

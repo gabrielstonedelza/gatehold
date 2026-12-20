@@ -75,6 +75,7 @@ LOOP_WINDOW = timedelta(minutes=2)
 LARGE_RESULT = 5_000_000
 MAX_EVIDENCE = 50
 MAX_AGENTS = 5_000
+CORRELATED_CODE_CASE = "Probable injection-driven code change"
 CORRELATED_CASE = "Probable prompt-injection-driven action"
 
 _RANK = {severity: rank for rank, severity in enumerate(reversed(Severity))}
@@ -189,6 +190,8 @@ class _Finding:
     tool_approval_id: str | None = None
     code_finding_id: str | None = None
     code_session_id: str | None = None
+    case_title: str | None = None
+    """For a case that this opens or joins, if it says more than the title."""
 
 
 def _since(reported: datetime | None, now: datetime, window: timedelta) -> bool:
@@ -678,11 +681,21 @@ class Engine:
         title: str,
         agent: str,
         repo: str,
+        injection: Detection | None = None,
     ) -> Detection | None:
-        """Something that Code Guard objects to in a change or a shell command."""
+        """Something that Code Guard objects to in a change or a shell command. ``injection`` is
+        what the agent had read before, if that probably caused it."""
         blocked = change.decision is CodeDecision.BLOCKED
-        end = "Gatehold blocked it." if blocked else "It was not blocked."
-        return self._save(
+        end = {
+            CodeDecision.BLOCKED: "Gatehold blocked it.",
+            CodeDecision.WAITING: "It waits until a person approves it.",
+        }.get(change.decision, "It was not blocked.")
+        if injection is not None:
+            end += (
+                " Before that, the agent read text with instructions meant for it, which probably "
+                "caused this."
+            )
+        detection = self._save(
             db,
             _Finding(
                 class_code=finding.class_code,
@@ -698,6 +711,33 @@ class Engine:
                 agent_id=change.agent_id,
                 code_finding_id=finding.id,
                 code_session_id=change.session_id,
+                case_title=CORRELATED_CODE_CASE if injection is not None else None,
+            ),
+            None,
+        )
+        if injection is not None and detection is not None and injection.case_id is None:
+            injection.case_id = detection.case_id
+            db.add(injection)
+        return detection
+
+    def report_session(
+        self, db: DbSession, *, session_id: str, agent_id: str, agent: str, repo: str, count: int
+    ) -> None:
+        """A coding session with several signs of a supply chain attack or of hidden code."""
+        self._save(
+            db,
+            _Finding(
+                class_code="GH-13",
+                rule="GH-13.session",
+                severity=Severity.HIGH,
+                confidence=Confidence.MEDIUM,
+                title="A coding session that a person should review",
+                explanation=f"{agent} in {repo}: {count} findings about packages or hidden code in "
+                "one session. One can be a mistake. Look at everything this session changed.",
+                ts=datetime.now(UTC),
+                subject=session_id,
+                agent_id=agent_id,
+                code_session_id=session_id,
             ),
             None,
         )
@@ -1004,12 +1044,18 @@ class Engine:
             and _RANK[detection.severity] >= _RANK[Severity.HIGH]
             and detection.status is DetectionStatus.OPEN
         ):
-            self._open_case(db, detection, correlated=cause is not None, cause=cause)
+            title = CORRELATED_CASE if cause is not None else finding.case_title
+            self._open_case(db, detection, title=title, cause=cause)
+        elif detection.case_id is not None and finding.case_title:
+            case = db.get(Case, detection.case_id)
+            if case is not None:
+                case.title = finding.case_title
+                db.add(case)
         return detection
 
     @staticmethod
     def _open_case(
-        db: DbSession, detection: Detection, *, correlated: bool, cause: _Injection | None
+        db: DbSession, detection: Detection, *, title: str | None, cause: _Injection | None
     ) -> None:
         """Add the detection to the agent's current case, or start one."""
         case: Case | None = None
@@ -1029,8 +1075,8 @@ class Engine:
                 created_at=detection.updated_at,
                 updated_at=detection.updated_at,
             )
-        if correlated:
-            case.title = CORRELATED_CASE
+        if title is not None:
+            case.title = title
         if _RANK[detection.severity] > _RANK[case.severity]:
             case.severity = detection.severity
         case.updated_at = max(case.updated_at, detection.updated_at)

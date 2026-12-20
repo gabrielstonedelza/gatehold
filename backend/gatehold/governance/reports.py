@@ -28,11 +28,13 @@ from gatehold.store.models import (
     ApprovalRequest,
     AuditLog,
     Case,
+    CodeChange,
     Detection,
     DetectionStatus,
     Grant,
     KillSwitch,
     McpServer,
+    Override,
     ServerPin,
     Tool,
     UsageCap,
@@ -113,6 +115,12 @@ class Evidence:
                 for a in db.exec(select(ApprovalRequest).where(ApprovalRequest.ts >= period.since))
                 if period.covers(a.ts)
             ]
+            self.overrides = [o for o in db.exec(select(Override)) if period.covers(o.ts)]
+            self.references = {
+                o.id: change.reference
+                for o in self.overrides
+                if (change := db.get(CodeChange, o.change_id)) is not None
+            }
             self.grants = [g for g in db.exec(select(Grant)) if period.covers(g.starts_at)]
             self.switches = [s for s in db.exec(select(KillSwitch)) if period.covers(s.engaged_at)]
             self.engaged = [s for s in db.exec(select(KillSwitch)) if s.released_at is None]
@@ -183,7 +191,18 @@ class Evidence:
     def _approvals(self) -> list[str]:
         states = Counter(a.state.value for a in self.approvals)
         said = ", ".join(f"{n} {state}" for state, n in sorted(states.items())) or "none"
-        return [f"Calls held for a person to approve in this period: {said}."]
+        lines = [f"Calls and code changes held for a person to approve in this period: {said}."]
+        if self.overrides:
+            made = "; ".join(
+                f"{self.references.get(one.id, 'a change')} by {_cell(one.actor)} "
+                f"({one.scope.value}): {_cell(one.reason)}"
+                for one in sorted(self.overrides, key=lambda one: one.ts)[:50]
+            )
+            lines.append(
+                "Blocks of Code Guard that a person overrode in this period: "
+                f"{len(self.overrides)}. {made}."
+            )
+        return lines
 
     def _grants(self) -> list[str]:
         return [

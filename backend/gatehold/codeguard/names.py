@@ -29,6 +29,14 @@ class CodeDecision(StrEnum):
     OVERRIDDEN = "overridden"
 
 
+class OverrideScope(StrEnum):
+    ONCE = "once"
+    SESSION = "session"
+    """This file, for the rest of the coding session."""
+    ALWAYS = "always"
+    """An entry in the repository's list of exceptions."""
+
+
 class Zone(StrEnum):
     """Parts of a repository where a change can weaken security."""
 

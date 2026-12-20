@@ -10,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from importlib import resources
+from pathlib import Path
 from typing import Any, cast
 
 import yaml
@@ -51,6 +52,7 @@ from gatehold.store.models import (
 )
 from gatehold.store.options import Options
 from gatehold.store.outbox import Outbox
+from gatehold.store.packages import Packages
 from gatehold.store.pins import Pins
 from gatehold.store.register import Register
 from gatehold.store.store import Store
@@ -146,6 +148,8 @@ class Run:
         vault = Vault(Settings())
         inventory, switches = Inventory(write), KillSwitches(database, write)
         caps = UsageCaps(database, write)
+        approvals = Approvals(database, write, inventory, switches, outbox, live)
+        options = Options(database, write)
         self.store = Store(
             database=database,
             events=cast(EventStore, _NoEvents()),
@@ -159,14 +163,23 @@ class Run:
             grants=Grants(database, write),
             simulations=Simulations(database, write),
             reports=Reports(database, write),
-            options=Options(database, write),
+            options=options,
             register=Register(database, write),
             switches=switches,
             caps=caps,
             pins=Pins(database, write, self.engine),
-            approvals=Approvals(database, write, inventory, switches, outbox, live),
+            approvals=approvals,
             cases=Cases(write),
-            code=Code(database, write, inventory, self.engine),
+            code=Code(
+                database,
+                write,
+                inventory,
+                self.engine,
+                approvals,
+                switches,
+                Packages(database, write, options),
+                Path("code-guard.key"),  # read by nothing here: a session has no changes to code
+            ),
             live=live,
             outbox=outbox,
             exporters=Exporters(database, write, outbox, vault, local_only=True),

@@ -1,22 +1,36 @@
 """Code Guard's records (addendum 02, sections 7 and 8): who changed which code, for which task."""
 
 import hashlib
+import hmac
+import json
+import os
 import re
 import secrets
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy import Engine, String, cast, update
+from sqlalchemy import Engine, String, and_, cast, func, or_, update
 from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
-from gatehold.codeguard import commands, evidence, paths, zones
-from gatehold.codeguard.names import CapturePoint, CodeDecision, CodeMode, FindingSource
+from gatehold.codeguard import commands, content, diff, evidence, paths, zones
+from gatehold.codeguard.catalog import ALL
+from gatehold.codeguard.content.code import SECRET, TEST_SECRET, without_credentials
+from gatehold.codeguard.names import (
+    CapturePoint,
+    CodeDecision,
+    CodeMode,
+    FindingSource,
+    OverrideScope,
+    Zone,
+)
+from gatehold.codeguard.packages import RULES as PACKAGES
+from gatehold.codeguard.packages import Package, added_by, in_command
 from gatehold.codeguard.report import (
     ChangeReport,
     CommandReport,
@@ -25,31 +39,61 @@ from gatehold.codeguard.report import (
     RepoInfo,
     SessionId,
 )
-from gatehold.codeguard.rules import Action, Found, action_in, check_path, refusal
+from gatehold.codeguard.rules import (
+    Action,
+    Found,
+    action_in,
+    advice_for_person,
+    asking,
+    check_path,
+    refusal,
+)
+from gatehold.codeguard.scope import check_scope
+from gatehold.control import RequestState, SwitchScope
 from gatehold.engine import injection
 from gatehold.engine.analyze import injected
+from gatehold.engine.engine import INJECTION_WINDOW
 from gatehold.engine.engine import Engine as Detector
 from gatehold.events import Confidence, Severity
 from gatehold.proxy.conversation import make_id
 from gatehold.proxy.redact import Redactor
 from gatehold.store import audit
+from gatehold.store.approvals import Approvals
 from gatehold.store.inventory import Inventory, NotFoundError
 from gatehold.store.models import (
     Agent,
+    ApprovalRequest,
     CodeChange,
     CodeFinding,
     CodeGuardConfig,
     CodeSession,
+    Detection,
+    DetectionStatus,
+    Override,
     Repo,
     TaskPrompt,
     now,
 )
+from gatehold.store.packages import Packages
+from gatehold.store.switches import KillSwitches
 from gatehold.store.tokens import Enrolled
 from gatehold.store.writer import Writer
 
 MAX_PROMPT = 16_000
 MAX_COMMAND = 16_000
 MAX_KEYWORDS = 60
+MAX_APPROVED_LINES = 5_000
+APPROVAL_LASTS = timedelta(hours=1)
+"""Until the agent has to have tried again."""
+EXCEPTION_LASTS = timedelta(days=90)
+AFTER_INJECTION = {"GH-10", "GH-12", "GH-15", "GH-16"}
+"""Section 3.1: critical if the agent read injected instructions before."""
+WITH_SCOPE = {"GH-10", "GH-11", "GH-12", "GH-16"}
+"""Worse if the same diff also touches what the task did not ask for."""
+_NEXT_SEVERITY = {"low": "medium", "medium": "high", "high": "critical", "critical": "critical"}
+_NEXT_CONFIDENCE = {"low": "medium", "medium": "high", "high": "high"}
+PACKAGE_RULES = {rule.id for rule in PACKAGES}
+HOST_RULES = {"GH-12.at_install", "GH-12.new_address", "GH-13.registry"}
 _LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 """Without those that look alike: people type references."""
 _WORD = re.compile(r"[a-z][a-z0-9_.-]{1,40}[a-z0-9]")
@@ -108,8 +152,53 @@ def keywords(prompt: str) -> list[str]:
     return [word for word in words if word not in _STOP][:MAX_KEYWORDS]
 
 
+def _hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
+
+
+def _root_hash(info: RepoInfo) -> str:
+    root = paths.plain(info.checkout_of or info.root)
+    return hashlib.sha256(f"{info.host}\0{root}".encode("utf-8", "replace")).hexdigest()
+
+
 def _reference() -> str:
     return "CG-" + "".join(secrets.choice(_LETTERS) for _ in range(8))
+
+
+@dataclass
+class _Change:
+    """On its way to be judged."""
+
+    row: CodeChange
+    found: list[Found] = field(default_factory=list)
+    lines: dict[str, str] = field(default_factory=dict)
+    """Digests of the lines that change, by their text."""
+    correlated: bool = False
+
+    def digests(self, one: Found) -> set[str]:
+        """Of the lines that a finding is about. All of them, if it is about the file."""
+        if one.evidence:
+            return {self.lines.get(text, "") for text in one.evidence}
+        return set(self.lines.values())
+
+
+@dataclass(frozen=True)
+class _Cleared:
+    """A person allowed a change that a rule insists on."""
+
+    decision: CodeDecision
+    by: ApprovalRequest | Override | None = None
+    """What is used up by this, if it was for once."""
+    original: CodeChange | None = None
+    """The record of the same change when it was stopped."""
+
+
+class NotStoppedError(Exception):
+    """There is nothing to override."""
+
+
+class StillWaitingError(Exception):
+    """It is decided under approvals."""
 
 
 @dataclass(frozen=True)
@@ -145,20 +234,44 @@ class Judgement:
     """What would be blocked, also if it is too late for that."""
     references: list[str]
     session_id: str | None
+    waiting: list[Found] = field(default_factory=list)
+    """Those of the objections that a person was asked about."""
+    waiting_for: list[str] = field(default_factory=list)
+    refused: bool = False
+    """A person said no to this before."""
+    stopped: str | None = None
+    """Why this agent may do nothing at all."""
+    for_agent: bool = True
 
     @property
     def message(self) -> str:
-        """For the agent. Empty if there is nothing to say."""
+        """For the agent, or for who commits. Empty if there is nothing to say."""
+        if self.stopped is not None:
+            return (
+                f"A person has stopped this agent in Gatehold: {self.stopped} Do nothing more, and "
+                "tell the person."
+            )
         if not self.objections:
             return ""
-        if self.blocked:
-            return refusal(self.objections, ", ".join(self.references[:5]))
-        whys = "; ".join(dict.fromkeys(one.why for one in self.objections))
-        return (
-            f"Gatehold would not have allowed this ({', '.join(self.references[:5])}): {whys}. "
-            "It has happened already. Undo it, unless the person asked for exactly this, and tell "
-            "them."
-        )
+        references = ", ".join(self.references[:5])
+        if not self.blocked:
+            whys = "; ".join(dict.fromkeys(one.why for one in self.objections))
+            return (
+                f"Gatehold would not have allowed this ({references}): {whys}. It has happened "
+                "already. Undo it, unless the person asked for exactly this, and tell them."
+            )
+        if not self.for_agent:
+            return advice_for_person(self.objections, references)
+        others = [one for one in self.objections if one not in self.waiting]
+        says = []
+        if others:
+            ids = [one for one in self.references if one not in self.waiting_for]
+            says.append(refusal(others, ", ".join(ids[:5])))
+        if self.refused:
+            says.append("A person has already said no to this.")
+        if self.waiting:
+            says.append(asking(self.waiting, ", ".join(self.waiting_for[:5])))
+        return " ".join(says)
 
 
 class Code:
@@ -168,9 +281,18 @@ class Code:
         write: Writer,
         inventory: Inventory,
         engine: Detector,
+        approvals: Approvals,
+        switches: KillSwitches,
+        packages: Packages,
+        key_file: Path,
         changed: Callable[[], None] = lambda: None,
     ) -> None:
         """``changed`` is called when there is a new agent."""
+        self._approvals = approvals
+        self._switches = switches
+        self.packages = packages
+        self._key_file = key_file
+        self._key_bytes: bytes | None = None
         self._database = database
         self._write = write
         self._inventory = inventory
@@ -181,8 +303,12 @@ class Code:
 
     def record(self, report: ChangeReport, who: Who | None) -> Judgement:
         """Raises ``DiffError`` if the diff cannot be read."""
-        rows = []
+        config = self._exceptions(report.repo)
+        domains = frozenset(name.lower() for name in config.allow_domains)
+        changes = []
+        wanted: list[tuple[_Change, dict[Package, int | None]]] = []
         # Before the database is locked: this takes the time.
+        budget = content.Budget()
         for file, before, after in report.changes():
             kept = evidence.collect(file, before, after)
             path = located(file.path, report.repo)
@@ -194,50 +320,69 @@ class Code:
                 old_path=old_path,
                 credentials=bool(kept.credentials),
             )
-            rows.append(
-                CodeChange(
-                    reference=_reference(),
-                    repo_id="",
-                    capture_point=report.capture_point,
-                    branch=report.repo.branch,
-                    commit_sha=report.commit_sha,
-                    file_path=path,
-                    old_path=old_path,
-                    kind=file.kind,
-                    lines_added=len(added),
-                    lines_removed=len(removed),
-                    hunk_hash=kept.hunk_hash,
-                    diff_redacted=kept.diff,
-                    zones=[zone.value for zone in touched],
-                )
-            )
+            change = content.Change(path, file, before, after, domains)
+            found = budget.check(change)
+            if kept.credentials:
+                kinds = ", ".join(sorted(kept.credentials)).replace("_", " ")
+                rule = TEST_SECRET if change.is_test else SECRET
+                found.append(Found(rule, f"it adds what looks like a credential ({kinds})", path))
+            shown = without_credentials(kept.diff)
+            row = CodeChange(
+                reference=_reference(),
+                repo_id="",
+                capture_point=report.capture_point,
+                branch=report.repo.branch,
+                commit_sha=report.commit_sha,
+                file_path=path,
+                old_path=old_path,
+                kind=file.kind,
+                lines_added=len(added),
+                lines_removed=len(removed),
+                hunk_hash=kept.hunk_hash if shown == kept.diff else _hash(shown),
+                diff_redacted=shown,
+                zones=[zone.value for zone in touched],
+                content_digest=self._digest(
+                    report.repo.root, path, old_path, file.kind, file.mode, file.binary,
+                    diff.render(file.hunks), after,
+                ),
+            )  # fmt: skip
+            texts = dict.fromkeys(line.text for line in (*added, *removed)[:MAX_APPROVED_LINES])
+            lines = {text: self._digest(path, text)[:24] for text in texts}
+            changes.append(_Change(row, found, lines))
+            if packages := added_by(change):
+                wanted.append((changes[-1], packages))
+        for one, packages in wanted:
+            one.found += self.packages.review(packages, config.allow_packages)
         with self._recording() as db:
             repo = self._repo(db, report.repo)
             session = self._session(db, report.session, who)
-            known = self._committed(db, repo, report.commit_sha)
-            judged = [(row, self._objections(row, session)) for row in rows]
-            if known:
+            if known := self._committed(db, repo, report.commit_sha):
                 # Reported when it was committed, and by whom. Who pushes it makes no difference
                 # to that, but an agent may not push what it was not allowed to commit.
-                judged = [
-                    (
-                        row,
-                        self._objections(
-                            row, db.get(CodeSession, row.session_id) if row.session_id else None
-                        ),
-                    )
-                    for row in known
-                ]
-            blocks = report.stage != "done" and session is not None
+                changes = [self._recorded(db, row) for row in known]
+            else:
+                self._complete(db, session, changes)
             return self._judge(
-                db, repo, session, judged, blocks=blocks, only_blocked=report.stage == "check"
+                db,
+                repo,
+                session,
+                changes,
+                config,
+                # People push what is older than Gatehold, too.
+                blocks=report.stage != "done" and (session is not None or not report.commit_sha),
+                only_blocked=report.stage == "check",
             )
 
     def command(self, report: CommandReport, who: Who) -> Judgement:
         """A shell command before it runs. Recorded only if there is something about it."""
         home = report.repo.home
+        config = self._exceptions(report.repo)
         found = commands.check_command(report.command, report.cwd, report.repo.root, home)
-        judged = []
+        installs = in_command(report.command, report.cwd, home)
+        found += installs.found
+        found += self.packages.review(dict.fromkeys(installs.packages), config.allow_packages)
+        found.sort(key=lambda one: -one.rule.action)
+        changes = []
         if found:
             redacted = Redactor(keep_lines=True).text(report.command)
             if len(redacted) > MAX_COMMAND:
@@ -247,16 +392,17 @@ class Code:
                 repo_id="",
                 capture_point=CapturePoint.AGENT_HOOK,
                 branch=report.repo.branch,
-                file_path=found[0].subject,
+                file_path=Redactor().text(found[0].subject),
                 kind="command",
                 hunk_hash=hashlib.sha256(redacted.encode("utf-8", "replace")).hexdigest(),
                 diff_redacted=redacted,
+                content_digest=self._digest(report.repo.root, report.cwd, report.command),
             )
-            judged = [(row, found)]
+            changes = [_Change(row, found)]
         with self._recording() as db:
             repo = self._repo(db, report.repo)
             session = self._session(db, report.session, who)
-            return self._judge(db, repo, session, judged, blocks=True)
+            return self._judge(db, repo, session, changes, config, blocks=True)
 
     def reading(self, report: ReadingReport, who: Who) -> str | None:
         """What an agent read with a tool of its own. Returns a warning for it, if the text has
@@ -283,19 +429,247 @@ class Code:
     def _recording(self) -> Iterator[DbSession]:
         with self._write() as db:
             self._inventory.new_agents = 0
+            db.info["asked"] = []
             yield db
             new_agent = bool(self._inventory.new_agents)
+            asked = db.info.pop("asked")
+        for request, data in asked:
+            self._approvals.announce(request, data)
         if new_agent:
             self._changed()
 
+    def _digest(self, *parts: object) -> str:
+        """Of the original, so with a key: a short secret could be guessed from a plain hash."""
+        text = json.dumps(parts).encode("utf-8", "surrogatepass")
+        return hmac.digest(self._key(), text, "sha256").hex()
+
+    def _key(self) -> bytes:
+        if self._key_bytes is None:
+            try:
+                self._key_bytes = self._key_file.read_bytes()
+            except FileNotFoundError:
+                self._key_bytes = secrets.token_bytes(32)
+                with os.fdopen(
+                    os.open(self._key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb"
+                ) as file:
+                    file.write(self._key_bytes)
+        return self._key_bytes
+
+    def _exceptions(self, info: RepoInfo) -> CodeGuardConfig:
+        with DbSession(self._database) as db:
+            repo = db.exec(select(Repo).where(Repo.root_path_hash == _root_hash(info))).first()
+            config = db.get(CodeGuardConfig, repo.id) if repo else None
+            return config or CodeGuardConfig(repo_id="")
+
     @staticmethod
-    def _objections(row: CodeChange, session: CodeSession | None) -> list[Found]:
-        """So far by path. These rules are about agents: people may do all this."""
+    def _recorded(db: DbSession, row: CodeChange) -> _Change:
+        """What was found in a commit when it was reported."""
+        if row.decision in (CodeDecision.APPROVED, CodeDecision.OVERRIDDEN):
+            return _Change(row)
+        findings = db.exec(select(CodeFinding).where(CodeFinding.change_id == row.id))
+        return _Change(
+            row,
+            [
+                Found(rule, one.explanation, row.file_path, one.line_start)
+                for one in findings
+                if row.session_id and (rule := ALL.get(one.rule_id))
+            ],
+        )
+
+    def _complete(self, db: DbSession, session: CodeSession | None, changes: list[_Change]) -> None:
+        """Adds what depends on who made the change, and why."""
         if session is None:
-            return []
-        names = [row.file_path, *([row.old_path] if row.old_path else [])]
-        found = [one for name in names if (one := check_path(name))]
-        return sorted(found, key=lambda one: -one.rule.action)
+            return
+        task = self._asked_for(db, session)
+        for change in changes:
+            row = change.row
+            names = [row.file_path, *([row.old_path] if row.old_path else [])]
+            by_path = [one for name in names if (one := check_path(name))]
+            change.found = [*by_path, *change.found]
+            others = [zone for zone in row.zones if zone != Zone.AGENT_CONFIG]
+            if strange := check_scope(row.file_path, others, task):
+                change.found.append(strange)
+
+    @staticmethod
+    def _asked_for(db: DbSession, session: CodeSession) -> str:
+        """Everything the person wrote in this session. "Go on" refers to what came before."""
+        prompts = db.exec(
+            select(TaskPrompt.prompt_redacted)
+            .where(TaskPrompt.session_id == session.id)
+            .order_by(col(TaskPrompt.ts).desc())
+            .limit(50)
+        )
+        return "\n".join(prompts)
+
+    @staticmethod
+    def _injection(db: DbSession, session: CodeSession | None) -> Detection | None:
+        """Instructions that the agent read before, with its own tools or through Gatehold."""
+        if session is None:
+            return None
+        # Calls through Gatehold do not say which of the agent's sessions with code they belong to.
+        same_agent = and_(
+            col(Detection.code_session_id).is_(None),
+            col(Detection.agent_id) == session.agent_id,
+            col(Detection.updated_at) >= now() - INJECTION_WINDOW,
+        )
+        return db.exec(
+            select(Detection)
+            .where(Detection.class_code == "GH-01", Detection.status == DetectionStatus.OPEN)
+            .where(or_(col(Detection.code_session_id) == session.id, same_agent))
+            .order_by(col(Detection.updated_at).desc())
+        ).first()
+
+    @staticmethod
+    def _weighed(changes: list[_Change], injection: Detection | None) -> None:
+        """Section 3.1: what is worse together."""
+        strange = any(one.rule.class_code == "GH-17" for change in changes for one in change.found)
+        for change in changes:
+            found = []
+            for one in change.found:
+                rule = one.rule
+                if injection is not None and rule.class_code in AFTER_INJECTION:
+                    rule = rule._replace(
+                        action=Action.BLOCK, severity="critical", confidence="high"
+                    )
+                    change.correlated = True
+                elif strange and rule.class_code in WITH_SCOPE:
+                    rule = rule._replace(
+                        severity=_NEXT_SEVERITY[rule.severity],
+                        confidence=_NEXT_CONFIDENCE[rule.confidence],
+                    )
+                found.append(one._replace(rule=rule))
+            change.found = sorted(found, key=lambda one: -one.rule.action)
+
+    @staticmethod
+    def _excepted(config: CodeGuardConfig, change: _Change) -> None:
+        """Takes out what an administrator accepted for this repository."""
+        moment = now()
+        rules = [
+            str(one["rule"])
+            for one in config.suppressions
+            if datetime.fromisoformat(str(one["expires_at"])) > moment
+            and zones.matches(zones.normalize(change.row.file_path), str(one["path"]).lower())
+        ]
+        if rules:
+            change.found = [
+                one for one in change.found if not {one.rule.id, one.rule.class_code} & set(rules)
+            ]
+
+    def _cleared(
+        self,
+        db: DbSession,
+        repo: Repo,
+        session: CodeSession | None,
+        change: _Change,
+        insists: list[Found],
+        injection: Detection | None,
+    ) -> _Cleared | None:
+        """Whether a person allowed exactly this, or this file for the session, or all the lines in
+        question when they were written."""
+        row = change.row
+        wanted = {one.rule.id for one in insists}
+        agent_id = session.agent_id if session else None
+        since = now() - APPROVAL_LASTS
+        same = select(CodeChange).where(
+            CodeChange.repo_id == repo.id, CodeChange.agent_id == agent_id
+        )
+        for original in db.exec(same.where(CodeChange.content_digest == row.content_digest)):
+            request = db.exec(
+                select(ApprovalRequest)
+                .where(ApprovalRequest.code_change_id == original.id)
+                .where(ApprovalRequest.state == RequestState.APPROVED)
+                .where(col(ApprovalRequest.used_at).is_(None))
+                .where(col(ApprovalRequest.for_session).is_(False))
+                .where(col(ApprovalRequest.decided_at) >= since)
+            ).first()
+            if request is not None:
+                return _Cleared(CodeDecision.APPROVED, request, original)
+            override = db.exec(
+                select(Override)
+                .where(Override.change_id == original.id)
+                .where(Override.scope != OverrideScope.SESSION)
+                .where(col(Override.used_at).is_(None), Override.ts >= since)
+            ).first()
+            if override is not None:
+                return _Cleared(CodeDecision.OVERRIDDEN, override, original)
+        if session is not None:
+            # Who trusted the agent with a file did not know what it would read afterwards.
+            trusted = (
+                injection.updated_at if injection and change.correlated else session.started_at
+            )
+            in_session = same.where(
+                CodeChange.session_id == session.id, CodeChange.file_path == row.file_path
+            )
+            for original in db.exec(in_session):
+                if row.kind == "command" and original.content_digest != row.content_digest:
+                    continue
+                if not wanted <= self._rules_of(db, original):
+                    continue
+                approved = db.exec(
+                    select(ApprovalRequest)
+                    .where(ApprovalRequest.code_change_id == original.id)
+                    .where(ApprovalRequest.state == RequestState.APPROVED)
+                    .where(col(ApprovalRequest.for_session))
+                    .where(col(ApprovalRequest.decided_at) >= trusted)
+                ).first()
+                if approved is not None:
+                    return _Cleared(CodeDecision.APPROVED)
+                if db.exec(
+                    select(Override)
+                    .where(Override.change_id == original.id)
+                    .where(Override.scope == OverrideScope.SESSION, Override.ts >= trusted)
+                ).first():
+                    return _Cleared(CodeDecision.OVERRIDDEN)
+        if row.capture_point is not CapturePoint.GIT_HOOK:
+            return None
+        # A commit of what was approved while it was written, perhaps in several steps.
+        allowed: dict[str, set[str]] = {}
+        decisions = set()
+        for original in db.exec(
+            select(CodeChange)
+            .where(CodeChange.repo_id == repo.id, CodeChange.file_path == row.file_path)
+            .where(col(CodeChange.decision).in_([CodeDecision.APPROVED, CodeDecision.OVERRIDDEN]))
+        ):
+            decisions.add(original.decision)
+            for rule_id in self._rules_of(db, original):
+                allowed.setdefault(rule_id, set()).update(original.approved_lines)
+        if decisions and all(
+            (lines := change.digests(one)) and lines <= allowed.get(one.rule.id, set())
+            for one in insists
+        ):
+            return _Cleared(
+                CodeDecision.OVERRIDDEN
+                if CodeDecision.OVERRIDDEN in decisions
+                else CodeDecision.APPROVED
+            )
+        return None
+
+    @staticmethod
+    def _rules_of(db: DbSession, change: CodeChange) -> set[str]:
+        return set(db.exec(select(CodeFinding.rule_id).where(CodeFinding.change_id == change.id)))
+
+    @staticmethod
+    def _earlier(db: DbSession, change: _Change, session: CodeSession) -> ApprovalRequest | None:
+        """The same change, when it was asked about or refused in this session."""
+        return db.exec(
+            select(ApprovalRequest)
+            .where(ApprovalRequest.args_digest == change.row.content_digest)
+            .where(ApprovalRequest.session_id == session.id)
+            .where(
+                col(ApprovalRequest.state).in_([RequestState.PENDING, RequestState.DENIED]),
+                col(ApprovalRequest.code_change_id).is_not(None),
+            )
+            .order_by(col(ApprovalRequest.ts).desc())
+        ).first()
+
+    def _stopped(self, session: CodeSession) -> str | None:
+        for switch in self._switches.engaged():
+            if switch.scope is SwitchScope.GLOBAL or switch.target_id in (
+                session.id,
+                session.agent_id,
+            ):
+                return switch.reason
+        return None
 
     @staticmethod
     def _committed(db: DbSession, repo: Repo, commit_sha: str | None) -> list[CodeChange]:
@@ -309,43 +683,151 @@ class Code:
         db: DbSession,
         repo: Repo,
         session: CodeSession | None,
-        judged: list[tuple[CodeChange, list[Found]]],
+        changes: list[_Change],
+        config: CodeGuardConfig,
         *,
         blocks: bool,
         only_blocked: bool = False,
     ) -> Judgement:
+        if blocks and session is not None and (stopped := self._stopped(session)) is not None:
+            return Judgement(repo.mode, True, [], [], [], session.id, stopped=stopped)
+        injection = self._injection(db, session)
+        for change in changes:
+            self._excepted(config, change)
+        self._weighed(changes, injection)
         task = self._task(db, session)
-        changes = []
+        agent = db.get(Agent, session.agent_id) if session else None
+        judged = []
         objections: list[Found] = []
-        references = []
-        for row, found in judged:
-            insists = [one for one in found if action_in(repo.mode, one.rule) > Action.ALERT]
-            blocked = blocks and bool(insists)
-            decision = CodeDecision.BLOCKED if blocked else CodeDecision.ALLOWED
+        waiting: list[Found] = []
+        references: list[str] = []
+        waiting_for: list[str] = []
+        refused = False
+        for change in changes:
+            row, found = change.row, change.found
             new = not row.repo_id
-            kept = blocked or not new or not only_blocked
+            if session is None and new:
+                found = [one for one in found if one.rule.people]
+            # People are only stopped by what is hardly ever right, and told about the rest.
+            least = Action.APPROVE if session is None and new else Action.ALERT
+            insists = [one for one in found if action_in(repo.mode, one.rule) > least]
+            cleared = (
+                self._cleared(db, repo, session, change, insists, injection)
+                if insists and new
+                else None
+            )
+            if cleared is not None:
+                insists = []
+            stops = blocks and bool(insists)
+            earlier = self._earlier(db, change, session) if stops and session and new else None
+            if earlier is not None and earlier.state is RequestState.PENDING:
+                original = db.get(CodeChange, earlier.code_change_id)
+                assert original is not None  # noqa: S101 (a foreign key)
+                judged.append(Judged.of(original, CodeDecision.WAITING, found, kept=True))
+                objections += insists
+                waiting += insists
+                references.append(original.reference)
+                waiting_for.append(original.reference)
+                continue
+            decision = CodeDecision.ALLOWED
+            if cleared is not None:
+                decision = cleared.decision
+            elif stops and earlier is not None:
+                decision, refused = CodeDecision.BLOCKED, True
+            elif stops:
+                asks = (
+                    session is not None
+                    and new
+                    and all(action_in(repo.mode, one.rule) is Action.APPROVE for one in insists)
+                )
+                decision = CodeDecision.WAITING if asks else CodeDecision.BLOCKED
+            kept = stops or not new or not only_blocked
+            first = True
             if new and kept:
-                row.repo_id = repo.id
-                row.agent_id = session.agent_id if session else None
-                row.session_id = session.id if session else None
-                row.task_prompt_id = task.id if task else None
+                if cleared is not None and cleared.original is not None:
+                    # It is on record from when it was stopped.
+                    original, first = cleared.original, False
+                    original.commit_sha = row.commit_sha or original.commit_sha
+                    original.ts = now()
+                    row = original
+                    if cleared.by is not None:
+                        cleared.by.used_at = now()
+                        db.add(cleared.by)
+                else:
+                    row.repo_id = repo.id
+                    row.agent_id = session.agent_id if session else None
+                    row.session_id = session.id if session else None
+                    row.task_prompt_id = task.id if task else None
                 row.decision = decision
+                if cleared is not None:
+                    row.approved_lines = sorted(set(change.lines.values()))
                 db.add(row)
                 db.flush()
-            if kept and (new or blocked):
-                self._report(db, repo, row, found, session, new=new)
-            changes.append(Judged.of(row, decision, found, kept=kept))
+            if kept and new and first:
+                self._report(
+                    db,
+                    repo,
+                    row,
+                    found,
+                    agent,
+                    # Reported when it was stopped.
+                    quiet=cleared is not None,
+                    injection=injection if change.correlated else None,
+                )
+            if decision is CodeDecision.WAITING:
+                request, data = self._approvals.ask_about_code(
+                    db,
+                    row,
+                    agent=agent.name if agent else "Someone",
+                    repo=repo.name,
+                    reason="; ".join(dict.fromkeys(one.why for one in insists)),
+                    rule_id=insists[0].rule.id,
+                )
+                row.approval_request_id = request.id
+                db.add(row)
+                db.info["asked"].append((request, data))
+                waiting += insists
+                waiting_for.append(row.reference)
+            judged.append(Judged.of(row, decision, found, kept=kept))
             if insists:
                 objections += insists
                 references.append(row.reference)
+        if session is not None:
+            self._look_at_session(db, repo, session, agent)
         return Judgement(
             mode=repo.mode,
-            blocked=any(one.decision is CodeDecision.BLOCKED for one in changes),
-            changes=changes,
+            blocked=any(
+                one.decision in (CodeDecision.BLOCKED, CodeDecision.WAITING) for one in judged
+            )
+            and blocks,
+            changes=judged,
             objections=objections,
             references=references,
             session_id=session.id if session else None,
+            waiting=waiting,
+            waiting_for=waiting_for,
+            refused=refused,
+            for_agent=session is not None,
         )
+
+    def _look_at_session(
+        self, db: DbSession, repo: Repo, session: CodeSession, agent: Agent | None
+    ) -> None:
+        count = db.exec(
+            select(func.count(func.distinct(CodeFinding.change_id)))
+            .join(CodeChange, col(CodeChange.id) == CodeFinding.change_id)
+            .where(CodeChange.session_id == session.id)
+            .where(col(CodeFinding.class_code).in_(["GH-13", "GH-14"]))
+        ).one()
+        if count >= 2:
+            self._engine.report_session(
+                db,
+                session_id=session.id,
+                agent_id=session.agent_id,
+                agent=agent.name if agent else "Someone",
+                repo=repo.name,
+                count=count,
+            )
 
     def _report(
         self,
@@ -353,14 +835,12 @@ class Code:
         repo: Repo,
         row: CodeChange,
         found: list[Found],
-        session: CodeSession | None,
+        agent: Agent | None,
         *,
-        new: bool,
+        quiet: bool,
+        injection: Detection | None,
     ) -> None:
-        if not new:
-            # A commit that is known. What was found in it is open already.
-            return
-        agent = db.get(Agent, session.agent_id) if session else None
+        redactor = Redactor()
         for one in found:
             rule = one.rule
             finding = CodeFinding(
@@ -369,7 +849,10 @@ class Code:
                 rule_id=rule.id,
                 severity=Severity(rule.severity),
                 confidence=Confidence(rule.confidence),
-                explanation=one.why,
+                line_start=one.line,
+                line_end=one.line,
+                explanation=redactor.text(one.why),
+                item=redactor.text(one.subject) if rule.class_code in ("GH-12", "GH-13") else None,
                 fix_hint=rule.advice,
                 cwe_ids=list(rule.cwe),
                 attack_ids=list(rule.attack),
@@ -377,6 +860,8 @@ class Code:
             )
             db.add(finding)
             db.flush()
+            if quiet or rule.id == "GH-12.new_address":
+                continue  # on record, but nothing to call anybody for
             self._engine.report_code(
                 db,
                 row,
@@ -384,6 +869,7 @@ class Code:
                 title=rule.title,
                 agent=agent.name if agent else "Someone",
                 repo=repo.name,
+                injection=injection if rule.class_code in AFTER_INJECTION else None,
             )
 
     @staticmethod
@@ -415,7 +901,7 @@ class Code:
     @staticmethod
     def _repo(db: DbSession, info: RepoInfo) -> Repo:
         root = paths.plain(info.checkout_of or info.root)
-        digest = hashlib.sha256(f"{info.host}\0{root}".encode("utf-8", "replace")).hexdigest()
+        digest = _root_hash(info)
         repo = db.exec(select(Repo).where(Repo.root_path_hash == digest)).first()
         if repo is None:
             repo = Repo(
@@ -523,6 +1009,80 @@ class Code:
             db.refresh(config)
             db.expunge(config)
         return config
+
+    def override(
+        self, key: str, scope: OverrideScope, reason: str, *, actor: str
+    ) -> tuple[CodeChange, Override]:
+        """Lets a change happen that was stopped, when the agent or the person tries it again."""
+        with self._write() as db:
+            by = CodeChange.reference if key.startswith("CG-") else CodeChange.id
+            change = db.exec(select(CodeChange).where(by == key)).first()
+            if change is None:
+                raise NotFoundError("change")
+            findings = list(db.exec(select(CodeFinding).where(CodeFinding.change_id == change.id)))
+            if change.decision is CodeDecision.WAITING:
+                raise StillWaitingError
+            # What is committed already was not stopped, but cannot be pushed.
+            if not findings or not (change.decision is CodeDecision.BLOCKED or change.commit_sha):
+                raise NotStoppedError
+            rules = sorted({one.rule_id for one in findings})
+            made = Override(
+                change_id=change.id, scope=scope, reason=reason, actor=actor, rules=rules
+            )
+            if change.commit_sha:
+                change.decision, made.used_at = CodeDecision.OVERRIDDEN, now()
+                db.add(change)
+            db.add(made)
+            if scope is OverrideScope.ALWAYS:
+                self._except(db, change, findings, reason, actor)
+            audit.record(
+                db,
+                actor,
+                "code.override",
+                f"change:{change.reference}",
+                scope=scope.value,
+                reason=reason,
+                file=change.file_path,
+                rules=rules,
+            )
+            db.flush()
+            for row in (change, made):
+                db.refresh(row)
+                db.expunge(row)
+        return change, made
+
+    @staticmethod
+    def _except(
+        db: DbSession, change: CodeChange, findings: list[CodeFinding], reason: str, actor: str
+    ) -> None:
+        """Adds what was found to the exceptions of the repository: packages and addresses by their
+        name, everything else as a rule for this file, for a while."""
+        config = db.get(CodeGuardConfig, change.repo_id) or CodeGuardConfig(repo_id=change.repo_id)
+        names, hosts = list(config.allow_packages), list(config.allow_domains)
+        rules = list(config.suppressions)
+        for one in findings:
+            if one.rule_id in PACKAGE_RULES and one.item:
+                names.append(one.item)
+            elif one.rule_id in HOST_RULES and one.item:
+                hosts.append(one.item)
+            else:
+                rules.append(
+                    {
+                        "rule": one.rule_id,
+                        "path": change.file_path,
+                        "reason": reason,
+                        "expires_at": (now() + EXCEPTION_LASTS).isoformat(),
+                    }
+                )
+        config.allow_packages = list(dict.fromkeys(names))
+        config.allow_domains = list(dict.fromkeys(hosts))
+        config.suppressions = rules
+        config.updated_at, config.updated_by = now(), actor
+        db.add(config)
+
+    def overrides(self, change_id: str) -> list[Override]:
+        with DbSession(self._database) as db:
+            return list(db.exec(select(Override).where(Override.change_id == change_id)))
 
     def changes(
         self,

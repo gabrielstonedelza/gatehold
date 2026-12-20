@@ -13,6 +13,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
+from gatehold.codeguard.names import CodeDecision
 from gatehold.control import ApprovalDecision, Effect, RequestState, SwitchScope
 from gatehold.events import Asked, EventBatch
 from gatehold.policy.profile import Rule
@@ -20,13 +21,15 @@ from gatehold.store import audit
 from gatehold.store.grants import Grants
 from gatehold.store.inventory import Inventory, NotFoundError
 from gatehold.store.live import Live
-from gatehold.store.models import Agent, ApprovalRequest, McpServer, now
+from gatehold.store.models import Agent, ApprovalRequest, CodeChange, McpServer, now
 from gatehold.store.outbox import Outbox
 from gatehold.store.switches import KillSwitches
 from gatehold.store.writer import Writer
 
 RETRY_WINDOW = timedelta(minutes=10)
 DEFAULT_TIMEOUT_S = 120
+CODE_TIMEOUT_S = 3600
+"""The agent does not wait for a change to code, so a person may take longer."""
 
 
 class DecidedError(Exception):
@@ -147,6 +150,44 @@ class Approvals:
             self._changed()
         return created
 
+    # --- For Code Guard
+
+    def ask_about_code(
+        self, db: DbSession, change: CodeChange, *, agent: str, repo: str, reason: str, rule_id: str
+    ) -> tuple[ApprovalRequest, dict[str, str]]:
+        """Inside a change that is going on. ``announce`` both once that is done."""
+        assert change.agent_id and change.session_id and change.content_digest  # noqa: S101
+        request = ApprovalRequest(
+            agent_id=change.agent_id,
+            session_id=change.session_id,
+            code_change_id=change.id,
+            tool_name=change.file_path,
+            args_redacted=change.diff_redacted,
+            args_digest=change.content_digest,
+            reason=reason[:1000],
+            rule_id=rule_id,
+            timeout_s=CODE_TIMEOUT_S,
+        )
+        db.add(request)
+        db.flush()
+        data = {
+            "id": request.id,
+            "agent": agent,
+            "server": repo,
+            "tool": change.file_path,
+            "reason": request.reason,
+            "risk_summary": "",
+            "expires_at": (request.ts + timedelta(seconds=request.timeout_s)).isoformat(),
+        }
+        self._outbox.add_approval(db, data)
+        return _detached(db, request), data
+
+    def announce(self, request: ApprovalRequest, data: dict[str, str]) -> None:
+        with self._lock:
+            self._states[request.id] = RequestState.PENDING
+            self._deadlines[request.id] = request.ts + timedelta(seconds=request.timeout_s)
+        self._live.publish([("approval", {**data, "state": RequestState.PENDING.value})])
+
     def state(self, request_id: str) -> RequestState | None:
         """Cheap enough to ask many times a second. A request that ran out of time is expired."""
         self.expire_due()
@@ -208,6 +249,8 @@ class Approvals:
             request.for_session = decision is ApprovalDecision.APPROVE_SESSION
             request.decided_by, request.decided_at = actor, now()
             db.add(request)
+            if not approved:
+                _refused(db, request)
             audit.record(
                 db,
                 actor,
@@ -271,6 +314,7 @@ class Approvals:
                 if late is not None and late.state is RequestState.PENDING:
                     late.state, late.decided_at = RequestState.EXPIRED, moment
                     db.add(late)
+                    _refused(db, late)
                     expired.append(_detached(db, late))
         with self._lock:
             for request_id in due:
@@ -283,6 +327,14 @@ class Approvals:
             self._states[request.id] = request.state
             self._deadlines.pop(request.id, None)
         self._live.publish([("approval", {"id": request.id, "state": request.state.value})])
+
+
+def _refused(db: DbSession, request: ApprovalRequest) -> None:
+    """A change to code that waited for this will not happen."""
+    change = db.get(CodeChange, request.code_change_id) if request.code_change_id else None
+    if change is not None and change.decision is CodeDecision.WAITING:
+        change.decision = CodeDecision.BLOCKED
+        db.add(change)
 
 
 def _detached(db: DbSession, request: ApprovalRequest) -> ApprovalRequest:

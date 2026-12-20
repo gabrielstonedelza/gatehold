@@ -16,7 +16,7 @@ from pydantic import (
     field_validator,
 )
 
-from gatehold.api.auth import Admin, StepUp, Viewer, check_bearer
+from gatehold.api.auth import Admin, Analyst, StepUp, Viewer, check_bearer
 from gatehold.api.body import read_body
 from gatehold.api.ingest import refuse_enrolled, token_of
 from gatehold.codeguard.diff import DiffError
@@ -26,6 +26,7 @@ from gatehold.codeguard.names import (
     CodeMode,
     FindingSource,
     FindingStatus,
+    OverrideScope,
     Zone,
 )
 from gatehold.codeguard.report import (
@@ -40,9 +41,9 @@ from gatehold.codeguard.report import (
 from gatehold.codeguard.snapshots import Snapshots
 from gatehold.config import Settings
 from gatehold.events import Confidence, Severity
-from gatehold.store.code import Who
+from gatehold.store.code import NotStoppedError, StillWaitingError, Who
 from gatehold.store.inventory import NotFoundError
-from gatehold.store.models import CodeChange, CodeGuardConfig, Repo, now
+from gatehold.store.models import CodeChange, CodeGuardConfig, Repo, Role, now
 from gatehold.store.store import Store
 
 router = APIRouter(prefix="/code")
@@ -231,12 +232,32 @@ class FindingView(BaseModel):
     status: FindingStatus
 
 
+class OverrideIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scope: OverrideScope = OverrideScope.ONCE
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=1_000)]
+
+
+class OverrideView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    ts: datetime
+    scope: OverrideScope
+    reason: str
+    actor: str
+    rules: list[str]
+    used_at: datetime | None
+
+
 class ChangeDetail(ChangeView):
     hunk_hash: str
     diff_redacted: str
     """Empty once the retention time has passed."""
     task_prompt: str | None
     findings: list[FindingView]
+    overrides: list[OverrideView]
 
 
 class ModeChange(BaseModel):
@@ -386,4 +407,60 @@ def get_change(key: str, _: Viewer, store: Stored) -> ChangeDetail:
         diff_redacted=change.diff_redacted,
         task_prompt=task.prompt_redacted if task else None,
         findings=[FindingView.model_validate(finding) for finding in findings],
+        overrides=[OverrideView.model_validate(one) for one in store.code.overrides(change.id)],
     )
+
+
+@router.post("/changes/{key}/override", dependencies=[StepUp])
+async def override(key: str, given: OverrideIn, principal: Analyst, store: Stored) -> OverrideView:
+    """Lets a change that was blocked happen, when it is tried again. Exceptions that last are for
+    administrators."""
+    if given.scope is OverrideScope.ALWAYS and principal.role is not Role.ADMIN:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Only an administrator can make a lasting exception."
+        )
+    try:
+        _, made = await to_thread.run_sync(
+            lambda: store.code.override(key, given.scope, given.reason, actor=principal.actor)
+        )
+    except NotFoundError:
+        raise _missing("change") from None
+    except StillWaitingError:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "It waits for an approval. Decide it there."
+        ) from None
+    except NotStoppedError:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Nothing was blocked here.") from None
+    return OverrideView.model_validate(made)
+
+
+class PackageSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    package_checks: bool
+    """Whether npm, PyPI and osv.dev are asked about new packages. They learn the name."""
+    private_packages: list[Entry] = Field(default=[], max_length=1_000)
+    """Patterns such as @acme/*. Nobody is asked about those."""
+
+
+def _package_settings(store: Store) -> PackageSettings:
+    options = store.options
+    return PackageSettings(
+        package_checks=options.package_checks, private_packages=options.private_packages
+    )
+
+
+@router.get("/settings")
+def get_settings(_: Viewer, store: Stored) -> PackageSettings:
+    return _package_settings(store)
+
+
+@router.put("/settings", dependencies=[StepUp])
+async def set_settings(given: PackageSettings, principal: Admin, store: Stored) -> PackageSettings:
+    def apply() -> None:
+        store.options.set_packages(
+            checks=given.package_checks, private=given.private_packages, actor=principal.actor
+        )
+
+    await to_thread.run_sync(apply)
+    return _package_settings(store)

@@ -35,7 +35,8 @@ not be read reliably, or policies could not be checked.
 
 ## Claude Code says that a change was blocked
 
-Look up the reference, such as `CG-7KQ2M9XA`, under **Detections**. If you want the change, make it yourself.
+Look up the reference, such as `CG-7KQ2M9XA`, under **Approvals**. If it waits there, approve it and tell the agent to go
+on. If it is under **Blocked code**, you can [let it happen](code-guard.md#let-a-blocked-change-happen).
 If the message says that the server cannot be reached, start Gatehold. If it says that the hook program is
 missing, install Gatehold again, then run `gatehold install claude-code`. To go on without it, run
 `gatehold uninstall claude-code`.

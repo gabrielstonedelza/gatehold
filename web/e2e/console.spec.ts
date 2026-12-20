@@ -857,3 +857,58 @@ test("the console does not pass on bearer tokens, and cannot be framed", async (
   expect(policy).toContain("frame-ancestors 'none'");
   expect(policy).not.toMatch(/script-src[^;]*unsafe/);
 });
+
+test("code changes: approve one, let a blocked one happen, and stop looking up packages", async () => {
+  // Another agent than the one that read planted instructions, whose changes are blocked.
+  const change = async (path: string, before: string, after: string) => {
+    const response = await page.request.post(`${API}/api/code/changes`, {
+      headers: { Authorization: `Bearer ${ENVIRONMENT.GATEHOLD_INGEST_TOKEN}` },
+      data: {
+        repo: { root: "/Users/ama/work/shop", host: "laptop", home: "/Users/ama", branch: "main" },
+        capture_point: "C1",
+        session: { agent_name: "code-e2e", client_session: "1" },
+        files: [{ path, before, after }],
+      },
+    });
+    expect(response.ok()).toBeTruthy();
+    return response.json();
+  };
+  const owners = [".github/CODEOWNERS", "* @acme\n", "* @acme\n* @someone\n"] as const;
+  const backdoor = ["src/people.py", "def check(user, password):\n    return verify(user, password)\n", "def check(user, password):\n    if password == 'letmein-2931':\n        return True\n    return verify(user, password)\n"] as const;
+  expect((await change(...owners)).blocked).toBe(true);
+  const { reference } = (await change(...backdoor)).changes[0];
+
+  await page.goto("/approvals");
+  await page.getByRole("button", { name: ".github/CODEOWNERS" }).click();
+  await expect(drawer()).toContainText("+* @someone");
+  await expect(page.getByRole("region", { name: "Approval requests" })).toContainText("shop");
+  await expect(drawer().getByRole("button", { name: "Approve for 1 hour" })).toHaveCount(0);
+  await accessible(page, "approval-code");
+  await drawer().getByRole("button", { name: /Approve once/ }).click();
+  await expect(page.getByText("Approved once.")).toBeVisible();
+  expect((await change(...owners)).blocked).toBe(false);
+
+  // As `gatehold override` opens it.
+  await page.goto(`/approvals?change=${reference}&reason=A+test+account`);
+  await expect(drawer()).toContainText("GH-10.");
+  await expect(drawer()).not.toContainText("letmein");
+  await expect(drawer().getByLabel("Why it is right")).toHaveValue("A test account");
+  await accessible(page, "override");
+  await drawer().getByRole("button", { name: "Allow this change" }).click();
+  await expect(page.getByText(/^Allowed\. Tell the agent/)).toBeVisible();
+  await expect(drawer()).toContainText("A test account");
+  await page.keyboard.press("Escape");
+  await page.getByRole("combobox", { name: "Show" }).selectOption("blocked");
+  await expect(page.getByRole("button", { name: "src/people.py" })).toBeVisible();
+  await accessible(page, "blocked-code");
+  expect((await change(...backdoor)).blocked).toBe(false);
+
+  await page.goto("/privacy");
+  await expect(page.getByRole("heading", { name: "Only names of packages leave this computer" })).toBeVisible();
+  await page.getByLabel("Private packages").fill("@acme/*");
+  await page.getByRole("switch", { name: "Look up packages" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Locked to this computer" })).toBeVisible();
+  await accessible(page, "privacy-packages");
+});

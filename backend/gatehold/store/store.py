@@ -45,6 +45,7 @@ from gatehold.store.models import (
 )
 from gatehold.store.options import Options
 from gatehold.store.outbox import Outbox
+from gatehold.store.packages import Packages
 from gatehold.store.pins import Pins
 from gatehold.store.register import Register
 from gatehold.store.switches import KillSwitches
@@ -122,6 +123,27 @@ class Store:
         policies.caps = caps
         inventory.on_new_agent = profiles.ensure
         engine = Engine(probing_denials=settings.probing_denials)
+        approvals = Approvals(
+            database,
+            write,
+            inventory,
+            switches,
+            outbox,
+            live,
+            timeout_s=settings.approval_timeout_seconds,
+            changed=policies.invalidate,
+        )
+        code = Code(
+            database,
+            write,
+            inventory,
+            engine,
+            approvals,
+            switches,
+            Packages(database, write, options),
+            settings.data_dir / "code-guard.key",
+            policies.invalidate,
+        )
         store = cls(
             database=database,
             events=EventStore(settings.events_dir),
@@ -146,18 +168,9 @@ class Store:
             reports=Reports(database, write),
             caps=caps,
             pins=Pins(database, write, engine),
-            approvals=Approvals(
-                database,
-                write,
-                inventory,
-                switches,
-                outbox,
-                live,
-                timeout_s=settings.approval_timeout_seconds,
-                changed=policies.invalidate,
-            ),
+            approvals=approvals,
             cases=Cases(write),
-            code=Code(database, write, inventory, engine, policies.invalidate),
+            code=code,
             live=live,
             outbox=outbox,
             exporters=Exporters(database, write, outbox, vault, local_only=settings.local_only),

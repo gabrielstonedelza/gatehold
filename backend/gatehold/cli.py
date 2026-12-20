@@ -4,6 +4,7 @@ Commands import what they need themselves: ``gatehold wrap`` runs once per MCP s
 agent starts, and should not have to load the web server and databases.
 """
 
+import re
 import sys
 from enum import StrEnum
 from pathlib import Path
@@ -541,6 +542,11 @@ def install_claude_code(
         typer.echo(f"Added Gatehold's hooks to {file}.")
     for note in notes:
         typer.echo(note)
+    typer.echo(
+        "When an agent adds a package, the server asks npm or PyPI, and osv.dev, whether it exists "
+        "and is safe. They learn its name and version, and never your code. An administrator can "
+        "turn this off, or name private packages, under Privacy in the console."
+    )
     _try_hook()
 
 
@@ -598,6 +604,28 @@ def uninstall_claude_code(
     except (install.InstallError, OSError) as error:
         raise _fail(str(error)) from None
     typer.echo(f"Removed Gatehold's hooks from {file}." if found else f"None in {file}.")
+
+
+@app.command()
+def override(
+    reference: Annotated[str, typer.Argument(help="Such as CG-7KQ2M9XA.")],
+    reason: Annotated[str, typer.Option(help="Why this is right. Kept in the audit log.")] = "",
+) -> None:
+    """Open a blocked change in the console, where a person can let it happen."""
+    import os
+    import webbrowser
+    from urllib.parse import urlencode
+
+    reference = reference.strip().upper()
+    if not re.fullmatch(r"CG-[A-Z0-9]{4,12}", reference):
+        raise _fail("A reference looks like CG-7KQ2M9XA. It is in the message that blocked you.")
+    base = str(_load_settings().console_url).rstrip("/")
+    query = urlencode({"change": reference, **({"reason": reason} if reason else {})})
+    address = f"{base}/approvals?{query}"
+    typer.echo(f"Confirm it in the console: {address}")
+    # An agent can run this too. It gets the address, and opens nothing.
+    if sys.stdout.isatty() and not os.environ.get("CLAUDECODE"):
+        webbrowser.open(address)
 
 
 @uninstall_app.command("git")
