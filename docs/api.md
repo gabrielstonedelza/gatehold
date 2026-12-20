@@ -69,7 +69,7 @@ refused.
 
 ## Code
 
-In development: the hooks that report changes are not there yet, so these lists are empty.
+Filled by the hooks of [Code Guard](code-guard.md), which is in development.
 
 | Request | Purpose |
 |---|---|

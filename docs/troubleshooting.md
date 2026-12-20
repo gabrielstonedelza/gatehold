@@ -33,6 +33,13 @@ switch it back to only watching, and the change applies within seconds.
 If it names no policy, the reason is one of these: the server is blocked under **Inventory**, the message could
 not be read reliably, or policies could not be checked.
 
+## Claude Code says that a change was blocked
+
+Look up the reference, such as `CG-7KQ2M9XA`, under **Detections**. If you want the change, make it yourself.
+If the message says that the server cannot be reached, start Gatehold. If it says that the hook program is
+missing, install Gatehold again, then run `gatehold install claude-code`. To go on without it, run
+`gatehold uninstall claude-code`.
+
 ## Policies do not change
 
 If a policy file has a mistake, the last version that worked stays in force, and every page of the console says

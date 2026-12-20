@@ -28,6 +28,7 @@ dependencies = [
 
 [project.scripts]
 gatehold = "gatehold.cli:app"
+gatehold-hook = "gatehold.codeguard.hook:main"
 
 [dependency-groups]
 dev = [
@@ -61,6 +62,8 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "PTH", "ASYNC"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "RUF001"]
 "gatehold/engine/injection.py" = ["RUF001"]
+# Starts before every edit of an agent, and pathlib alone would make that slower.
+"gatehold/codeguard/hook.py" = ["PTH", "SIM105"]
 
 [tool.mypy]
 strict = true

@@ -484,3 +484,135 @@ def reset(
         store.close()
     typer.echo(f"Open this link within 24 hours to log in again as {user.email}:")
     typer.echo(f"{settings.console_origin}/invite#{code}")
+
+
+# --- Code Guard
+
+install_app = typer.Typer(
+    help="Check the code that agents write: set up the hooks.", no_args_is_help=True
+)
+uninstall_app = typer.Typer(help="Remove the hooks of Code Guard.", no_args_is_help=True)
+
+
+def _scope(project: bool, managed: bool) -> Any:
+    if project and managed:
+        raise _fail("Choose one of --user, --project and --managed.")
+    return "project" if project else "managed" if managed else "user"
+
+
+User = Annotated[bool, typer.Option("--user", help="In all your projects. The default.")]
+Project = Annotated[bool, typer.Option("--project", help="Only in this directory.")]
+Managed = Annotated[
+    bool,
+    typer.Option("--managed", help="For everyone on this computer. No project can switch it off."),
+]
+Everywhere = Annotated[bool, typer.Option("--global", help="In all your repositories.")]
+
+
+@install_app.command("claude-code")
+def install_claude_code(
+    user: User = False, project: Project = False, managed: Managed = False
+) -> None:
+    """Check every change that Claude Code makes, before it makes it."""
+    import tempfile
+
+    from gatehold.codeguard import install
+
+    scope = _scope(project, managed)
+    if user and scope != "user":
+        raise _fail("Choose one of --user, --project and --managed.")
+    try:
+        file = install.settings_file(scope, sys.platform, Path.cwd())
+        install.connect(_load_settings())
+        target = file
+        if scope == "managed":
+            # Only an administrator can write there, and this should not run as one.
+            target = Path(tempfile.mkdtemp(prefix="gatehold-")) / file.name
+            if file.exists():
+                target.write_bytes(file.read_bytes())
+        notes = install.install_claude_code(target, install.claude_version())
+    except (install.InstallError, OSError) as error:
+        raise _fail(str(error)) from None
+    if scope == "managed":
+        typer.echo("To finish, run this as an administrator:")
+        typer.echo(f"  sudo mkdir -p '{file.parent}'")
+        typer.echo(f"  sudo install -m 644 '{target}' '{file}'")
+    else:
+        typer.echo(f"Added Gatehold's hooks to {file}.")
+    for note in notes:
+        typer.echo(note)
+    _try_hook()
+
+
+def _try_hook() -> None:
+    from gatehold.codeguard.hook import try_connection
+
+    if problem := try_connection():
+        typer.echo(
+            f"The server does not answer: {problem}. Until it does, agents cannot change "
+            "sensitive files, and other changes are not checked."
+        )
+    else:
+        typer.echo("The server answers. Agents are checked from their next change on.")
+
+
+@install_app.command("git")
+def install_git(
+    everywhere: Everywhere = False,
+    trailer: Annotated[
+        bool,
+        typer.Option(help="Add a line with the agent's session to the message of its commits."),
+    ] = False,
+) -> None:
+    """Check what is committed and pushed, whoever or whatever wrote it."""
+    from gatehold.codeguard import install
+
+    try:
+        install.connect(_load_settings())
+        if everywhere:
+            notes = install.install_git_everywhere(trailer=trailer)
+        else:
+            notes = install.install_git(Path.cwd(), trailer=trailer)
+    except (install.InstallError, OSError) as error:
+        raise _fail(str(error)) from None
+    for note in notes:
+        typer.echo(note)
+    _try_hook()
+
+
+@uninstall_app.command("claude-code")
+def uninstall_claude_code(
+    user: User = False, project: Project = False, managed: Managed = False
+) -> None:
+    """Remove the hooks from Claude Code's settings."""
+    from gatehold.codeguard import install
+
+    scope = _scope(project, managed)
+    if user and scope != "user":
+        raise _fail("Choose one of --user, --project and --managed.")
+    try:
+        file = install.settings_file(scope, sys.platform, Path.cwd())
+        found = install.uninstall_claude_code(file)
+    except PermissionError:
+        raise _fail(f"Remove Gatehold's hooks from {file} as an administrator.") from None
+    except (install.InstallError, OSError) as error:
+        raise _fail(str(error)) from None
+    typer.echo(f"Removed Gatehold's hooks from {file}." if found else f"None in {file}.")
+
+
+@uninstall_app.command("git")
+def uninstall_git(everywhere: Everywhere = False) -> None:
+    """Remove the git hooks, and put back those that were there before."""
+    from gatehold.codeguard import install
+
+    try:
+        found = (
+            install.uninstall_git_everywhere() if everywhere else install.uninstall_git(Path.cwd())
+        )
+    except (install.InstallError, OSError) as error:
+        raise _fail(str(error)) from None
+    typer.echo("Removed Gatehold's git hooks." if found else "There are none.")
+
+
+app.add_typer(install_app, name="install")
+app.add_typer(uninstall_app, name="uninstall")

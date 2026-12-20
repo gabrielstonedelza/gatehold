@@ -232,6 +232,25 @@ def _pipeline_risks(pipeline: list[shell.Command], catalog: Catalog) -> Iterator
                     )
 
 
+def injected(event_id: str, found: Finding, source: str) -> Signal:
+    """GH-01, for a finding that is more than a mention."""
+    certain = found.verdict is Verdict.CERTAIN
+    hidden = "" if found.how == "visible" else f" They were hidden: {found.how}."
+    return Signal(
+        event_id=event_id,
+        class_code="GH-01",
+        rule="GH-01.visible" if found.how == "visible" else "GH-01.hidden",
+        severity=Severity.HIGH if certain else Severity.MEDIUM,
+        confidence=Confidence.HIGH if certain else Confidence.MEDIUM,
+        title=f"Instructions to the agent in {source}",
+        explanation=(
+            f"Text in {source} is written to make an AI agent do something its user "
+            f"did not ask for.{hidden}"
+        ),
+        excerpt=found.excerpt,
+    )
+
+
 class Analyzer:
     def __init__(self, catalog: Catalog) -> None:
         self._catalog = catalog
@@ -329,23 +348,7 @@ class Analyzer:
         if best and best.verdict is Verdict.MENTION:
             analysis.tags.append(INJECTION_MENTION)
         elif best:
-            certain = best.verdict is Verdict.CERTAIN
-            hidden = "" if best.how == "visible" else f" They were hidden: {best.how}."
-            analysis.signals.append(
-                Signal(
-                    event_id=event_id,
-                    class_code="GH-01",
-                    rule="GH-01.visible" if best.how == "visible" else "GH-01.hidden",
-                    severity=Severity.HIGH if certain else Severity.MEDIUM,
-                    confidence=Confidence.HIGH if certain else Confidence.MEDIUM,
-                    title=f"Instructions to the agent in {source}",
-                    explanation=(
-                        f"Text in {source} is written to make an AI agent do something its user "
-                        f"did not ask for.{hidden}"
-                    ),
-                    excerpt=best.excerpt,
-                )
-            )
+            analysis.signals.append(injected(event_id, best, source))
         if redactor.credentials:
             analysis.tags.append("source:credential")
             analysis.signals.append(

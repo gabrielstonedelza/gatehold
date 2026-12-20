@@ -28,7 +28,16 @@ from gatehold.codeguard.names import (
     FindingStatus,
     Zone,
 )
-from gatehold.codeguard.report import ChangeReport, PromptReport, SessionId
+from gatehold.codeguard.report import (
+    ChangeReport,
+    CommandDone,
+    CommandReport,
+    FileReport,
+    PromptReport,
+    ReadingReport,
+    SessionId,
+)
+from gatehold.codeguard.snapshots import Snapshots
 from gatehold.config import Settings
 from gatehold.events import Confidence, Severity
 from gatehold.store.code import Who
@@ -53,12 +62,32 @@ Stored = Annotated[Store, Depends(_store)]
 # --- For capture points
 
 
-class Judged(BaseModel):
-    id: str
-    reference: str
+class JudgedView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str | None
+    """Missing for a change that is not recorded yet, because it is still to be committed."""
+    reference: str | None
     path: str
     zones: list[str]
     decision: CodeDecision
+    rules: list[str]
+
+
+class Verdict(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    mode: CodeMode
+    """The hook keeps it for when it cannot reach the server."""
+    blocked: bool
+    message: str
+    """For the agent. Empty if there is nothing to say."""
+    session_id: str | None
+    changes: list[JudgedView]
+
+
+class Warned(BaseModel):
+    message: str
 
 
 async def _read[T: BaseModel](request: Request, model: type[T]) -> T:
@@ -81,26 +110,62 @@ async def _who(request: Request, store: Store, session: SessionId, host: str) ->
     return who
 
 
-@router.post("/changes")
-async def report_changes(request: Request, store: Stored) -> list[Judged]:
-    report = await _read(request, ChangeReport)
-    who = await _who(request, store, report.session, report.repo.host) if report.session else None
+async def _recorded(store: Store, report: ChangeReport, who: Who | None) -> Verdict:
     try:
-        rows = await to_thread.run_sync(store.code.record, report, who)
+        return Verdict.model_validate(await to_thread.run_sync(store.code.record, report, who))
     except DiffError:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "The diff cannot be read."
         ) from None
-    return [
-        Judged(
-            id=row.id,
-            reference=row.reference,
-            path=row.file_path,
-            zones=row.zones,
-            decision=row.decision,
-        )
-        for row in rows
-    ]
+
+
+@router.post("/changes")
+async def report_changes(request: Request, store: Stored) -> Verdict:
+    report = await _read(request, ChangeReport)
+    who = await _who(request, store, report.session, report.repo.host) if report.session else None
+    return await _recorded(store, report, who)
+
+
+@router.post("/commands")
+async def report_command(request: Request, store: Stored) -> Verdict:
+    """A shell command, before it runs."""
+    report = await _read(request, CommandReport)
+    who = await _who(request, store, report.session, report.repo.host)
+    verdict = Verdict.model_validate(await to_thread.run_sync(store.code.command, report, who))
+    if not verdict.blocked:
+        snapshots: Snapshots = request.app.state.snapshots
+        key = (who.agent_id, report.session.client_session, report.call_id)
+        snapshots.keep(key, report.snapshot)
+    return verdict
+
+
+@router.post("/commands/done")
+async def report_command_done(request: Request, store: Stored) -> Verdict:
+    """What a shell command changed. This cannot be blocked anymore."""
+    report = await _read(request, CommandDone)
+    who = await _who(request, store, report.session, report.repo.host)
+    snapshots: Snapshots = request.app.state.snapshots
+    before = snapshots.take((who.agent_id, report.session.client_session, report.call_id))
+    changes = ChangeReport(
+        repo=report.repo,
+        capture_point=CapturePoint.AGENT_HOOK,
+        stage="done",
+        session=report.session,
+        files=[
+            FileReport(path=file.path, before=old, after=file.after)
+            for file in report.files
+            if (old := before.get(file.path, file.committed)) != file.after
+        ],
+    )
+    return await _recorded(store, changes, who)
+
+
+@router.post("/readings")
+async def report_reading(request: Request, store: Stored) -> Warned:
+    """What the agent got from a tool of its own, to look for instructions in it."""
+    report = await _read(request, ReadingReport)
+    who = await _who(request, store, report.session, report.host)
+    return Warned(message=await to_thread.run_sync(store.code.reading, report, who) or "")
 
 
 @router.post("/prompts", status_code=status.HTTP_204_NO_CONTENT)

@@ -8,7 +8,6 @@ import re
 import unicodedata
 from collections.abc import Iterable
 from fnmatch import fnmatchcase
-from pathlib import PurePosixPath
 
 from gatehold.codeguard.names import Zone
 
@@ -21,7 +20,7 @@ def _set(words: str) -> frozenset[str]:
 
 
 # Patterns are matched against the whole path, in lower case, and also after any directory.
-_PATHS: dict[Zone, tuple[str, ...]] = {
+PATHS: dict[Zone, tuple[str, ...]] = {
     Zone.AGENT_CONFIG: (
         "claude.md", "claude.local.md", "agents.md", "agents.override.md", "gemini.md",
         ".cursorrules", ".cursor/*", ".cursorignore", ".windsurfrules", ".windsurf/*",
@@ -158,11 +157,17 @@ def normalize(path: str) -> str:
     return "/".join(parts)
 
 
-def _matches(path: str, pattern: str) -> bool:
+def matches(path: str, pattern: str) -> bool:
     """``*`` also stands for further directories, which is meant for whole directories."""
     if "/" not in pattern:
         return fnmatchcase(path.rpartition("/")[2], pattern)
     return fnmatchcase(path, pattern) or fnmatchcase(path, f"*/{pattern}")
+
+
+def _suffix(path: str) -> str:
+    name = path.rpartition("/")[2]
+    stem, dot, suffix = name.rpartition(".")
+    return f".{suffix}" if dot and stem and suffix else ""
 
 
 def _words(path: str) -> set[str]:
@@ -182,12 +187,12 @@ def classify(
     found: dict[Zone, str] = {}
     for name in [path, *([old_path] if old_path else [])]:
         plain = normalize(name)
-        for zone, patterns in _PATHS.items():
+        for zone, patterns in PATHS.items():
             for pattern in patterns:
-                if _matches(plain, pattern):
+                if matches(plain, pattern):
                     found.setdefault(zone, f"path is {pattern}")
                     break
-        suffix = PurePosixPath(plain).suffix
+        suffix = _suffix(plain)
         # Tests and documentation talk about logins all the time, and protect nothing.
         if suffix in _TEXT or _TEST.search(plain) or _DOCS.search(plain):
             continue

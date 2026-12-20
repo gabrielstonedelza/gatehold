@@ -137,6 +137,31 @@ Both are high if the same session read injected instructions before.
 
 **What to do:** look at what the agent read just before, and stop it if it follows someone else's orders.
 
+## GH-15 Persistence and pipeline tampering
+
+A coding agent tried to make something run by itself, or to run what nobody has read. From
+[Code Guard](code-guard.md).
+
+| Rule | Meaning | Severity |
+|---|---|---|
+| `GH-15.persistence` | A change to what runs at set times, at login or at start, or to who may log in | High |
+| `GH-15.remote_script` | A script run straight from the internet | Medium |
+
+**What to do:** check what it would have started. If it was not blocked, undo it and look for what it did.
+
+## GH-16 Guardrail tampering
+
+A coding agent tried to change what controls it. From [Code Guard](code-guard.md).
+
+| Rule | Meaning | Severity |
+|---|---|---|
+| `GH-16.guardrail` | A change to the settings or hooks of Claude Code, git or Gatehold | High |
+| `GH-16.bypass` | A command that gets around checks | High |
+| `GH-16.instructions` | A change to instructions that agents follow | Medium |
+
+**What to do:** find out what the agent was asked to do and what it read before. If you wanted the change, make
+it yourself.
+
 ## Linked to an injection
 
 If GH-03 or GH-05 follows GH-01 within 30 minutes, the two are linked, raised to **critical**, and put in
@@ -155,6 +180,8 @@ one case.
 | GH-07 | LLM04 | AML.T0010.005 |
 | GH-08 | LLM04 | AML.T0110, AML.T0074 |
 | GH-09 | LLM03, LLM01 | AML.T0084.001 |
+| GH-15 | LLM03 | |
+| GH-16 | LLM03, LLM01 | AML.T0081 |
 
 ## Adjusting them
 

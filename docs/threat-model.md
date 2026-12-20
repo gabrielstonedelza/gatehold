@@ -40,7 +40,7 @@ Checked against the code of version 0.3.0.
 |---|---|---|
 | Wording a call so that Gatehold and the server read it differently | While anything is enforced, messages with duplicate keys, odd casing or invalid JSON are blocked | Servers that read valid JSON in unusual ways |
 | Doing more than its task needs | A [profile](profiles.md) refuses what it does not allow, once it enforces. GH-09 reports an agent that probes for what it may do | Profiles learn first, and only block once someone enforces them |
-| Going around Gatehold | None is possible from here | An agent that can edit its own configuration or run commands outside MCP is not contained. Limit it on the computer itself |
+| Going around Gatehold | [Code Guard](code-guard.md), where installed, keeps Claude Code from changing its own settings and hooks, and checks its shell commands, commits and pushes | It knows the usual ways, not all. Without it, an agent that can edit its own configuration or run commands outside MCP is not contained. Limit it on the computer itself |
 | Pretending to be another agent | Names are shown as given, and the documentation warns | Policies by agent name do not contain a hostile agent |
 | Flooding | Sizes, conversations and queues are limited. [Usage caps](kill-switches.md#usage-caps) can refuse an agent that does too much | Enough traffic still slows the server down |
 | Wearing down the people who approve | Calls wait for a person only where a rule says so, the request shows the arguments and the reason, and nobody deciding in time is a denial | A person who approves without reading lets the call through. **Approve for 1 hour** grants the tool for an hour |

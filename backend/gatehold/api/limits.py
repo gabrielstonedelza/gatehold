@@ -6,7 +6,13 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 MAX_BODY_BYTES = 1_000_000
-LARGER = {"/api/ingest": 32_000_000, "/api/code/changes": 32_000_000}
+LARGER = {
+    "/api/ingest": 32_000_000,
+    "/api/code/changes": 32_000_000,
+    "/api/code/commands": 32_000_000,
+    "/api/code/commands/done": 32_000_000,
+    "/api/code/readings": 32_000_000,
+}
 
 
 class ApiLimits:

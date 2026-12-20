@@ -4,8 +4,15 @@ What changed in each version, and what to do about it. To upgrade, follow [Upgra
 
 ## 0.4.0 (in development)
 
-**Code Guard: the code that agents write.** Only the groundwork so far. Nothing reports code yet, and
-nothing is blocked.
+**Code Guard: the code that agents write.** It does nothing until you run `gatehold install claude-code` or
+`gatehold install git`. See [Code Guard](code-guard.md).
+
+- Claude Code asks Gatehold before each change and shell command. Agents cannot change what controls them, get
+  around git hooks, or make something run by itself: `GH-15` and `GH-16`. The agent is told why.
+- Git hooks check commits and pushes, and work along with Husky, lefthook, the pre-commit framework and your
+  own hooks.
+- Instructions hidden in what Claude Code reads raise `GH-01`, and the agent is warned.
+- Without the server, strict mode refuses changes to sensitive files.
 
 - The server can record changes to code: what changed, in which repository, by which agent, and for which
   task. It keeps redacted lines and never whole files, and deletes them after `retention_days`. That there

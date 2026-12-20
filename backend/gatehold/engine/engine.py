@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlmodel import Session as DbSession
 from sqlmodel import col, func, select
 
+from gatehold.codeguard.names import CodeDecision
 from gatehold.control import CapAction, CapScope, QuarantineAction
 from gatehold.engine import analyze
 from gatehold.engine.injection import Verdict, scan_definition, skeleton
@@ -33,6 +34,7 @@ from gatehold.events import (
     EventBatch,
     SessionInfo,
     Severity,
+    Signal,
 )
 from gatehold.store.caps import describe
 from gatehold.store.inventory import ToolChange
@@ -42,6 +44,8 @@ from gatehold.store.models import (
     AgentRegister,
     Case,
     CaseStatus,
+    CodeChange,
+    CodeFinding,
     Detection,
     DetectionStatus,
     McpServer,
@@ -183,6 +187,8 @@ class _Finding:
     lasting: bool = False
     """About a state, and so reported once and not daily."""
     tool_approval_id: str | None = None
+    code_finding_id: str | None = None
+    code_session_id: str | None = None
 
 
 def _since(reported: datetime | None, now: datetime, window: timedelta) -> bool:
@@ -663,6 +669,71 @@ class Engine:
             None,
         )
 
+    def report_code(
+        self,
+        db: DbSession,
+        change: CodeChange,
+        finding: CodeFinding,
+        *,
+        title: str,
+        agent: str,
+        repo: str,
+    ) -> Detection | None:
+        """Something that Code Guard objects to in a change or a shell command."""
+        blocked = change.decision is CodeDecision.BLOCKED
+        end = "Gatehold blocked it." if blocked else "It was not blocked."
+        return self._save(
+            db,
+            _Finding(
+                class_code=finding.class_code,
+                rule=finding.rule_id,
+                severity=finding.severity,
+                confidence=finding.confidence,
+                title=title + (" (blocked)" if blocked else ""),
+                explanation=f"{agent} in {repo}: {finding.explanation}. {end} "
+                f"Reference {change.reference}.",
+                ts=change.ts,
+                subject=f"{change.repo_id}\0{change.file_path}\0{blocked}",
+                excerpt=change.diff_redacted[:400],
+                agent_id=change.agent_id,
+                code_finding_id=finding.id,
+                code_session_id=change.session_id,
+            ),
+            None,
+        )
+
+    def report_reading(
+        self, db: DbSession, signal: Signal, *, agent_id: str, session_id: str, source: str
+    ) -> Detection | None:
+        """Instructions in what an agent read with a tool of its own, which no proxy sees. A call
+        that went through ``gatehold wrap`` as well is reported once."""
+        moment = datetime.now(UTC)
+        same = db.exec(
+            select(Detection)
+            .where(Detection.class_code == signal.class_code, Detection.agent_id == agent_id)
+            .where(Detection.excerpt == signal.excerpt)
+            .where(Detection.updated_at >= moment - timedelta(minutes=2))
+        ).first()
+        if same is not None:
+            return same
+        return self._save(
+            db,
+            _Finding(
+                class_code=signal.class_code,
+                rule=signal.rule,
+                severity=signal.severity,
+                confidence=signal.confidence,
+                title=signal.title,
+                explanation=signal.explanation,
+                ts=moment,
+                subject=source,
+                excerpt=signal.excerpt,
+                agent_id=agent_id,
+                code_session_id=session_id,
+            ),
+            None,
+        )
+
     def _check_tool_approval(self, db: DbSession, event: Event) -> Iterator[_Finding]:
         server = db.get(McpServer, event.server_id)
         if server is None:
@@ -914,6 +985,8 @@ class Engine:
                 session_id=finding.session_id,
                 tool_name=finding.tool_name,
                 tool_approval_id=finding.tool_approval_id,
+                code_finding_id=finding.code_finding_id,
+                code_session_id=finding.code_session_id,
             )
             log.warning(
                 "detection",

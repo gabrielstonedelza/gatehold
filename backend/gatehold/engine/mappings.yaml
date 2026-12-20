@@ -77,6 +77,23 @@ classes:
       Look at what the agent read before it started trying. If it was steered by content from
       outside, stop the session and remove or avoid that source.
 
+  # Code Guard (addendum 02). Checked on 2026-12-20 in atlas-data's ATLAS.yaml: AML.T0081 is
+  # "Modify AI Agent Configuration".
+  GH-15:
+    name: Persistence and pipeline tampering
+    owasp: ["LLM03:2026"] # Excessive Agency
+    atlas: []
+    action: >-
+      Check what the change or command would have started, and when. If it went through, undo it
+      and look for what it already did.
+  GH-16:
+    name: Guardrail tampering
+    owasp: ["LLM03:2026", "LLM01:2026"] # Excessive Agency, Prompt Injection
+    atlas: [AML.T0081] # Modify AI Agent Configuration
+    action: >-
+      Find out why the agent tried this: what it was asked to do, and what it read before. Agents
+      follow these files in later sessions, so read the change before you accept it.
+
 # The risks of the OWASP list that detection classes map to, for the OWASP report (A13). Checked
 # with the classes above on 2026-12-12.
 owasp_llm:

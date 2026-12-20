@@ -37,6 +37,7 @@ Nobody can take it off from the console.
 | What | How long |
 |---|---|
 | Calls and answers of your agents, without the secrets that Gatehold recognizes | 30 days. Change it with `GATEHOLD_RETENTION_DAYS` |
+| With [Code Guard](code-guard.md): the lines that agents and commits change, and what you ask Claude Code, without the secrets that Gatehold recognizes. Never whole files | 30 days, like calls. That there was a change, and by whom, until you delete the data |
 | Names of agents, servers and tools, and the name or network address of the computer that an agent runs on | Until you delete the data |
 | Detections, with the text that gave rise to them, cases and notes | Until you delete the data |
 | Accounts: email address, role, a password hash, the public part of passkeys, the encrypted key of an authenticator app, and hashes of recovery codes and API tokens | Until you delete the data |

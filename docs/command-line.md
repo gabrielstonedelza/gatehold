@@ -12,6 +12,18 @@ gatehold wrap --name files npx -y @modelcontextprotocol/server-filesystem ~/code
 
 `--name` sets the name in the console. Otherwise it is guessed from the command.
 
+## gatehold install
+
+Sets up the hooks of [Code Guard](code-guard.md). `gatehold uninstall` removes them in the same way.
+
+```bash
+gatehold install claude-code
+gatehold install git
+```
+
+For Claude Code, choose `--user` (the default), `--project` or `--managed`. For git, `--global` covers all your
+repositories, and `--trailer` adds the agent's session to the messages of its commits.
+
 ## gatehold status
 
 Says whether the server works, and ends with an error if not. `--url` checks another one.

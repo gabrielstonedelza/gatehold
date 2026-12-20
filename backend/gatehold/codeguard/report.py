@@ -1,7 +1,7 @@
 """What a capture point tells the server about a change. Whole files come along so that the change
 can be read in context. They stay in memory: only redacted hunks are stored."""
 
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -27,6 +27,9 @@ class RepoInfo(_Given):
     host: Name
     home: Path | None = None
     """The person's home directory, so that paths in it can be kept without their name."""
+    checkout_of: Path | None = None
+    """For a further checkout (``git worktree``): where the first one is. They are one repository,
+    with one mode."""
     name: Name | None = None
     remote_url: Annotated[str, StringConstraints(max_length=2_000)] | None = None
     branch: Annotated[str, StringConstraints(max_length=500)] | None = None
@@ -86,6 +89,9 @@ class FileReport(_Given):
 class ChangeReport(_Given):
     repo: RepoInfo
     capture_point: CapturePoint
+    stage: Literal["proposed", "check", "done"] = "proposed"
+    """``proposed``: it can still be blocked. ``check``: the same, but only what is blocked is
+    recorded, because the rest is reported again once it happened. ``done``: it happened."""
     session: SessionId | None = None
     """Missing if no agent is known to have made the change."""
     files: list[FileReport] = Field(default=[], max_length=MAX_FILES)
@@ -103,6 +109,45 @@ class ChangeReport(_Given):
             for file, before, after in found
             if file.hunks or file.binary or file.mode or file.kind != "modified"
         ]
+
+
+class CommandReport(_Given):
+    """A shell command that an agent is about to run."""
+
+    repo: RepoInfo
+    session: SessionId
+    call_id: Name
+    cwd: Path
+    command: Annotated[str, StringConstraints(min_length=1, max_length=1_000_000)]
+    snapshot: dict[Path, Content] = Field(default={}, max_length=MAX_FILES)
+    """Files that differ from the last commit, as they are now. They stay in memory until the
+    command is done, to tell what it changed."""
+
+
+class AfterFile(_Given):
+    path: Path
+    """As in the snapshot."""
+    committed: Content | None = None
+    """In the last commit before the command. Missing if it was not in it."""
+    after: Content | None = None
+
+
+class CommandDone(_Given):
+    repo: RepoInfo
+    session: SessionId
+    call_id: Name
+    files: list[AfterFile] = Field(max_length=MAX_FILES)
+
+
+class ReadingReport(_Given):
+    """What an agent got to read through one of its own tools."""
+
+    host: Name
+    session: SessionId
+    tool: Name
+    source: Annotated[str, StringConstraints(max_length=4_096)] = ""
+    """The file, address or command."""
+    text: Annotated[str, StringConstraints(max_length=2_000_000)]
 
 
 class PromptReport(_Given):

@@ -166,7 +166,7 @@ class Run:
             pins=Pins(database, write, self.engine),
             approvals=Approvals(database, write, inventory, switches, outbox, live),
             cases=Cases(write),
-            code=Code(database, write, inventory),
+            code=Code(database, write, inventory, self.engine),
             live=live,
             outbox=outbox,
             exporters=Exporters(database, write, outbox, vault, local_only=True),

@@ -41,6 +41,7 @@ from gatehold.api import (
 from gatehold.api.auth import SetupToken
 from gatehold.api.limits import ApiLimits
 from gatehold.api.passkeys import Passkeys
+from gatehold.codeguard.snapshots import Snapshots
 from gatehold.config import Settings
 from gatehold.engine.analyze import Analyzer
 from gatehold.engine.catalog import Catalog
@@ -93,6 +94,7 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.recorder = recorder
         app.state.passkeys = Passkeys(store.accounts, settings.console_origin)
         app.state.ingest_token = settings.load_ingest_token()
+        app.state.snapshots = Snapshots()
         app.state.admin_token = settings.load_admin_token()
         app.state.setup_token = SetupToken()
         if not store.accounts.exist():

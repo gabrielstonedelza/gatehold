@@ -9,6 +9,7 @@ from sqlmodel import Session as DbSession
 from sqlmodel import select
 
 from gatehold.codeguard.report import RepoInfo
+from gatehold.codeguard.snapshots import Snapshots
 from gatehold.store.code import keywords, located, remote
 from gatehold.store.models import ApprovalRequest, AuditLog, CodeChange, Role, now
 from gatehold.store.store import Store
@@ -40,7 +41,7 @@ def report(hook: TestClient, *files: dict[str, Any], **other: Any) -> list[dict[
     body = {"repo": REPO, "capture_point": "C1", "session": SESSION, "files": files, **other}
     answer = hook.post("/api/code/changes", json=body)
     assert answer.status_code == 200, answer.text
-    found: list[dict[str, Any]] = answer.json()
+    found: list[dict[str, Any]] = answer.json()["changes"]
     return found
 
 
@@ -284,3 +285,49 @@ def test_keywords() -> None:
     assert keywords("Please fix the date formatting in utils/dates.py and the CI") == [
         "fix", "date", "formatting", "utils", "dates.py",
     ]  # fmt: skip
+
+
+def test_a_blocked_command_is_a_detection(client: TestClient, hook: TestClient) -> None:
+    body = {
+        "repo": REPO, "session": SESSION, "call_id": "1", "cwd": ROOT,
+        "command": "TOKEN=ghp_" + "a1B2" * 9 + " git push --no-verify",
+    }  # fmt: skip
+    verdict = hook.post("/api/code/commands", json=body).json()
+    (change,) = verdict["changes"]
+    assert verdict["blocked"] and change["reference"] in verdict["message"]
+    (found,) = client.get("/api/detections").json()
+    assert (found["rule"], found["class_code"]) == ("GH-16.bypass", "GH-16")
+    detail = client.get(f"/api/detections/{found['id']}")
+    assert detail.status_code == 200
+    assert change["reference"] in detail.json()["explanation"]
+    kept = client.get(f"/api/code/changes/{change['reference']}").json()
+    assert kept["kind"] == "command" and kept["findings"][0]["cwe_ids"] == ["CWE-693"]
+    assert "ghp_a1B2" not in detail.text + str(kept) + str(verdict)
+    # An ordinary one leaves no trace.
+    verdict = hook.post("/api/code/commands", json={**body, "command": "make"}).json()
+    assert not verdict["blocked"] and verdict["changes"] == []
+    assert len(client.get("/api/code/changes").json()) == 1
+
+
+def test_what_a_command_did_is_compared_with_the_snapshot(hook: TestClient) -> None:
+    body = {"repo": REPO, "session": SESSION, "call_id": "2"}
+    before = {"cwd": ROOT, "command": "make", "snapshot": {"a.py": "1\n", "same.py": "x\n"}}
+    assert hook.post("/api/code/commands", json=body | before).status_code == 200
+    after = [
+        {"path": "a.py", "committed": "0\n", "after": "1\n2\n"},
+        {"path": "same.py", "committed": "y\n", "after": "x\n"},
+        {"path": "b.py", "committed": "0\n", "after": "3\n"},
+    ]
+    verdict = hook.post("/api/code/commands/done", json={**body, "files": after}).json()
+    assert [one["path"] for one in verdict["changes"]] == ["a.py", "b.py"]
+
+
+def test_snapshots_have_a_limit() -> None:
+    snapshots = Snapshots(most=10)
+    snapshots.keep(("a", "s", "1"), {"x": "12345"})
+    snapshots.keep(("a", "s", "2"), {"x": "123456"})
+    snapshots.keep(("a", "s", "3"), {"x": "1" * 11})
+    assert snapshots.take(("a", "s", "1")) == {}
+    assert snapshots.take(("a", "s", "2")) == {"x": "123456"}
+    assert snapshots.take(("a", "s", "2")) == {}
+    assert snapshots.take(("a", "s", "3")) == {}

@@ -50,6 +50,7 @@ nav:
       - Kill switches and caps: kill-switches.md
       - Server pins: pins.md
       - Detections: detections.md
+      - Code Guard: code-guard.md
       - People and access: people.md
   - AI-assisted security:
       - AI analyst: analyst.md

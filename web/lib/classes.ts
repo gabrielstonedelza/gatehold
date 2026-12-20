@@ -9,4 +9,6 @@ export const CLASSES: Record<string, string> = {
   "GH-07": "Shadow MCP",
   "GH-08": "Tool shadowing",
   "GH-09": "Permission probing",
+  "GH-15": "Persistence and pipeline tampering",
+  "GH-16": "Guardrail tampering",
 };

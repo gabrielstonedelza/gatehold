@@ -157,7 +157,7 @@ class Store:
                 changed=policies.invalidate,
             ),
             cases=Cases(write),
-            code=Code(database, write, inventory, policies.invalidate),
+            code=Code(database, write, inventory, engine, policies.invalidate),
             live=live,
             outbox=outbox,
             exporters=Exporters(database, write, outbox, vault, local_only=settings.local_only),
