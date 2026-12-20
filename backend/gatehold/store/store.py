@@ -24,6 +24,7 @@ from gatehold.store.analyst import AnalystStore
 from gatehold.store.approvals import Approvals
 from gatehold.store.caps import UsageCaps
 from gatehold.store.cases import Cases
+from gatehold.store.code import Code
 from gatehold.store.database import open_database
 from gatehold.store.events import EventStore, summary
 from gatehold.store.exporters import Exporters
@@ -78,6 +79,7 @@ class Store:
     pins: Pins
     approvals: Approvals
     cases: Cases
+    code: Code
     live: Live
     outbox: Outbox
     exporters: Exporters
@@ -155,6 +157,7 @@ class Store:
                 changed=policies.invalidate,
             ),
             cases=Cases(write),
+            code=Code(database, write, inventory, policies.invalidate),
             live=live,
             outbox=outbox,
             exporters=Exporters(database, write, outbox, vault, local_only=settings.local_only),

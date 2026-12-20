@@ -67,6 +67,18 @@ refused.
 | `PATCH /api/detections/{id}` | `{"status": "resolved"}`, or `false_positive` or `open` |
 | `GET /api/detections/rules` | How often each rule was marked as a false positive here |
 
+## Code
+
+In development: the hooks that report changes are not there yet, so these lists are empty.
+
+| Request | Purpose |
+|---|---|
+| `GET /api/code/changes?zone=auth` | Changes to code. Also filters by `repo_id`, `agent_id`, `session_id`, `commit_sha`, `capture_point`, `decision`, `since` and `until` |
+| `GET /api/code/changes/{id}` | One change with its redacted diff, task and findings. Also takes a reference such as `CG-7KQ2M9XA` |
+| `GET /api/code/repos`, `GET /api/code/repos/{id}` | Repositories |
+| `PATCH /api/code/repos/{id}` | `{"mode": "balanced"}`, or `strict` or `monitor`. Administrators, with step-up |
+| `GET /api/code/repos/{id}/config`, `PUT /api/code/repos/{id}/config` | `allow_domains`, `allow_packages` and `suppressions`, each with a reason and an expiry. Changes need step-up |
+
 ## Cases
 
 | Request | Purpose |

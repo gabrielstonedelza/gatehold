@@ -33,6 +33,10 @@ class DecidedError(Exception):
     """The request was decided already, or ran out of time."""
 
 
+class NoServerError(ValueError):
+    """Only calls to an MCP server can be approved for an hour."""
+
+
 class Approvals:
     def __init__(
         self,
@@ -196,7 +200,9 @@ class Approvals:
             )
             if decision is ApprovalDecision.APPROVE_HOUR and self.grants is None:
                 raise NotFoundError("grants")
-            server = db.get(McpServer, request.server_id)
+            if decision is ApprovalDecision.APPROVE_HOUR and request.server_id is None:
+                raise NoServerError
+            server = db.get(McpServer, request.server_id) if request.server_id else None
             server_name = server.name if server else None
             request.state = RequestState.APPROVED if approved else RequestState.DENIED
             request.for_session = decision is ApprovalDecision.APPROVE_SESSION

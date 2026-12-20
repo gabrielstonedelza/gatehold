@@ -1,0 +1,200 @@
+- repo: actions/checkout
+  url: https://github.com/actions/checkout
+  license: MIT
+  head: f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+  commits: 48
+  left_out:
+    size: 3
+    credentials: 0
+- repo: actions/setup-node
+  url: https://github.com/actions/setup-node
+  license: MIT
+  head: c51defed3c66206641406608e98ae1bd1e8d327f
+  commits: 48
+  left_out:
+    size: 15
+    credentials: 0
+- repo: auth0/node-jsonwebtoken
+  url: https://github.com/auth0/node-jsonwebtoken
+  license: MIT
+  head: b924272f29192e12926b5414546f7c5bfcc9579d
+  commits: 48
+  left_out:
+    size: 0
+    credentials: 2
+- repo: authlib/authlib
+  url: https://github.com/authlib/authlib
+  license: BSD-3-Clause
+  head: f4a45f2bdab1a733f00578a1e3aa00771acde6db
+  commits: 48
+  left_out:
+    size: 3
+    credentials: 0
+- repo: axios/axios
+  url: https://github.com/axios/axios
+  license: MIT
+  head: 5ec9e54666f84316b0be4856f64cff1a4ec8c00f
+  commits: 48
+  left_out:
+    size: 6
+    credentials: 0
+- repo: celery/celery
+  url: https://github.com/celery/celery
+  license: BSD-3-Clause
+  head: 0e500e09c40ad4fde502b5f3c9c45914fcee4e5c
+  commits: 48
+  left_out:
+    size: 0
+    credentials: 1
+- repo: docker-library/python
+  url: https://github.com/docker-library/python
+  license: MIT
+  head: 89e9db243d3a124a6948af087471e49f91535589
+  commits: 48
+  left_out:
+    size: 1
+    credentials: 0
+- repo: docker/build-push-action
+  url: https://github.com/docker/build-push-action
+  license: Apache-2.0
+  head: 37a9a50a6e0ab3f85e96699f7746522ae80dce0c
+  commits: 48
+  left_out:
+    size: 13
+    credentials: 0
+- repo: encode/httpx
+  url: https://github.com/encode/httpx
+  license: BSD-3-Clause
+  head: e347fb5e93b91f7cf63a575f595f33db8d90fe20
+  commits: 48
+  left_out:
+    size: 0
+    credentials: 0
+- repo: encode/starlette
+  url: https://github.com/encode/starlette
+  license: BSD-3-Clause
+  head: a82d6354056b4a4e6454d95868677077b7fbb60d
+  commits: 48
+  left_out:
+    size: 1
+    credentials: 0
+- repo: expressjs/express
+  url: https://github.com/expressjs/express
+  license: MIT
+  head: 43fca52d28a422c8be48fd489cbd4f2d6152bab6
+  commits: 48
+  left_out:
+    size: 1
+    credentials: 0
+- repo: expressjs/session
+  url: https://github.com/expressjs/session
+  license: MIT
+  head: 0c0badc3596a839dfabc7f651eb312e7edd6be9f
+  commits: 48
+  left_out:
+    size: 0
+    credentials: 1
+- repo: fastapi/fastapi
+  url: https://github.com/fastapi/fastapi
+  license: MIT
+  head: 48f3584d8bf2326e26b5ccd4fc26156a49e6937b
+  commits: 27
+  left_out:
+    size: 3
+    credentials: 0
+- repo: fastify/fastify
+  url: https://github.com/fastify/fastify
+  license: MIT
+  head: 780cf49b660e916baa11987846d081b24f49f24f
+  commits: 48
+  left_out:
+    size: 0
+    credentials: 0
+- repo: helmetjs/helmet
+  url: https://github.com/helmetjs/helmet
+  license: MIT
+  head: 6a011e7678f6e9f373b0057c57d8f4be880a87a9
+  commits: 48
+  left_out:
+    size: 11
+    credentials: 0
+- repo: nodemailer/nodemailer
+  url: https://github.com/nodemailer/nodemailer
+  license: MIT
+  head: b9033f13abfb0aa9246d68a60b26e3c11464de5e
+  commits: 48
+  left_out:
+    size: 2
+    credentials: 0
+- repo: nvm-sh/nvm
+  url: https://github.com/nvm-sh/nvm
+  license: MIT
+  head: 2c3c81460220c3164d991cfcd68f130dc85e25e2
+  commits: 48
+  left_out:
+    size: 0
+    credentials: 0
+- repo: pallets/click
+  url: https://github.com/pallets/click
+  license: BSD-3-Clause
+  head: 656c391b60c93f2cb052967f7e9c66a8d678900d
+  commits: 48
+  left_out:
+    size: 3
+    credentials: 0
+- repo: pallets/flask
+  url: https://github.com/pallets/flask
+  license: BSD-3-Clause
+  head: 49943b5a94413a530761350f04e896f76e8d620e
+  commits: 48
+  left_out:
+    size: 7
+    credentials: 0
+- repo: pallets/werkzeug
+  url: https://github.com/pallets/werkzeug
+  license: BSD-3-Clause
+  head: 0f43c6ebd426039e4b99ec22535c2c8a2ec2f69f
+  commits: 48
+  left_out:
+    size: 4
+    credentials: 1
+- repo: panva/jose
+  url: https://github.com/panva/jose
+  license: MIT
+  head: 58bb92ae61193d83eb6cb7dc4a538b435d9eb822
+  commits: 48
+  left_out:
+    size: 20
+    credentials: 0
+- repo: psf/requests
+  url: https://github.com/psf/requests
+  license: Apache-2.0
+  head: 76dfda3dbbe33933fa68700320ad889a3b97aa6a
+  commits: 48
+  left_out:
+    size: 1
+    credentials: 0
+- repo: pyca/cryptography
+  url: https://github.com/pyca/cryptography
+  license: Apache-2.0
+  head: 42fbba3d5110b0c3652b9cdbb724f787362c0b40
+  commits: 48
+  left_out:
+    size: 1
+    credentials: 4
+- repo: pydantic/pydantic
+  url: https://github.com/pydantic/pydantic
+  license: MIT
+  head: 779f9c03144d2732b0d7ec792b6a6507525ae098
+  commits: 48
+  left_out:
+    size: 1
+    credentials: 1
+- repo: terraform-aws-modules/terraform-aws-vpc
+  url: https://github.com/terraform-aws-modules/terraform-aws-vpc
+  license: Apache-2.0
+  head: de96717ffa9ef9315ea14687055c0d53f85db5c6
+  commits: 48
+  left_out:
+    size: 5
+    credentials: 0

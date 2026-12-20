@@ -32,6 +32,7 @@ from gatehold.store.analyst import AnalystStore
 from gatehold.store.approvals import Approvals
 from gatehold.store.caps import UsageCaps
 from gatehold.store.cases import Cases
+from gatehold.store.code import Code
 from gatehold.store.events import EventStore
 from gatehold.store.exporters import Exporters
 from gatehold.store.governance import Reports, Simulations
@@ -165,6 +166,7 @@ class Run:
             pins=Pins(database, write, self.engine),
             approvals=Approvals(database, write, inventory, switches, outbox, live),
             cases=Cases(write),
+            code=Code(database, write, inventory),
             live=live,
             outbox=outbox,
             exporters=Exporters(database, write, outbox, vault, local_only=True),

@@ -2,6 +2,20 @@
 
 What changed in each version, and what to do about it. To upgrade, follow [Upgrade](upgrade.md).
 
+## 0.4.0 (in development)
+
+**Code Guard: the code that agents write.** Only the groundwork so far. Nothing reports code yet, and
+nothing is blocked.
+
+- The server can record changes to code: what changed, in which repository, by which agent, and for which
+  task. It keeps redacted lines and never whole files, and deletes them after `retention_days`. That there
+  was a change, and by whom, stays on record.
+- Each change is sorted by the sensitive parts of a repository that it touches: `auth`, `crypto`, `network`,
+  `ci`, `deps`, `infra`, `agent-config` and `secrets`.
+- In the [API](api.md#code), `server_id` of an approval can now be empty.
+
+Migration `0012` adds six tables, and links to them from approvals and detections.
+
 ## 0.3.0 (not yet released)
 
 **Governance and testing your rules.** Nothing here is used until someone uses it.

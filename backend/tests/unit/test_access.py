@@ -108,6 +108,15 @@ ACCESS: dict[str, str] = {
     "GET /api/detections/rules": VIEWER,
     "GET /api/detections/{detection_id}": VIEWER,
     "PATCH /api/detections/{detection_id}": ANALYST,
+    "POST /api/code/changes": WRAPPER,
+    "POST /api/code/prompts": WRAPPER,
+    "GET /api/code/changes": VIEWER,
+    "GET /api/code/changes/{key}": VIEWER,
+    "GET /api/code/repos": VIEWER,
+    "GET /api/code/repos/{repo_id}": VIEWER,
+    "PATCH /api/code/repos/{repo_id}": ADMIN,
+    "GET /api/code/repos/{repo_id}/config": VIEWER,
+    "PUT /api/code/repos/{repo_id}/config": ADMIN,
     "GET /api/cases": VIEWER,
     "GET /api/cases/assignees": VIEWER,
     "GET /api/cases/{case_id}": VIEWER,
@@ -159,6 +168,8 @@ STEP_UP = {
     "PUT /api/analyst",
     "DELETE /api/analyst",
     "POST /api/kill-switches/{switch_id}/release",
+    "PATCH /api/code/repos/{repo_id}",
+    "PUT /api/code/repos/{repo_id}/config",
 }
 """Need a passkey or an authenticator code from the last few minutes."""
 
@@ -180,6 +191,7 @@ def send(browser: TestClient, endpoint: str, **more: Any) -> int:
         "request",
         "cap",
         "pin",
+        "repo",
     )
     for name in names:
         path = path.replace(f"{{{name}_id}}", "nothing")

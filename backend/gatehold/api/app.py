@@ -21,6 +21,7 @@ from gatehold.api import (
     audit,
     caps,
     cases,
+    code,
     detections,
     events,
     exporters,
@@ -68,6 +69,7 @@ async def _maintain(store: Store, settings: Settings) -> None:
             await to_thread.run_sync(store.collect_spool, settings.spool_dir)
             await to_thread.run_sync(store.events.maintain, settings.retention_days)
             await to_thread.run_sync(store.forget, max(settings.retention_days, 8))
+            await to_thread.run_sync(store.code.forget, settings.retention_days)
             await to_thread.run_sync(store.review_register)
         except Exception:
             log.exception("maintenance_failed")
@@ -161,6 +163,7 @@ def create_app(settings: Settings) -> FastAPI:
         pins.router,
         detections.router,
         cases.router,
+        code.router,
         policies.router,
         events.router,
         events.calls,

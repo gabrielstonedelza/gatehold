@@ -18,7 +18,7 @@ from sqlmodel import Session as DbSession
 from gatehold.api.auth import Analyst, Viewer, check_bearer
 from gatehold.control import ApprovalDecision, RequestState
 from gatehold.events import Asked, Direction, SessionInfo
-from gatehold.store.approvals import DecidedError
+from gatehold.store.approvals import DecidedError, NoServerError
 from gatehold.store.inventory import NotFoundError
 from gatehold.store.models import Agent, ApprovalRequest, McpServer, now
 from gatehold.store.store import Store
@@ -111,8 +111,10 @@ class ApprovalView(BaseModel):
     agent_id: str
     agent: str
     session_id: str
-    server_id: str
+    server_id: str | None
+    """Missing for a change to code."""
     server: str
+    code_change_id: str | None
     tool_name: str
     args_redacted: str
     reason: str
@@ -134,16 +136,17 @@ class Decide(BaseModel):
 def _views(store: Store, found: list[ApprovalRequest]) -> list[ApprovalView]:
     with DbSession(store.database) as db:
         agents = {r.agent_id: db.get(Agent, r.agent_id) for r in found}
-        servers = {r.server_id: db.get(McpServer, r.server_id) for r in found}
+        servers = {r.server_id: db.get(McpServer, r.server_id) for r in found if r.server_id}
     views = []
     for r in found:
-        agent, server = agents[r.agent_id], servers[r.server_id]
+        agent = agents[r.agent_id]
+        server = servers.get(r.server_id) if r.server_id else None
         views.append(
             ApprovalView(
                 **r.model_dump(),
                 expires_at=r.ts + timedelta(seconds=r.timeout_s),
                 agent=agent.name if agent else r.agent_id,
-                server=server.name if server else r.server_id,
+                server=server.name if server else r.server_id or "",
             )
         )
     return views
@@ -192,6 +195,10 @@ async def decide(
         )
     except NotFoundError:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such request.") from None
+    except NoServerError:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Only a tool can be approved for an hour."
+        ) from None
     except DecidedError as error:
         raise HTTPException(status.HTTP_409_CONFLICT, f"It is {error} already.") from None
     (view,) = _views(store, [decided])

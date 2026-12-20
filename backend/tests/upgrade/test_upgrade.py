@@ -6,6 +6,9 @@ import shutil
 from pathlib import Path
 
 import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine, text
 from sqlmodel import Session as DbSession
 from sqlmodel import col, func, select
 
@@ -15,13 +18,16 @@ from gatehold.events import Transport
 from gatehold.policy.guard import Guard
 from gatehold.proxy.conversation import Conversation
 from gatehold.store import audit
+from gatehold.store.database import open_database
 from gatehold.store.models import (
     Agent,
     AgentProfile,
     AgentRegister,
+    ApprovalRequest,
     Detection,
     Policy,
     ProfileRule,
+    QuarantineEvent,
     Tool,
     ToolApproval,
     ToolVersion,
@@ -138,3 +144,46 @@ def test_nothing_is_blocked_after_the_upgrade(upgraded: Store) -> None:
         (ruling,) = check.rulings
         # The profile was asked, and only learned.
         assert ruling.profile_decision == "deny"
+
+
+def test_code_guard_keeps_approvals_and_detections(tmp_path: Path) -> None:
+    """Migration 0012 rebuilds two tables, in a database as version 0.3.0 leaves it."""
+    path = tmp_path / "gatehold.db"
+    config = Config()
+    config.set_main_option("script_location", "gatehold.store:migrations")
+    with create_engine(f"sqlite:///{path}").connect() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0011")
+        at = "2026-12-01 10:00:00.000000"
+        for table, row in (
+            ("agent", {"id": "a", "name": "x", "client_type": "cursor", "host": "h",
+                       "first_seen": at, "last_seen": at}),
+            ("mcpserver", {"id": "m", "name": "m", "transport": "stdio", "command_or_url": "run",
+                           "status": "approved", "first_seen": at, "last_seen": at}),
+            ("approvalrequest", {"id": "r", "ts": at, "agent_id": "a", "session_id": "s",
+                                 "server_id": "m", "tool_name": "t", "args_redacted": "{}",
+                                 "args_digest": "d", "reason": "why", "risk_summary": "",
+                                 "state": "approved", "for_session": 0, "timeout_s": 60}),
+            ("detection", {"id": "d", "ts": at, "updated_at": at, "occurrences": 3,
+                           "class_code": "GH-05", "rule": "GH-05.x", "fingerprint": "f",
+                           "severity": "high", "confidence": "high", "title": "T",
+                           "explanation": "E", "excerpt": "", "agent_id": "a", "server_id": "m",
+                           "evidence_event_ids": "[]", "atlas_ids": "[]", "owasp_ids": "[]",
+                           "status": "open"}),
+            ("quarantineevent", {"id": "q", "ts": at, "event_id": "e", "detection_id": "d",
+                                 "server_id": "m", "action": "strip", "original_hash": "h"}),
+        ):  # fmt: skip
+            names, values = ", ".join(row), ", ".join(f":{name}" for name in row)
+            connection.execute(text(f"INSERT INTO {table} ({names}) VALUES ({values})"), row)  # noqa: S608
+        connection.commit()
+    database = open_database(path)
+    with DbSession(database) as db:
+        request = db.get(ApprovalRequest, "r")
+        assert request is not None and request.server_id == "m" and request.code_change_id is None
+        detection = db.get(Detection, "d")
+        assert detection is not None and (detection.occurrences, detection.title) == (3, "T")
+        assert detection.code_finding_id is None
+        event = db.get(QuarantineEvent, "q")
+        assert event is not None and event.detection_id == "d"
+        assert db.connection().execute(text("PRAGMA foreign_key_check")).all() == []
+    database.dispose()
