@@ -14,7 +14,7 @@ meta = []
 if cut == "youtube":
     # YouTube wants each chapter to last 10 s or more.
     names = {"hook": "An agent, talked into a leak", "question": "Meet Gatehold, in one command", "see": "Every tool call, and alerts",
-             "explain": "Evidence and least privilege", "kill": "Kill switch and attack simulation", "who": "Who it's for, and where it runs"}
+             "explain": "Evidence and least privilege", "kill": "Kill switch and attack simulation", "code": "Code Guard: every change checked", "who": "Who it's for, and where it runs"}
     marks = [(0 if s["id"] == "hook" else s["t"], names[s["id"]]) for s in L["scenes"] if s["id"] in names]
     ff = ";FFMETADATA1\ntitle=Gatehold\n" + "".join(f"[CHAPTER]\nTIMEBASE=1/1000\nSTART={int(a*1000)}\nEND={int((marks[i+1][0] if i+1 < len(marks) else L['total'])*1000)}\ntitle={n}\n" for i, (a, n) in enumerate(marks))
     open(f"build/{cut}/chapters.txt", "w").write(ff)

@@ -7,11 +7,12 @@ and add `video/gatehold-youtube-1080p.srt` as English subtitles.
 
 1. Your AI agent leaked the passwords. Would you know? | Gatehold
 2. See every tool call your AI agents make, and stop the bad ones
-3. Gatehold: a security gate for AI agents and MCP tools
+3. Gatehold: a security gate for AI agents, their tools and their code
+4. Your AI agent just wrote a backdoor. Gatehold stopped it.
 
 ## Description
 
-AI agents now read your files, run code, query databases and send email. One poisoned
+AI agents now read your files, write your code, query databases and send email. One poisoned
 issue, web page or tool description is enough to talk them into leaking secrets, and most
 teams have no record of what their agents actually did.
 
@@ -24,6 +25,9 @@ puts every tool call through a gate you control:
 ▸ Limit each agent to what it needs, learned from what it actually does
 ▸ Make risky calls wait for a person, and stop everything with one kill switch
 ▸ Replay known attacks against your own rules, and close the gaps before an attacker finds them
+▸ NEW, Code Guard: check every change an agent makes to your code before it lands. Backdoors,
+  hard-coded keys, made-up or malicious packages and tampered CI are stopped, and the same check runs
+  on every pull request
 ▸ Prove control with reports and an AI bill of materials
 
 Self-hosted. It runs on your own machine with `docker compose up`. Your data stays with you.
@@ -39,7 +43,8 @@ Chapters
 0:43 Every tool call, and alerts
 0:55 Evidence and least privilege
 1:07 Kill switch and attack simulation
-1:17 Who it's for, and where it runs
+1:17 Code Guard: every change checked
+1:27 Who it's for, and where it runs
 
 #AISecurity #MCP #AIAgents
 
@@ -47,7 +52,7 @@ Chapters
 
 AI security, AI agents, MCP, Model Context Protocol, prompt injection, LLM security, agent security,
 AI governance, OWASP LLM Top 10, MITRE ATLAS, data exfiltration, least privilege, Claude, Claude Code,
-Cursor, AI red team, AI SOC, security monitoring, self-hosted, Gatehold
+Cursor, AI red team, AI code review, secure coding, supply chain security, GitHub Actions, AI SOC, security monitoring, self-hosted, Gatehold
 
 ## Pinned comment
 

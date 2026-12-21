@@ -131,29 +131,45 @@ Replay known attacks against your own rules, and
 close each gap before an attacker finds it.
 
 34
-00:01:17,373 --> 00:01:19,829
-Built for security teams and AI analysts who let
+00:01:17,373 --> 00:01:18,577
+Agents write code too.
 
 35
-00:01:19,829 --> 00:01:22,387
-agents act, and need to prove they are in control.
+00:01:18,577 --> 00:01:21,259
+Gatehold checks every change before it lands, and
 
 36
-00:01:24,373 --> 00:01:25,962
-It runs on your own machine.
+00:01:21,259 --> 00:01:23,887
+stops a backdoor in your login before it is ever
 
 37
-00:01:25,962 --> 00:01:27,380
-Your data stays with you.
+00:01:23,887 --> 00:01:24,324
+written.
 
 38
-00:01:27,380 --> 00:01:29,026
-No telemetry, and no account.
+00:01:27,373 --> 00:01:29,829
+Built for security teams and AI analysts who let
 
 39
-00:01:29,926 --> 00:01:30,440
-Gatehold.
+00:01:29,829 --> 00:01:32,387
+agents act, and need to prove they are in control.
 
 40
-00:01:30,440 --> 00:01:32,271
+00:01:34,373 --> 00:01:35,962
+It runs on your own machine.
+
+41
+00:01:35,962 --> 00:01:37,380
+Your data stays with you.
+
+42
+00:01:37,380 --> 00:01:39,026
+No telemetry, and no account.
+
+43
+00:01:39,926 --> 00:01:40,440
+Gatehold.
+
+44
+00:01:40,440 --> 00:01:42,271
 Know what your agents are doing.
