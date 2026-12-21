@@ -710,6 +710,26 @@ class CodeChange(SQLModel, table=True):
     let through because of an approval if this is the same."""
     approved_lines: list[str] = Field(default_factory=list, sa_type=JSON)
     """Such digests of the lines that a person approved, to recognize them in a commit."""
+    review_id: str | None = Field(default=None, foreign_key="codereview.id", index=True)
+
+
+class CodeReview(SQLModel, table=True):
+    """What the AI reviewer said about changes that an agent made one after the other (addendum 02,
+    section 6). Advice only: nothing is allowed or blocked because of it."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    ts: datetime = Field(default_factory=now, sa_type=UTCDateTime, index=True)
+    session_id: str = Field(foreign_key="codesession.id", index=True)
+    model: str
+    characters: int = 0
+    """Sent. None if it did not come to that."""
+    in_scope: bool | None = None
+    """Whether the changes are what the task asked for. Missing if there is no answer."""
+    confidence: Confidence | None = Field(default=None, sa_type=StrEnumType(Confidence))
+    discarded: int = 0
+    """Claims that were not about lines of the changes, and so were dropped."""
+    problem: str | None = None
+    """Why there is no answer."""
 
 
 class CodeFinding(SQLModel, table=True):
@@ -723,7 +743,9 @@ class CodeFinding(SQLModel, table=True):
     line_end: int | None = None
     explanation: str
     item: str | None = None
-    """The package or host that it is about, if any."""
+    """The package, host or rule of a scanner that it is about, if any."""
+    ai_note: str | None = None
+    """What the AI reviewer said about the same lines. It then counts for more."""
     fix_hint: str = ""
     cwe_ids: list[str] = Field(default_factory=list, sa_type=JSON)
     attack_ids: list[str] = Field(default_factory=list, sa_type=JSON)

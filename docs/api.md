@@ -73,11 +73,13 @@ Filled by the hooks of [Code Guard](code-guard.md), which is in development.
 
 | Request | Purpose |
 |---|---|
-| `GET /api/code/changes?zone=auth` | Changes to code. Also filters by `repo_id`, `agent_id`, `session_id`, `commit_sha`, `capture_point`, `decision`, `since` and `until` |
+| `GET /api/code/changes?zone=auth` | Changes to code. Also filters by `repo_id`, `agent_id`, `session_id`, `commit_sha`, `capture_point`, `decision`, `since` and `until`. `after_injection=true`: only sessions in which an agent read planted instructions. `overridden=true`: only what a person let happen although it was blocked |
+| `GET /api/code/ledger` | The same as JSON Lines, with findings and who approved, and without code. Takes the same filters except `zone` and `capture_point`. Analysts and administrators |
 | `GET /api/code/changes/{id}` | One change with its redacted diff, task and findings. Also takes a reference such as `CG-7KQ2M9XA` |
 | `POST /api/code/changes/{id}/override` | `{"reason": "...", "scope": "once"}`, or `session`, or `always` for administrators. Lets a blocked change happen. With step-up |
 | `GET /api/code/settings`, `PUT /api/code/settings` | `package_checks` and `private_packages`. Changes need an administrator and step-up |
-| `GET /api/code/repos`, `GET /api/code/repos/{id}` | Repositories |
+| `GET /api/code/reviewer`, `PUT /api/code/reviewer` | `{"enabled": true}` switches the [AI reviewer](code-guard.md#ai-reviewer) on. Administrators, with step-up |
+| `GET /api/code/repos`, `GET /api/code/repos/{id}` | Repositories, with the [scanners](code-guard.md#scanners) that are there and their last run |
 | `PATCH /api/code/repos/{id}` | `{"mode": "balanced"}`, or `strict` or `monitor`. Administrators, with step-up |
 | `GET /api/code/repos/{id}/config`, `PUT /api/code/repos/{id}/config` | `allow_domains`, `allow_packages` and `suppressions`, each with a reason and an expiry. Changes need step-up |
 

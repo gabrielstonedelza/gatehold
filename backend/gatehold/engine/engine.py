@@ -706,7 +706,9 @@ class Engine:
                 explanation=f"{agent} in {repo}: {finding.explanation}. {end} "
                 f"Reference {change.reference}.",
                 ts=change.ts,
-                subject=f"{change.repo_id}\0{change.file_path}\0{blocked}",
+                # Scanners have one rule each here, for many kinds of problems.
+                subject=f"{change.repo_id}\0{change.file_path}\0{blocked}"
+                + (f"\0{finding.item}" if finding.class_code == "GH-18" and finding.item else ""),
                 excerpt=change.diff_redacted[:400],
                 agent_id=change.agent_id,
                 code_finding_id=finding.id,
@@ -719,6 +721,22 @@ class Engine:
             injection.case_id = detection.case_id
             db.add(injection)
         return detection
+
+    def raise_code(self, db: DbSession, finding: CodeFinding) -> None:
+        """A finding counts for more than when it was reported, because of the AI reviewer."""
+        detection = db.exec(
+            select(Detection).where(Detection.code_finding_id == finding.id)
+        ).first()
+        if detection is None or detection.status is not DetectionStatus.OPEN:
+            return
+        if _RANK[finding.severity] > _RANK[detection.severity]:
+            detection.severity = finding.severity
+        if detection.confidence is not Confidence.HIGH:
+            detection.confidence = finding.confidence
+        detection.explanation += f" The AI reviewer says: {finding.ai_note}"
+        db.add(detection)
+        db.flush()
+        self._needs_case(db, detection)
 
     def report_session(
         self, db: DbSession, *, session_id: str, agent_id: str, agent: str, repo: str, count: int
@@ -1038,20 +1056,34 @@ class Engine:
             )
         db.add(detection)
         db.flush()
-        if (
-            detection.case_id is None
-            and detection.confidence is Confidence.HIGH
-            and _RANK[detection.severity] >= _RANK[Severity.HIGH]
-            and detection.status is DetectionStatus.OPEN
+        title = CORRELATED_CASE if cause is not None else finding.case_title
+        if not self._needs_case(db, detection, title=title, cause=cause) and (
+            detection.case_id is not None and finding.case_title
         ):
-            title = CORRELATED_CASE if cause is not None else finding.case_title
-            self._open_case(db, detection, title=title, cause=cause)
-        elif detection.case_id is not None and finding.case_title:
             case = db.get(Case, detection.case_id)
             if case is not None:
                 case.title = finding.case_title
                 db.add(case)
         return detection
+
+    def _needs_case(
+        self,
+        db: DbSession,
+        detection: Detection,
+        *,
+        title: str | None = None,
+        cause: _Injection | None = None,
+    ) -> bool:
+        """Opens one for what is serious and certain."""
+        if (
+            detection.case_id is not None
+            or detection.confidence is not Confidence.HIGH
+            or _RANK[detection.severity] < _RANK[Severity.HIGH]
+            or detection.status is not DetectionStatus.OPEN
+        ):
+            return False
+        self._open_case(db, detection, title=title, cause=cause)
+        return True
 
     @staticmethod
     def _open_case(

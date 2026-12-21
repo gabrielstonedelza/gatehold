@@ -22,6 +22,11 @@ What changed in each version, and what to do about it. To upgrade, follow [Upgra
 - Risky changes wait for a person under **Approvals**. `gatehold override CG-...` opens a blocked one, to let it happen
   with a reason and your passkey or code.
 - What an agent changes after it read planted instructions is critical, and opens a case.
+- **Scanners**, if you install them: Gitleaks blocks credentials before a commit, Semgrep and OSV-Scanner report mistakes and
+  vulnerable packages in the background. Missing ones are named.
+- **An AI reviewer**, off until an administrator switches it on. It sends what agents change to your own AI provider, and says
+  what the task did not ask for. It never blocks.
+- `gatehold export code` writes out which agent changed what, and who approved it. Compliance reports count it.
 - A kill switch also stops an agent's changes and shell commands.
 
 - The server can record changes to code: what changed, in which repository, by which agent, and for which

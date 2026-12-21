@@ -13,6 +13,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from gatehold import __version__
 from gatehold.analyst.analyst import Analyst
+from gatehold.analyst.reviewer import Reviewer
 from gatehold.api import (
     accounts,
     agents,
@@ -119,7 +120,10 @@ def create_app(settings: Settings) -> FastAPI:
         )
         app.state.dispatcher = dispatcher
         await dispatcher.reload()
-        maintenance = asyncio.gather(_maintain(store, settings), _watch_policies(store))
+        app.state.reviewer = Reviewer(store, app.state.analyst)
+        maintenance = asyncio.gather(
+            _maintain(store, settings), _watch_policies(store), app.state.reviewer.run()
+        )
         log.info("started", version=__version__, data_dir=str(settings.data_dir))
         try:
             async with http.create_client() as client:

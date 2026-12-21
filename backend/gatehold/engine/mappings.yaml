@@ -172,7 +172,7 @@ frameworks:
       - {id: MAP 3.5, group: Map, title: Processes for human oversight are defined and documented, evidence: [approvals, grants, switches]}
       - {id: MAP 4.1, group: Map, title: Risks of AI components, including third-party ones, are mapped, evidence: [inventory]}
       - {id: MEASURE 1.1, group: Measure, title: Approaches and metrics for AI risks are selected, evidence: [simulation, detections]}
-      - {id: MEASURE 2.4, group: Measure, title: Functionality and behavior of the AI system are monitored in production, evidence: [detections, blocks]}
+      - {id: MEASURE 2.4, group: Measure, title: Functionality and behavior of the AI system are monitored in production, evidence: [detections, blocks, code]}
       - {id: MEASURE 2.7, group: Measure, title: AI system security and resilience are evaluated and documented, evidence: [simulation, blocks]}
       - {id: MEASURE 3.1, group: Measure, title: Existing, unanticipated and emergent risks are tracked, evidence: [detections, cases]}
       - {id: MANAGE 2.4, group: Manage, title: Mechanisms supersede, disengage or deactivate AI systems, evidence: [switches, policies]}
@@ -192,7 +192,7 @@ frameworks:
       - {id: A.4.4, group: Resources for AI systems, title: Tooling resources, evidence: [inventory]}
       - {id: A.5.2, group: Assessing impacts of AI systems, title: AI system impact assessment process, evidence: [register, simulation]}
       - {id: A.6.2.6, group: AI system life cycle, title: AI system operation and monitoring, evidence: [detections, blocks, caps]}
-      - {id: A.6.2.8, group: AI system life cycle, title: AI system recording of event logs, evidence: [audit, blocks]}
+      - {id: A.6.2.8, group: AI system life cycle, title: AI system recording of event logs, evidence: [audit, blocks, code]}
       - {id: A.8.4, group: Information for interested parties, title: Communication of incidents, evidence: [cases]}
       - {id: A.9.2, group: Use of AI systems, title: Processes for responsible use of AI systems, evidence: [profiles, approvals, grants]}
       - {id: A.9.4, group: Use of AI systems, title: Intended use of the AI system, evidence: [register, profiles]}

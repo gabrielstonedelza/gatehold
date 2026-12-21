@@ -8,7 +8,7 @@ import re
 from enum import IntEnum
 from typing import NamedTuple
 
-from gatehold.codeguard.names import CodeMode, Zone
+from gatehold.codeguard.names import CodeMode, FindingSource, Zone
 from gatehold.codeguard.paths import is_outside
 from gatehold.codeguard.zones import PATHS, matches, normalize
 
@@ -110,6 +110,11 @@ class Found(NamedTuple):
     """In the new file, or in the old one for what was removed."""
     evidence: tuple[str, ...] = ()
     """The lines that gave rise to it, as they are. Never stored."""
+    source: FindingSource = FindingSource.RULES
+    item: str | None = None
+    """The package, host or rule of a scanner that it is about, if any."""
+    last: int | None = None
+    """The last line, if it is about several."""
 
 
 def action_in(mode: CodeMode, rule: Rule) -> Action:

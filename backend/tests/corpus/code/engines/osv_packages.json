@@ -1,0 +1,90 @@
+{
+ "results": [
+  {
+   "source": {
+    "path": "/tmp/gatehold-x/0/package-lock.json",
+    "type": "lockfile"
+   },
+   "packages": [
+    {
+     "package": {
+      "name": "flatmap-stream",
+      "version": "0.1.1",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/flatmap-stream@0.1.1?source=PUBLIC_REGISTRY"
+     }
+    },
+    {
+     "package": {
+      "name": "left-pad",
+      "version": "1.3.0",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/left-pad@1.3.0?source=PUBLIC_REGISTRY"
+     }
+    },
+    {
+     "package": {
+      "name": "lodash",
+      "version": "4.17.15",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash@4.17.15?source=PUBLIC_REGISTRY"
+     }
+    },
+    {
+     "package": {
+      "name": "minimist",
+      "version": "1.2.0",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/minimist@1.2.0?source=PUBLIC_REGISTRY"
+     }
+    }
+   ]
+  },
+  {
+   "source": {
+    "path": "/tmp/gatehold-x/1/requirements.txt",
+    "type": "lockfile"
+   },
+   "packages": [
+    {
+     "package": {
+      "name": "flask",
+      "version": "0.12",
+      "ecosystem": "PyPI",
+      "purl": "pkg:pypi/flask@0.12"
+     }
+    },
+    {
+     "package": {
+      "name": "requests",
+      "version": "2.32.3",
+      "ecosystem": "PyPI",
+      "purl": "pkg:pypi/requests@2.32.3"
+     }
+    }
+   ]
+  },
+  {
+   "source": {
+    "path": "/tmp/gatehold-x/2/package-lock.json",
+    "type": "lockfile"
+   },
+   "packages": [
+    {
+     "package": {
+      "name": "minimist",
+      "version": "1.2.0",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/minimist@1.2.0?source=PUBLIC_REGISTRY"
+     }
+    }
+   ]
+  }
+ ],
+ "experimental_config": {
+  "licenses": {
+   "summary": false,
+   "allowlist": null
+  }
+ }
+}

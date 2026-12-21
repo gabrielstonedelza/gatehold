@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Callable
+from datetime import datetime
 
 from sqlalchemy import Engine
 from sqlmodel import Session as DbSession
@@ -18,6 +19,8 @@ PACKAGE_CHECKS = "package_checks"
 """``on``: Code Guard asks npm, PyPI and osv.dev about packages. ``off``: it asks nobody."""
 PRIVATE_PACKAGES = "private_packages"
 """JSON: patterns of names that are never asked for."""
+CODE_REVIEWS = "code_reviews"
+"""Since when the AI reviewer gets the changes of agents, or ``off``."""
 QUARANTINE_SERVERS = "quarantine_servers"
 """JSON: what each server gets instead, by server id."""
 
@@ -84,6 +87,18 @@ class Options:
             self._set(PACKAGE_CHECKS, "on" if checks else "off", actor)
         if private != self.private_packages:
             self._set(PRIVATE_PACKAGES, json.dumps(private), actor)
+
+    @property
+    def reviews_since(self) -> datetime | None:
+        """Missing if the AI reviewer is off, as it is at first."""
+        try:
+            return datetime.fromisoformat(self._get(CODE_REVIEWS, "off"))
+        except ValueError:
+            return None
+
+    def set_reviews(self, on: bool, *, actor: str) -> None:
+        if on != (self.reviews_since is not None):
+            self._set(CODE_REVIEWS, now().isoformat() if on else "off", actor)
 
     @property
     def quarantine(self) -> QuarantineSetting:

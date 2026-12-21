@@ -1,6 +1,6 @@
 "use client";
 
-import { BrainCircuit, Check, Package, File, type LucideIcon, Lock, LockOpen, Plug, Server } from "lucide-react";
+import { BrainCircuit, Check, File, Lock, LockOpen, type LucideIcon, Package, Plug, ScanSearch, Server } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
@@ -29,6 +29,7 @@ const PROVIDERS: Record<string, string> = { anthropic: "Anthropic", openai: "Ope
 const KINDS: Record<PrivacyWay["kind"], { icon: LucideIcon; name: string; sends: string }> = {
   exporter: { icon: Plug, name: "Exporter", sends: "Detections, cases or messages that you selected" },
   analyst: { icon: BrainCircuit, name: "AI analyst", sends: "Only requests that someone looked at and sent" },
+  reviewer: { icon: ScanSearch, name: "AI reviewer", sends: "What agents change in code, and their tasks, as they work. Nobody looks at it first" },
   server: { icon: Server, name: "Remote MCP server", sends: "The calls that your agents make to it, as they would without Gatehold" },
   packages: { icon: Package, name: "Code Guard", sends: "The name and version of a package that a change adds, and never code" },
 };

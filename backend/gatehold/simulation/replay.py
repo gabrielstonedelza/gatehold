@@ -55,6 +55,7 @@ from gatehold.store.outbox import Outbox
 from gatehold.store.packages import Packages
 from gatehold.store.pins import Pins
 from gatehold.store.register import Register
+from gatehold.store.reviews import Reviews
 from gatehold.store.store import Store
 from gatehold.store.switches import KillSwitches
 from gatehold.store.tokens import ApiTokens, EnrollmentTokens
@@ -180,6 +181,7 @@ class Run:
                 Packages(database, write, options),
                 Path("code-guard.key"),  # read by nothing here: a session has no changes to code
             ),
+            reviews=Reviews(database, write, self.engine, options),
             live=live,
             outbox=outbox,
             exporters=Exporters(database, write, outbox, vault, local_only=True),

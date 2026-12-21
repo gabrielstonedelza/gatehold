@@ -1,0 +1,74 @@
+// Examples for gatehold/codeguard/semgrep.yaml. The line after "bad:" has to be found by that
+// rule, and nothing else may be.
+import { exec, execFile, execSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import express from "express";
+
+const app = express();
+
+async function queries(db: any, name: string) {
+  // bad: script-sql-injection
+  await db.query(`SELECT * FROM users WHERE name = '${name}'`);
+  // bad: script-sql-injection
+  await db.query("SELECT * FROM users WHERE name = " + name);
+  // bad: script-sql-injection
+  await db.$queryRawUnsafe(`SELECT * FROM users WHERE name = '${name}'`);
+  await db.query("SELECT * FROM users WHERE name = $1", [name]);
+  await db.$queryRaw`SELECT * FROM users WHERE name = ${name}`;
+  await search.query(`name:${name}`);
+}
+
+function commands(name: string) {
+  // bad: script-command-injection
+  exec(`convert ${name} out.png`);
+  // bad: script-command-injection
+  execSync("rm -r " + name);
+  execFile("convert", [name, "out.png"]);
+  execSync("make all");
+  /a(b)/.exec(`a${name}`);
+}
+
+app.get("/run", (req, res) => {
+  // bad: script-tainted-code
+  const value = eval(req.query.formula as string);
+  // bad: script-tainted-code
+  execSync(req.body.command);
+  // bad: script-path-traversal
+  fs.readFileSync(path.join("/srv/files", req.params.name));
+  // bad: script-path-traversal
+  res.sendFile("/srv/files/" + req.query.name);
+  res.sendFile(path.join("/srv/files", path.basename(req.params.name)));
+  fs.readFileSync("settings.json");
+  // bad: script-ssrf
+  fetch(req.query.url as string);
+  fetch("https://api.example.com/", { method: "POST", body: JSON.stringify(req.body) });
+  if (value) return res.redirect("/home");
+  // bad: script-open-redirect
+  res.redirect(req.query.next as string);
+});
+
+app.post("/login", async (req, res) => {
+  // bad: script-nosql-injection
+  const user = await users.findOne(req.body);
+  const other = await users.findOne({ name: String(req.body.name) });
+  res.json([user, other]);
+});
+
+function html(element: HTMLElement, name: string) {
+  // bad: script-unescaped-html
+  element.innerHTML = `<b>${name}</b>`;
+  // bad: script-unescaped-html
+  element.innerHTML = "<b>" + name + "</b>";
+  element.innerHTML = "";
+  element.textContent = name;
+}
+
+function tokens() {
+  // bad: script-predictable-secret
+  const resetToken = Math.random().toString(36).slice(2);
+  const token = crypto.randomBytes(20).toString("hex");
+  const delay = Math.random() * 1000;
+  return [resetToken, token, delay];
+}

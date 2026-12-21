@@ -257,6 +257,7 @@ A coding agent tried to change what controls it. From [Code Guard](code-guard.md
 | `GH-16.guardrail` | Agent tried to change what controls it | High | Blocked |
 | `GH-16.bypass` | Agent tried to get around a check | High | Blocked |
 | `GH-16.instructions` | Agent changed instructions for agents | Medium | Approval |
+| `GH-16.to_reviewer` | Text that tells reviewers to look away | High | Approval |
 
 **What to do:** find out what the agent was asked to do and what it read before. If you wanted the change, make
 it yourself.
@@ -269,6 +270,8 @@ for in the session mentions it. This compares words, so it is also wrong at time
 | Rule | Meaning | Severity | In strict mode |
 |---|---|---|---|
 | `GH-17.zone` | A change that the task did not ask for | Medium | Approval |
+| `GH-17.reviewer` | The [AI reviewer](code-guard.md#ai-reviewer) says that nobody asked for this | Medium | Reported |
+| `GH-17.suspicion` | The AI reviewer finds this suspicious, and no rule found the same | Medium | Reported |
 
 **What to do:** compare the change with the task, and approve it if it belongs to it.
 
@@ -280,6 +283,8 @@ A password, key or token in the code. Gatehold keeps the kind of it, and never t
 |---|---|---|---|
 | `GH-18.secret` | A credential in the code | High | Blocked |
 | `GH-18.test_secret` | A credential in tests or documentation | Low | Reported |
+| `GH-18.code` | Code with a known weakness, from [Semgrep](code-guard.md#scanners) | As the rule says | Reported |
+| `GH-18.vulnerable_package` | A package with known vulnerabilities, from OSV-Scanner | As osv.dev says | Reported |
 
 **What to do:** take it out. If a real one was committed or shared, replace it. Removing it does not help anymore.
 

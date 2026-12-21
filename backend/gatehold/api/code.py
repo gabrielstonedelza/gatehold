@@ -1,11 +1,13 @@
 """Code Guard (addendum 02). Capture points report changes to code with the token that lets them
 submit events. People see what changed, and administrators decide how strict a repository is."""
 
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from typing import Annotated, Any
 
 from anyio import to_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import StreamingResponse
 from pydantic import (
     AwareDatetime,
     BaseModel,
@@ -16,6 +18,8 @@ from pydantic import (
     field_validator,
 )
 
+from gatehold.analyst.analyst import Analyst as AnalystService
+from gatehold.analyst.analyst import OffError
 from gatehold.api.auth import Admin, Analyst, StepUp, Viewer, check_bearer
 from gatehold.api.body import read_body
 from gatehold.api.ingest import refuse_enrolled, token_of
@@ -36,20 +40,25 @@ from gatehold.codeguard.report import (
     FileReport,
     PromptReport,
     ReadingReport,
+    ScanReport,
+    ScanStart,
     SessionId,
 )
 from gatehold.codeguard.snapshots import Snapshots
 from gatehold.config import Settings
 from gatehold.events import Confidence, Severity
+from gatehold.exporters.formats import to_json
 from gatehold.store.code import NotStoppedError, StillWaitingError, Who
 from gatehold.store.inventory import NotFoundError
 from gatehold.store.models import CodeChange, CodeGuardConfig, Repo, Role, now
+from gatehold.store.reviews import MOST_A_DAY
 from gatehold.store.store import Store
 
 router = APIRouter(prefix="/code")
 
 MAX_REPORT_BYTES = 32_000_000
 LONGEST_SUPPRESSION = timedelta(days=366)
+LEDGER_PAGE = 500
 
 
 def _store(request: Request) -> Store:
@@ -161,6 +170,32 @@ async def report_command_done(request: Request, store: Stored) -> Verdict:
     return await _recorded(store, changes, who)
 
 
+class ScanRules(BaseModel):
+    """What the scanners may ask others."""
+
+    package_checks: bool
+    private_packages: list[str]
+
+
+@router.post("/scans/start")
+async def start_scan(request: Request, store: Stored) -> ScanRules:
+    """Which scanners a developer's computer has. Answers what they may look up."""
+    report = await _read(request, ScanStart)
+    await to_thread.run_sync(store.code.start_scan, report)
+    options = store.options
+    return ScanRules(
+        package_checks=options.package_checks, private_packages=options.private_packages
+    )
+
+
+@router.post("/scans", status_code=status.HTTP_204_NO_CONTENT)
+async def report_scan(request: Request, store: Stored) -> None:
+    """What the scanners found."""
+    report = await _read(request, ScanReport)
+    who = await _who(request, store, report.session, report.repo.host) if report.session else None
+    await to_thread.run_sync(store.code.scanned, report, who)
+
+
 @router.post("/readings")
 async def report_reading(request: Request, store: Stored) -> Warned:
     """What the agent got from a tool of its own, to look for instructions in it."""
@@ -230,6 +265,23 @@ class FindingView(BaseModel):
     attack_ids: list[str]
     source: FindingSource
     status: FindingStatus
+    ai_note: str | None
+    """What the AI reviewer said about these lines."""
+
+
+class ReviewView(BaseModel):
+    """By the AI reviewer. It advises, and decides nothing."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    ts: datetime
+    model: str
+    in_scope: bool | None
+    confidence: Confidence | None
+    discarded: int
+    """Claims that were dropped, because they were not about lines of the change."""
+    problem: str | None
+    """Why there is no answer."""
 
 
 class OverrideIn(BaseModel):
@@ -258,6 +310,7 @@ class ChangeDetail(ChangeView):
     task_prompt: str | None
     findings: list[FindingView]
     overrides: list[OverrideView]
+    review: ReviewView | None
 
 
 class ModeChange(BaseModel):
@@ -374,16 +427,21 @@ def list_changes(
     zone: Zone | None = None,
     since: AwareDatetime | None = None,
     until: AwareDatetime | None = None,
+    after_injection: bool = False,
+    overridden: bool = False,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[ChangeView]:
-    """Newest first."""
+    """Newest first. ``after_injection``: from sessions in which the agent read injected
+    instructions. ``overridden``: what a person let happen although it was blocked."""
     found: list[CodeChange] = store.code.changes(
         limit=limit,
         offset=offset,
         zone=zone.value if zone else None,
         since=since,
         until=until,
+        after_injection=after_injection,
+        overridden=overridden,
         repo_id=repo_id,
         agent_id=agent_id,
         session_id=session_id,
@@ -394,6 +452,51 @@ def list_changes(
     return [ChangeView.model_validate(row) for row in found]
 
 
+@router.get("/ledger")
+def export_ledger(
+    _: Analyst,
+    store: Stored,
+    since: AwareDatetime | None = None,
+    until: AwareDatetime | None = None,
+    repo_id: str | None = None,
+    agent_id: str | None = None,
+    session_id: str | None = None,
+    commit_sha: str | None = None,
+    decision: CodeDecision | None = None,
+    after_injection: bool = False,
+    overridden: bool = False,
+) -> StreamingResponse:
+    """The same changes as JSON Lines, newest first, with findings and who approved. No code."""
+    # What is recorded meanwhile would move the pages.
+    end = min(until, now()) if until else now()
+
+    def lines() -> Iterator[str]:
+        offset = 0
+        while rows := store.code.changes(
+            limit=LEDGER_PAGE,
+            offset=offset,
+            since=since,
+            until=end,
+            after_injection=after_injection,
+            overridden=overridden,
+            repo_id=repo_id,
+            agent_id=agent_id,
+            session_id=session_id,
+            commit_sha=commit_sha,
+            decision=decision,
+        ):
+            for record in store.code.ledger(rows):
+                yield to_json(record) + "\n"
+            offset += len(rows)
+
+    name = f"gatehold-code-changes-{end.date().isoformat()}.jsonl"
+    return StreamingResponse(
+        lines(),
+        media_type="application/x-ndjson",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
+
+
 @router.get("/changes/{key}")
 def get_change(key: str, _: Viewer, store: Stored) -> ChangeDetail:
     """By id, or by a reference such as CG-7KQ2M9XA."""
@@ -401,6 +504,7 @@ def get_change(key: str, _: Viewer, store: Stored) -> ChangeDetail:
         change, findings, task = store.code.change(key)
     except NotFoundError:
         raise _missing("change") from None
+    review = store.code.review_of(change)
     return ChangeDetail(
         **ChangeView.model_validate(change).model_dump(),
         hunk_hash=change.hunk_hash,
@@ -408,6 +512,7 @@ def get_change(key: str, _: Viewer, store: Stored) -> ChangeDetail:
         task_prompt=task.prompt_redacted if task else None,
         findings=[FindingView.model_validate(finding) for finding in findings],
         overrides=[OverrideView.model_validate(one) for one in store.code.overrides(change.id)],
+        review=ReviewView.model_validate(review) if review else None,
     )
 
 
@@ -434,7 +539,7 @@ async def override(key: str, given: OverrideIn, principal: Analyst, store: Store
     return OverrideView.model_validate(made)
 
 
-class PackageSettings(BaseModel):
+class CodeSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     package_checks: bool
@@ -443,24 +548,75 @@ class PackageSettings(BaseModel):
     """Patterns such as @acme/*. Nobody is asked about those."""
 
 
-def _package_settings(store: Store) -> PackageSettings:
+class ReviewerView(BaseModel):
+    enabled: bool
+    """Whether the AI provider gets what agents change, without secrets, to review it."""
+    ready: bool
+    """Whether there is an AI analyst that it can use."""
+    today: int
+    """Requests in the last 24 hours."""
+    most_a_day: int
+
+
+class ReviewerChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+
+
+def _settings(store: Store) -> CodeSettings:
     options = store.options
-    return PackageSettings(
+    return CodeSettings(
         package_checks=options.package_checks, private_packages=options.private_packages
     )
 
 
 @router.get("/settings")
-def get_settings(_: Viewer, store: Stored) -> PackageSettings:
-    return _package_settings(store)
+def get_settings(_: Viewer, store: Stored) -> CodeSettings:
+    return _settings(store)
 
 
 @router.put("/settings", dependencies=[StepUp])
-async def set_settings(given: PackageSettings, principal: Admin, store: Stored) -> PackageSettings:
+async def set_settings(given: CodeSettings, principal: Admin, store: Stored) -> CodeSettings:
     def apply() -> None:
         store.options.set_packages(
             checks=given.package_checks, private=given.private_packages, actor=principal.actor
         )
 
     await to_thread.run_sync(apply)
-    return _package_settings(store)
+    return _settings(store)
+
+
+def _reviewer(request: Request, store: Store) -> ReviewerView:
+    analyst: AnalystService = request.app.state.analyst
+    try:
+        analyst.settings()
+        ready = True
+    except OffError:
+        ready = False
+    return ReviewerView(
+        enabled=store.options.reviews_since is not None,
+        ready=ready,
+        today=store.reviews.today(),
+        most_a_day=MOST_A_DAY,
+    )
+
+
+@router.get("/reviewer")
+def get_reviewer(_: Viewer, request: Request, store: Stored) -> ReviewerView:
+    return _reviewer(request, store)
+
+
+@router.put("/reviewer", dependencies=[StepUp])
+def set_reviewer(
+    given: ReviewerChange, principal: Admin, request: Request, store: Stored
+) -> ReviewerView:
+    """Only what is changed from then on is sent."""
+    if given.enabled:
+        analyst: AnalystService = request.app.state.analyst
+        try:
+            analyst.settings()
+        except OffError as error:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from None
+    store.options.set_reviews(given.enabled, actor=principal.actor)
+    return _reviewer(request, store)

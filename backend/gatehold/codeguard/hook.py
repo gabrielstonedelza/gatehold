@@ -22,6 +22,8 @@ MAX_COMMITS = 100
 """Looked at in one push, the newest."""
 QUIET_FOR = 600
 """Seconds between two warnings that the server cannot be reached."""
+KEPT_LEAKS = 50
+"""Diffs whose result is kept: a commit is looked at before, after, and when it is pushed."""
 
 Json = dict[str, Any]
 
@@ -600,9 +602,28 @@ def _prompt(call: Json) -> None:
         _post("prompts", body, timeout=3.0)
 
 
+def _after_turn(call: Json) -> None:
+    """The agent is done for now, so the slower scanners can look at all of it."""
+    repository = Repository(str(call["cwd"]), os.environ.get("CLAUDE_PROJECT_DIR"))
+    if repository.git:
+        _scan_later(repository, _session(call), None)
+
+
+def _scan_later(repository: Repository, session: Json | None, commit: str | None) -> None:
+    from gatehold.codeguard.deep import later
+
+    try:
+        later(repository.root, session, commit)
+    except OSError:
+        pass  # the commit is checked all the same
+
+
 def claude_code() -> int:
     call: Json = json.loads(sys.stdin.buffer.read())
     event = call.get("hook_event_name")
+    if event == "Stop":
+        _after_turn(call)
+        return 0
     if event == "PreToolUse":
         if call.get("tool_name") == "Bash":
             _before_command(call)
@@ -644,8 +665,51 @@ def _say(message: str) -> None:
     sys.stderr.write(f"\n{message}\n\n")
 
 
+def _leaks(
+    repository: Repository, session: Json | None, diffs: dict[str, bytes]
+) -> dict[str, list[Json]]:
+    """What Gitleaks finds in what the diffs add, if it is there. By the same keys."""
+    import hashlib
+
+    from gatehold.codeguard import diff as read
+    from gatehold.codeguard import engines
+
+    program = engines.locate(engines.GITLEAKS, repository.root)
+    if program is None:
+        return {}
+    kept = _load(_state("leaks.json"))
+    # What people may wave through with a comment, agents may not.
+    mark = b"agent" if session else b"person"
+    digests = {key: hashlib.sha256(mark + one).hexdigest() for key, one in diffs.items()}
+    new = {digest: diffs[key] for key, digest in digests.items() if digest not in kept}
+    sources = []
+    try:
+        for digest, one in new.items():
+            for file in read.parse(one[:MAX_DIFF].decode("utf-8", "replace")):
+                source = engines.Source.of(file)
+                source.path = f"{digest}/{source.path}"
+                sources.append(source)
+        found = engines.leaks(program, sources, allow_comments=session is None)
+    except (engines.EngineError, OSError, KeyError, TypeError, ValueError) as error:
+        why = str(error) if isinstance(error, engines.EngineError) else type(error).__name__
+        _say(f"Gitleaks did not look at this: {why}. Gatehold checks it without.")
+        return {}
+    kept |= {digest: [] for digest in new}
+    for leak in found:
+        digest, _, path = str(leak["path"]).partition("/")
+        kept[digest].append({"path": path, "line": leak["line_start"], "rule": leak["rule"]})
+    if new:
+        _save(_state("leaks.json"), dict(list(kept.items())[-KEPT_LEAKS:]))
+    return {key: kept[digest] for key, digest in digests.items()}
+
+
 def _check(
-    repository: Repository, session: Json | None, stage: str, diff: bytes, commit: str | None = None
+    repository: Repository,
+    session: Json | None,
+    stage: str,
+    diff: bytes,
+    commit: str | None = None,
+    leaks: list[Json] | None = None,
 ) -> Json:
     if len(diff) > MAX_DIFF:
         raise UnreachableError("the change is too large for it")
@@ -655,6 +719,7 @@ def _check(
         "stage": stage,
         "session": session,
         "diff": diff.decode("utf-8", "replace"),
+        "leaks": (leaks or [])[:500],
     }
     if commit:
         body["commit_sha"] = commit
@@ -678,8 +743,10 @@ def _pre_commit(repository: Repository) -> int:
     diff = repository.run("diff", "--cached", *_DIFF, timeout=30.0)
     if not diff:
         return 0
+    session = _git_session()
+    leaks = _leaks(repository, session, {"": diff}).get("")
     try:
-        verdict = _check(repository, _git_session(), "check", diff)
+        verdict = _check(repository, session, "check", diff, leaks=leaks)
     except UnreachableError as error:
         names = repository.run("diff", "--cached", "--name-only", "-z", "--no-renames")
         return _git_alone(repository, error, names)
@@ -700,7 +767,10 @@ def _post_commit(repository: Repository) -> int:
     """Also runs after ``git commit --no-verify``, so that no commit goes unseen."""
     head = _head(repository)
     if head and (diff := _commit_diff(repository, head)):
-        verdict = _check(repository, _git_session(), "done", diff, head)
+        session = _git_session()
+        leaks = _leaks(repository, session, {"": diff}).get("")
+        verdict = _check(repository, session, "done", diff, head, leaks)
+        _scan_later(repository, session, head)
         if message := verdict.get("message"):
             _say(str(message))
     return 0
@@ -738,12 +808,15 @@ def _pre_push(repository: Repository, arguments: list[str]) -> int:
         commits = (listed or b"").decode().split()
         if len(commits) > MAX_COMMITS:
             _say(f"Gatehold looks at the newest {MAX_COMMITS} commits of {parts[0]} only.")
-        for commit in commits[:MAX_COMMITS]:
-            diff = _commit_diff(repository, commit)
-            if not diff:
-                continue
+        diffs = {
+            commit: diff
+            for commit in commits[:MAX_COMMITS]
+            if (diff := _commit_diff(repository, commit))
+        }
+        leaks = _leaks(repository, session, diffs)
+        for commit, diff in diffs.items():
             try:
-                verdict = _check(repository, session, "proposed", diff, commit)
+                verdict = _check(repository, session, "proposed", diff, commit, leaks.get(commit))
             except UnreachableError as error:
                 names = repository.run(
                     "diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "-z", commit

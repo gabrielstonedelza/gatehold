@@ -48,6 +48,7 @@ from gatehold.store.outbox import Outbox
 from gatehold.store.packages import Packages
 from gatehold.store.pins import Pins
 from gatehold.store.register import Register
+from gatehold.store.reviews import Reviews
 from gatehold.store.switches import KillSwitches
 from gatehold.store.tokens import ApiTokens, EnrollmentTokens
 from gatehold.store.vault import Vault
@@ -81,6 +82,7 @@ class Store:
     approvals: Approvals
     cases: Cases
     code: Code
+    reviews: Reviews
     live: Live
     outbox: Outbox
     exporters: Exporters
@@ -171,6 +173,7 @@ class Store:
             approvals=approvals,
             cases=Cases(write),
             code=code,
+            reviews=Reviews(database, write, engine, options),
             live=live,
             outbox=outbox,
             exporters=Exporters(database, write, outbox, vault, local_only=settings.local_only),

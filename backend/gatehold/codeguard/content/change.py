@@ -34,6 +34,14 @@ class Row:
     """Without comments, as far as that is easy to tell."""
 
 
+def is_for_show(path: str) -> bool:
+    """Tests, documentation and examples."""
+    name = normalize(path)
+    return not is_about_code(name) or bool(
+        re.search(r"(?:^|/)(?:examples?|samples?|benchmarks?|fixtures?)/", name)
+    )
+
+
 class Block(list[Row]):
     """Lines that follow each other. Their code is joined once, because most rules look around every
     line, and a hook waits for all of them."""
@@ -95,9 +103,7 @@ class Change:
     @cached_property
     def is_test(self) -> bool:
         """Tests and documentation talk about attacks and passwords all the time."""
-        return not is_about_code(self.name) or bool(
-            re.search(r"(?:^|/)(?:examples?|samples?|benchmarks?|fixtures?)/", self.name)
-        )
+        return is_for_show(self.name)
 
     @cached_property
     def blocks(self) -> list[Block]:

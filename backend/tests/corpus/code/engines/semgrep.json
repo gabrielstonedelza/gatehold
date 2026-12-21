@@ -1,0 +1,99 @@
+{
+ "version": "1.190.0",
+ "results": [
+  {
+   "check_id": "Users.712189512asare.Documents.development.claudeprojects.GateHold.backend.gatehold.codeguard.python-command-injection",
+   "path": "/tmp/gatehold-x/0/app.py",
+   "start": {
+    "line": 5,
+    "col": 5,
+    "offset": 33
+   },
+   "end": {
+    "line": 5,
+    "col": 28,
+    "offset": 56
+   },
+   "extra": {
+    "message": "A shell command is put together from variables. Pass a list of arguments, without a shell.",
+    "metadata": {
+     "cwe": [
+      "CWE-78"
+     ],
+     "confidence": "medium"
+    },
+    "severity": "ERROR",
+    "fingerprint": "requires login",
+    "lines": "requires login",
+    "validation_state": "NO_VALIDATOR",
+    "engine_kind": "OSS"
+   }
+  },
+  {
+   "check_id": "Users.712189512asare.Documents.development.claudeprojects.GateHold.backend.gatehold.codeguard.python-command-injection",
+   "path": "/tmp/gatehold-x/0/app.py",
+   "start": {
+    "line": 6,
+    "col": 5,
+    "offset": 61
+   },
+   "end": {
+    "line": 6,
+    "col": 28,
+    "offset": 84
+   },
+   "extra": {
+    "message": "A shell command is put together from variables. Pass a list of arguments, without a shell.",
+    "metadata": {
+     "cwe": [
+      "CWE-78"
+     ],
+     "confidence": "medium"
+    },
+    "severity": "ERROR",
+    "fingerprint": "requires login",
+    "lines": "requires login",
+    "validation_state": "NO_VALIDATOR",
+    "engine_kind": "OSS"
+   }
+  },
+  {
+   "check_id": "Users.712189512asare.Documents.development.claudeprojects.GateHold.backend.gatehold.codeguard.script-unescaped-html",
+   "path": "/tmp/gatehold-x/1/a.ts",
+   "start": {
+    "line": 1,
+    "col": 1,
+    "offset": 0
+   },
+   "end": {
+    "line": 1,
+    "col": 29,
+    "offset": 28
+   },
+   "extra": {
+    "message": "Text with variables is put into the page as HTML. Use textContent, or clean it first.",
+    "metadata": {
+     "cwe": [
+      "CWE-79"
+     ],
+     "confidence": "medium"
+    },
+    "severity": "WARNING",
+    "fingerprint": "requires login",
+    "lines": "requires login",
+    "validation_state": "NO_VALIDATOR",
+    "engine_kind": "OSS"
+   }
+  }
+ ],
+ "errors": [],
+ "paths": {
+  "scanned": [
+   "/tmp/gatehold-x/0/app.py",
+   "/tmp/gatehold-x/1/a.ts"
+  ]
+ },
+ "engine_requested": "OSS",
+ "skipped_rules": [],
+ "profiling_results": []
+}

@@ -4,7 +4,7 @@ Off unless an administrator adds a key for Anthropic or OpenAI under **Settings*
 can summarize a case, explain a detection, and turn a question such as "Which agents read secrets this
 week?" into a search. Without a key, Gatehold contacts no AI provider.
 
-- Nothing is sent by itself. Whoever asks first sees the whole request, and what they saw is what is
+- Nothing is sent by itself, except by the [AI reviewer of code](code-guard.md#ai-reviewer), which has a switch of its own and is off at first. Whoever asks first sees the whole request, and what they saw is what is
   sent. The audit log notes it.
 - For a case or a detection: titles, explanations, times, decisions, and the names of agents, servers
   and tools. Arguments, results, excerpts and notes only if the administrator allows that. Secrets that
@@ -30,4 +30,4 @@ offered, and shows which one it was. `GATEHOLD_ANALYST_URL` sends requests to a 
 4. Read the request. Nothing has been sent yet.
 5. Send it, and check the answer against the evidence.
 
-To stop, select **Delete the key**. Summaries that were written stay.
+To stop, select **Delete the key**. This also switches off the AI reviewer. Summaries that were written stay.

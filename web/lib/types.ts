@@ -473,7 +473,7 @@ export type AnalystState = {
   locked: boolean;
 };
 export type PrivacyWay = {
-  kind: "exporter" | "analyst" | "server" | "packages";
+  kind: "exporter" | "analyst" | "reviewer" | "server" | "packages";
   name: string;
   host: string | null;
   here: boolean;
@@ -495,6 +495,7 @@ export type PrivacyState = {
   };
   ways: PrivacyWay[];
 };
+export type ReviewerState = { enabled: boolean; ready: boolean; today: number; most_a_day: number };
 export type AnalystTask = "summarize_case" | "explain_detection" | "ask" | "suggest_profile";
 export type AnalystPreview = { id: string; url: string; body: Record<string, unknown> };
 export type AnalystResult = {

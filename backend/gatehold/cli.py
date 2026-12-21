@@ -24,6 +24,8 @@ class Subject(StrEnum):
     MESSAGES = "messages"
     AIBOM = "aibom"
     """The inventory of agents, servers and tools (addendum 01, A9)."""
+    CODE = "code"
+    """Which agent changed which code (addendum 02, section 7)."""
 
 
 class ExportFormat(StrEnum):
@@ -252,7 +254,7 @@ def export(
         Path | None, typer.Option("--output", "-o", help="A new file. Printed if not given.")
     ] = None,
 ) -> None:
-    """Write out detections, cases or messages that are stored, or the AI-BOM.
+    """Write out detections, cases, messages or changes to code that are stored, or the AI-BOM.
 
     The AI-BOM lists agents, MCP servers, tools, pins and profiles as CycloneDX 1.6 JSON or CSV.
     To send new records to other systems as they happen, add an exporter in the console.
@@ -272,6 +274,10 @@ def export(
         if format not in bom:
             raise _fail("The AI-BOM is written as cyclonedx or csv.")
         path, query = "/api/aibom", {"format": format.value}
+    elif what is Subject.CODE:
+        if format not in (None, ExportFormat.JSONL):
+            raise _fail("Changes to code are written as jsonl.")
+        path, query = "/api/code/ledger", {"since": since.isoformat()}
     else:
         format = format or ExportFormat.JSONL
         if format in bom:
@@ -547,6 +553,7 @@ def install_claude_code(
         "and is safe. They learn its name and version, and never your code. An administrator can "
         "turn this off, or name private packages, under Privacy in the console."
     )
+    _scanners()
     _try_hook()
 
 
@@ -583,7 +590,16 @@ def install_git(
         raise _fail(str(error)) from None
     for note in notes:
         typer.echo(note)
+    _scanners()
     _try_hook()
+
+
+def _scanners() -> None:
+    from gatehold.codeguard import install
+
+    typer.echo("Optional scanners, which run on this computer after a turn and after a commit:")
+    for line in install.scanners():
+        typer.echo(f"  {line}")
 
 
 @uninstall_app.command("claude-code")

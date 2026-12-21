@@ -193,6 +193,43 @@ class Analyst:
             data, refs = evidence.about_case(db, case, detections, total, in_order, content=content)
             return data, refs, f"case:{about}"
 
+    async def ask_unseen(
+        self,
+        task: str,
+        target: str,
+        *,
+        system: str,
+        message: str,
+        schema: dict[str, Any],
+        actor: str,
+    ) -> Answer:
+        """Without a person who looks at the request first. Only for what an administrator switched
+        on knowing that, which the caller has to check."""
+        settings = await to_thread.run_sync(self.settings)
+        key = await to_thread.run_sync(self._store.analyst.key, settings)
+        body = build(
+            settings.provider,
+            settings.model,
+            system=system,
+            message=message,
+            schema=schema,
+            effort="medium",
+        )
+
+        def note() -> None:
+            self._store.analyst.note_request(
+                target, task, settings=settings, characters=len(to_json(body)), actor=actor
+            )
+
+        await to_thread.run_sync(note)
+        async with self._sending:
+            return await ask(
+                settings.provider,
+                self._gateway or ADDRESSES[settings.provider],
+                key,
+                body,
+            )
+
     def _keep(self, prepared: Prepared) -> None:
         for key, old in list(self._prepared.items()):
             if old.expires < time.monotonic() or len(self._prepared) >= MAX_PREPARED:

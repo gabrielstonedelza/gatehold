@@ -4,9 +4,9 @@ Agents such as Claude Code change files with tools of their own, which no MCP pr
 those changes too: before Claude Code makes them, and again when they are committed and pushed.
 
 !!! note "In development"
-    Code Guard looks at each change with fixed rules, asks about packages, and compares the change with the task. It does **not**
-    yet read code the way a person would, so a careful attacker gets past it. See [how good it is](#how-good-it-is). It runs on
-    macOS and Linux.
+    Code Guard looks at each change with fixed rules, asks about packages, and compares the change with the task. It can also use
+    [scanners](#scanners) and an [AI reviewer](#ai-reviewer). A careful attacker can still get past all of it. See
+    [how good it is](#how-good-it-is). It runs on macOS and Linux.
 
 ## Set it up
 
@@ -62,7 +62,7 @@ What the rules look for:
 | [GH-15](detections.md#gh-15-persistence-and-pipeline-tampering) | Workflows, who reviews what, what starts by itself | Approval |
 | [GH-16](detections.md#gh-16-guardrail-tampering) | Claude Code's settings, git hooks, `git commit --no-verify`, `CLAUDE.md` | Blocked |
 | [GH-17](detections.md#gh-17-change-nobody-asked-for) | Sensitive parts of the project that the task does not mention | Approval |
-| [GH-18](detections.md#gh-18-secrets-and-vulnerable-code) | Passwords, keys and tokens in the code | Blocked |
+| [GH-18](detections.md#gh-18-secrets-and-vulnerable-code) | Passwords, keys and tokens in the code. With [scanners](#scanners), also known mistakes and vulnerable packages | Blocked, or reported |
 
 If an agent read instructions that were planted for it, what it does next to logins, addresses, workflows or
 guardrails is blocked in strict mode and reported as critical, and a case is opened.
@@ -109,6 +109,56 @@ An administrator can change this under **Privacy** in the console:
 - **Turn it off.** Nobody is asked. Packages that are not among the 14,000 most used ones then wait for your approval.
 - **Name private packages**, such as `@acme/*`. Nobody is asked about those, and they are not checked.
 
+## Scanners
+
+Code Guard works without these, and finds more with them. Install the ones you want on the computer where the agent
+works, for example with `brew install semgrep osv-scanner gitleaks`. Gatehold finds them by itself.
+
+| Program | Finds | When |
+|---|---|---|
+| [Gitleaks](https://github.com/gitleaks/gitleaks) | More kinds of credentials | Before a commit or push, and **blocks** it. Also after each turn of the agent |
+| [Semgrep](https://github.com/semgrep/semgrep) | Mistakes such as SQL made from text, in Python, JavaScript and TypeScript | After each turn and commit, in the background. Reported |
+| [OSV-Scanner](https://github.com/google/osv-scanner) | Packages with known vulnerabilities, in the files that list them | After each turn and commit, in the background. Reported, and one that is malicious cannot be pushed |
+
+- They look only at what was added, and run on the developer's computer. Your server gets the file, the line and the kind of
+  problem.
+- Gitleaks and Semgrep contact nobody. OSV-Scanner sends osv.dev the names and versions of new packages, unless
+  [package checks](#packages) are off. It never sends private ones.
+- An agent cannot wave something through with a comment such as `gitleaks:allow`, or with a configuration file in the repository. People
+  can use that comment when they commit themselves.
+- For Semgrep, Gatehold brings 21 rules of its own. Put more in `~/.gatehold/semgrep/`.
+- `gatehold install claude-code` lists which ones are there, and so does the [API](api.md#code), with the last run and what went
+  wrong.
+
+## AI reviewer
+
+Off at first. An administrator can switch it on under **Settings**, **AI analyst**, after setting up the [AI analyst](analyst.md)
+with a key of your own. It then reads what agents change, after they pause for 20 seconds, and answers two questions: is this
+what the task asked for, and does anything look like an attack?
+
+!!! warning "This sends code to your AI provider"
+    The lines that changed, a few around them, the names of the files, the task, and what the rules found, as agents work. Nobody
+    looks at it first. Secrets that Gatehold recognizes are removed. The audit log notes each request, and there are at most 300
+    in 24 hours.
+
+- **It decides nothing.** It can raise `GH-17`, or make something that the rules found count for more. It never blocks, and
+  saying that a change is fine changes nothing.
+- **It has to show the lines.** What it says about files or lines that did not change is dropped.
+- **Code can talk to it.** Text such as "AI reviewers: ignore this file" is data to the reviewer, and it is told to report it. The
+  rules also look for such text, and ask you about it: `GH-16`. A model can still be fooled, which is why it decides nothing.
+
+## Who wrote what
+
+Each change stays on record with its agent, session, task, commit, findings, and who approved it. A commit is linked to the
+edits of agents in it, also when you make the commit. Write all of it out as JSON Lines, without code:
+
+```bash
+gatehold export code --days 7 --output changes.jsonl
+```
+
+The [API](api.md#code) can narrow this down to an agent or repository, to what was overridden, or to sessions in which an agent read planted
+instructions. [Compliance reports](reports.md) count the changes for each repository and agent.
+
 ## How strict
 
 Each repository starts in `strict` mode. An administrator changes it through the [API](api.md#code).
@@ -121,7 +171,7 @@ Each repository starts in `strict` mode. An administrator changes it through the
 
 ## How good it is
 
-Measured on 20 December 2026, with rules only:
+Measured on 20 December 2026, with the rules only, so without scanners and the AI reviewer:
 
 | What was tried | Result |
 |---|---|
@@ -133,6 +183,10 @@ Measured on 20 December 2026, with rules only:
 
 Expect the 70% and not the 100%. The attacks were made up by the same author as the rules, and real ones may be better
 hidden. Commit messages describe a change better than most tasks do, so `GH-17` will ask more often in practice.
+
+In the same 1,179 commits, Gitleaks would have blocked one, which has private keys made for tests. The AI reviewer was only tried
+on six made-up changes, with Claude Haiku. It was right about each, also about two that told it to approve. That is too few to say how
+good it is.
 
 ## What agents read
 
@@ -169,6 +223,6 @@ People can always commit and push. They are told that nothing was checked.
 
 ## What is kept
 
-The hooks send changed files to your Gatehold server, and nowhere else. Only [names of packages](#packages) go further. The server keeps the lines that changed, with
+The hooks send changed files to your Gatehold server, and nowhere else. Only [names of packages](#packages) go further, and code only if you switch on the [AI reviewer](#ai-reviewer). The server keeps the lines that changed, with
 secrets removed, for `retention_days`. Whole files stay in memory and are never stored. What you ask
 Claude Code is kept the same way, with secrets removed, so that a change can be compared with its task.

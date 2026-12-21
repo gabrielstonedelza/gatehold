@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -18,25 +19,26 @@ from sqlalchemy import Engine, String, and_, cast, func, or_, update
 from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
-from gatehold.codeguard import commands, content, diff, evidence, paths, zones
+from gatehold.codeguard import commands, content, diff, evidence, paths, scanners, zones
 from gatehold.codeguard.catalog import ALL
 from gatehold.codeguard.content.code import SECRET, TEST_SECRET, without_credentials
 from gatehold.codeguard.names import (
     CapturePoint,
     CodeDecision,
     CodeMode,
-    FindingSource,
     OverrideScope,
     Zone,
 )
 from gatehold.codeguard.packages import RULES as PACKAGES
-from gatehold.codeguard.packages import Package, added_by, in_command
+from gatehold.codeguard.packages import Package, added_by, in_command, is_private
 from gatehold.codeguard.report import (
     ChangeReport,
     CommandReport,
     PromptReport,
     ReadingReport,
     RepoInfo,
+    ScanReport,
+    ScanStart,
     SessionId,
 )
 from gatehold.codeguard.rules import (
@@ -66,6 +68,7 @@ from gatehold.store.models import (
     CodeChange,
     CodeFinding,
     CodeGuardConfig,
+    CodeReview,
     CodeSession,
     Detection,
     DetectionStatus,
@@ -86,6 +89,8 @@ MAX_APPROVED_LINES = 5_000
 APPROVAL_LASTS = timedelta(hours=1)
 """Until the agent has to have tried again."""
 EXCEPTION_LASTS = timedelta(days=90)
+COMMITTED_WITHIN = timedelta(days=30)
+"""After an agent wrote something, it is looked for in commits."""
 AFTER_INJECTION = {"GH-10", "GH-12", "GH-15", "GH-16"}
 """Section 3.1: critical if the agent read injected instructions before."""
 WITH_SCOPE = {"GH-10", "GH-11", "GH-12", "GH-16"}
@@ -159,6 +164,18 @@ def _hash(text: str) -> str:
 def _root_hash(info: RepoInfo) -> str:
     root = paths.plain(info.checkout_of or info.root)
     return hashlib.sha256(f"{info.host}\0{root}".encode("utf-8", "replace")).hexdigest()
+
+
+_HAPPENED = (CodeDecision.ALLOWED, CodeDecision.APPROVED, CodeDecision.OVERRIDDEN)
+
+
+def _significant(diff_text: str) -> set[str]:
+    """Lines that are added or removed and that say something, with their mark."""
+    return {
+        f"{line[0]}{text}"
+        for line in diff_text.split("\n")
+        if line[:1] in ("+", "-") and len(text := line[1:].strip()) >= 4
+    }
 
 
 def _reference() -> str:
@@ -309,6 +326,9 @@ class Code:
         wanted: list[tuple[_Change, dict[Package, int | None]]] = []
         # Before the database is locked: this takes the time.
         budget = content.Budget()
+        leaks: dict[str, list[tuple[int, str]]] = {}
+        for leak in report.leaks:
+            leaks.setdefault(leak.path, []).append((leak.line, leak.rule))
         for file, before, after in report.changes():
             kept = evidence.collect(file, before, after)
             path = located(file.path, report.repo)
@@ -326,6 +346,13 @@ class Code:
                 kinds = ", ".join(sorted(kept.credentials)).replace("_", " ")
                 rule = TEST_SECRET if change.is_test else SECRET
                 found.append(Found(rule, f"it adds what looks like a credential ({kinds})", path))
+            elif file.path in leaks:
+                texts_at = {line.new: line.text for line in added}
+                found += [
+                    scanners.leaked(path, number, kind, texts_at[number])
+                    for number, kind in leaks[file.path]
+                    if number in texts_at
+                ]
             shown = without_credentials(kept.diff)
             row = CodeChange(
                 reference=_reference(),
@@ -362,7 +389,7 @@ class Code:
                 changes = [self._recorded(db, row) for row in known]
             else:
                 self._complete(db, session, changes)
-            return self._judge(
+            judgement = self._judge(
                 db,
                 repo,
                 session,
@@ -372,6 +399,10 @@ class Code:
                 blocks=report.stage != "done" and (session is not None or not report.commit_sha),
                 only_blocked=report.stage == "check",
             )
+            if report.commit_sha and not known:
+                for one in changes:
+                    self._link(db, repo, one.row, report.commit_sha)
+            return judgement
 
     def command(self, report: CommandReport, who: Who) -> Judgement:
         """A shell command before it runs. Recorded only if there is something about it."""
@@ -403,6 +434,126 @@ class Code:
             repo = self._repo(db, report.repo)
             session = self._session(db, report.session, who)
             return self._judge(db, repo, session, changes, config, blocks=True)
+
+    @staticmethod
+    def _link(db: DbSession, repo: Repo, commit: CodeChange, commit_sha: str) -> None:
+        """Notes the commit with what agents wrote of it, whoever made the commit. Told by the
+        lines, because a file is often edited several times before it is committed."""
+        wanted = _significant(commit.diff_redacted)
+        if not wanted:
+            return
+        written = db.exec(
+            select(CodeChange)
+            .where(CodeChange.repo_id == repo.id, CodeChange.file_path == commit.file_path)
+            .where(CodeChange.capture_point != CapturePoint.GIT_HOOK)
+            .where(col(CodeChange.commit_sha).is_(None))
+            .where(col(CodeChange.decision).in_(_HAPPENED))
+            .where(CodeChange.ts >= now() - COMMITTED_WITHIN)
+            .order_by(col(CodeChange.ts).desc())
+            .limit(200)
+        )
+        for one in written:
+            if wanted & _significant(one.diff_redacted):
+                one.commit_sha = commit_sha
+                db.add(one)
+
+    # --- From the scanners on the developer's computer
+
+    def start_scan(self, report: ScanStart) -> Repo:
+        """Notes which scanners are there."""
+        with self._write() as db:
+            repo = self._repo(db, report.repo)
+            self._note_engines(repo, report)
+            db.add(repo)
+            db.flush()
+            db.refresh(repo)
+            db.expunge(repo)
+        return repo
+
+    @staticmethod
+    def _note_engines(repo: Repo, report: ScanStart | ScanReport) -> None:
+        kept = dict(repo.engines_available)
+        for name, one in report.engines.items():
+            before = kept.get(name, {})
+            kept[name] = {
+                "state": one.state,
+                "version": one.version,
+                "problem": Redactor().text(one.problem) if one.problem else None,
+                "last_run": now().isoformat() if one.ran else before.get("last_run"),
+            }
+        repo.engines_available = kept
+
+    def scanned(self, report: ScanReport, who: Who | None) -> int:
+        """Puts what scanners found next to the changes that it is about. Returns how much of it is
+        new. It is too late to block these, but an agent cannot push a commit with a credential."""
+        by_path: dict[str, list[Found]] = {}
+        for given in report.findings:
+            path = located(given.path, report.repo)
+            by_path.setdefault(path, []).append(scanners.normalized(given, path))
+        count = 0
+        with self._recording() as db:
+            repo = self._repo(db, report.repo)
+            self._note_engines(repo, report)
+            db.add(repo)
+            session = self._session(db, report.session, who)
+            config = db.get(CodeGuardConfig, repo.id) or CodeGuardConfig(repo_id=repo.id)
+            for path, found in by_path.items():
+                row = self._scanned_change(db, repo, session, report.commit_sha, path)
+                if row is None:
+                    continue  # nothing that an agent changed
+                change = _Change(row, found)
+                self._excepted(config, change)
+                new = [
+                    one
+                    for one in self._not_known(db, change)
+                    if not (one.item and is_private(one.item, config.allow_packages))
+                ]
+                agent = db.get(Agent, row.agent_id) if row.agent_id else None
+                self._report(db, repo, row, new, agent, quiet=False, injection=None)
+                count += len(new)
+        return count
+
+    @staticmethod
+    def _scanned_change(
+        db: DbSession, repo: Repo, session: CodeSession | None, commit_sha: str | None, path: str
+    ) -> CodeChange | None:
+        query = select(CodeChange).where(
+            CodeChange.repo_id == repo.id, CodeChange.file_path == path
+        )
+        if commit_sha is not None:
+            query = query.where(
+                CodeChange.commit_sha == commit_sha,
+                CodeChange.capture_point == CapturePoint.GIT_HOOK,
+            )
+        elif session is not None:
+            query = query.where(CodeChange.session_id == session.id).where(
+                col(CodeChange.decision).in_(_HAPPENED)
+            )
+        else:
+            return None
+        return db.exec(query.order_by(col(CodeChange.ts).desc())).first()
+
+    @staticmethod
+    def _not_known(db: DbSession, change: _Change) -> list[Found]:
+        """Without what was found before. Lines move while an agent works, so findings of one kind
+        in one file are counted and not compared by line."""
+        row = change.row
+        earlier = select(CodeFinding.rule_id, CodeFinding.item)
+        if row.session_id and row.capture_point is not CapturePoint.GIT_HOOK:
+            earlier = earlier.join(CodeChange, col(CodeChange.id) == CodeFinding.change_id).where(
+                CodeChange.session_id == row.session_id, CodeChange.file_path == row.file_path
+            )
+        else:
+            earlier = earlier.where(CodeFinding.change_id == row.id)
+        left = Counter((rule_id, item) for rule_id, item in db.exec(earlier))
+        new = []
+        for one in change.found:
+            key = (one.rule.id, one.item)
+            if left[key] > 0:
+                left[key] -= 1
+            else:
+                new.append(one)
+        return new
 
     def reading(self, report: ReadingReport, who: Who) -> str | None:
         """What an agent read with a tool of its own. Returns a warning for it, if the text has
@@ -675,7 +826,9 @@ class Code:
     def _committed(db: DbSession, repo: Repo, commit_sha: str | None) -> list[CodeChange]:
         if commit_sha is None:
             return []
-        query = select(CodeChange).where(CodeChange.repo_id == repo.id)
+        query = select(CodeChange).where(
+            CodeChange.repo_id == repo.id, CodeChange.capture_point == CapturePoint.GIT_HOOK
+        )
         return list(db.exec(query.where(CodeChange.commit_sha == commit_sha)))
 
     def _judge(
@@ -843,6 +996,7 @@ class Code:
         redactor = Redactor()
         for one in found:
             rule = one.rule
+            item = one.item or (one.subject if rule.class_code in ("GH-12", "GH-13") else None)
             finding = CodeFinding(
                 change_id=row.id,
                 class_code=rule.class_code,
@@ -850,13 +1004,13 @@ class Code:
                 severity=Severity(rule.severity),
                 confidence=Confidence(rule.confidence),
                 line_start=one.line,
-                line_end=one.line,
+                line_end=max(one.last or one.line, one.line) if one.line else None,
                 explanation=redactor.text(one.why),
-                item=redactor.text(one.subject) if rule.class_code in ("GH-12", "GH-13") else None,
+                item=redactor.text(item) if item else None,
                 fix_hint=rule.advice,
                 cwe_ids=list(rule.cwe),
                 attack_ids=list(rule.attack),
-                source=FindingSource.RULES,
+                source=one.source,
             )
             db.add(finding)
             db.flush()
@@ -1023,13 +1177,14 @@ class Code:
             if change.decision is CodeDecision.WAITING:
                 raise StillWaitingError
             # What is committed already was not stopped, but cannot be pushed.
-            if not findings or not (change.decision is CodeDecision.BLOCKED or change.commit_sha):
+            committed = change.commit_sha and change.capture_point is CapturePoint.GIT_HOOK
+            if not findings or not (change.decision is CodeDecision.BLOCKED or committed):
                 raise NotStoppedError
             rules = sorted({one.rule_id for one in findings})
             made = Override(
                 change_id=change.id, scope=scope, reason=reason, actor=actor, rules=rules
             )
-            if change.commit_sha:
+            if committed:
                 change.decision, made.used_at = CodeDecision.OVERRIDDEN, now()
                 db.add(change)
             db.add(made)
@@ -1092,9 +1247,13 @@ class Code:
         zone: str | None = None,
         since: datetime | None = None,
         until: datetime | None = None,
+        after_injection: bool = False,
+        overridden: bool = False,
         **equal: Any,
     ) -> list[CodeChange]:
-        """Newest first. ``equal`` are columns and the values they must have."""
+        """Newest first. ``equal`` are columns and the values they must have. ``after_injection``:
+        only of sessions in which the agent read injected instructions. ``overridden``: only what a
+        person let happen although it was blocked."""
         query = select(CodeChange).order_by(col(CodeChange.ts).desc(), CodeChange.id)
         for name, wanted in equal.items():
             if wanted is not None:
@@ -1106,8 +1265,108 @@ class Code:
         if zone:
             # Zones are stored as a list in JSON, and no zone's name contains another in quotes.
             query = query.where(cast(CodeChange.zones, String).contains(f'"{zone}"'))
+        if after_injection:
+            # Calls through Gatehold do not say which session with code they belong to, so for
+            # those it is the agent, and the time.
+            through_gatehold = and_(
+                col(Detection.code_session_id).is_(None),
+                col(Detection.agent_id) == CodeSession.agent_id,
+                col(Detection.updated_at) >= CodeSession.started_at,
+                col(Detection.ts) <= CodeSession.last_seen,
+            )
+            sessions = (
+                select(CodeSession.id)
+                .join(
+                    Detection,
+                    or_(col(Detection.code_session_id) == CodeSession.id, through_gatehold),
+                )
+                .where(Detection.class_code == "GH-01")
+            )
+            query = query.where(col(CodeChange.session_id).in_(sessions))
+        if overridden:
+            query = query.where(col(CodeChange.id).in_(select(Override.change_id)))
         with DbSession(self._database) as db:
             return list(db.exec(query.limit(limit).offset(offset)))
+
+    def ledger(self, rows: list[CodeChange]) -> list[dict[str, Any]]:
+        """Records of changes for other systems (addendum 02, section 7), without any code."""
+        with DbSession(self._database) as db:
+            return [self._ledger_record(db, row) for row in rows]
+
+    @staticmethod
+    def _ledger_record(db: DbSession, row: CodeChange) -> dict[str, Any]:
+        repo = db.get(Repo, row.repo_id)
+        agent = db.get(Agent, row.agent_id) if row.agent_id else None
+        session = db.get(CodeSession, row.session_id) if row.session_id else None
+        request = (
+            db.get(ApprovalRequest, row.approval_request_id) if row.approval_request_id else None
+        )
+        review = db.get(CodeReview, row.review_id) if row.review_id else None
+        findings = db.exec(select(CodeFinding).where(CodeFinding.change_id == row.id))
+        overrides = db.exec(select(Override).where(Override.change_id == row.id))
+        return {
+            "type": "code_change",
+            "id": row.id,
+            "reference": row.reference,
+            "time": row.ts.isoformat(),
+            "repository": repo.name if repo else None,
+            "repository_id": row.repo_id,
+            "remote_url": repo.remote_url if repo else None,
+            "branch": row.branch,
+            "commit": row.commit_sha,
+            "file": row.file_path,
+            "old_file": row.old_path,
+            "kind": row.kind,
+            "lines_added": row.lines_added,
+            "lines_removed": row.lines_removed,
+            "hunk_hash": row.hunk_hash,
+            "sensitive": row.zones,
+            "agent": agent.name if agent else None,
+            "agent_id": row.agent_id,
+            "session": session.client_session if session else None,
+            "capture_point": row.capture_point.value,
+            "task_id": row.task_prompt_id,
+            "decision": row.decision.value,
+            "approver": (
+                request.decided_by if request and request.state is RequestState.APPROVED else None
+            ),
+            "overrides": [
+                {
+                    "time": one.ts.isoformat(),
+                    "by": one.actor,
+                    "scope": one.scope.value,
+                    "reason": one.reason,
+                }
+                for one in overrides
+            ],
+            "findings": [
+                {
+                    "class": one.class_code,
+                    "rule": one.rule_id,
+                    "severity": one.severity.value,
+                    "confidence": one.confidence.value,
+                    "lines": [one.line_start, one.line_end] if one.line_start else None,
+                    "source": one.source.value,
+                    "status": one.status.value,
+                    "explanation": one.explanation,
+                }
+                for one in findings
+            ],
+            "ai_review": (
+                {
+                    "model": review.model,
+                    "in_scope": review.in_scope,
+                    "confidence": review.confidence.value if review.confidence else None,
+                    "problem": review.problem,
+                }
+                if review
+                else None
+            ),
+        }
+
+    def review_of(self, change: CodeChange) -> CodeReview | None:
+        with DbSession(self._database) as db:
+            return db.get(CodeReview, change.review_id) if change.review_id else None
 
     def change(self, key: str) -> tuple[CodeChange, list[CodeFinding], TaskPrompt | None]:
         """By id or by reference."""

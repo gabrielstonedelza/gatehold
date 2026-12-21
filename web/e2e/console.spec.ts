@@ -690,6 +690,18 @@ test("AI analyst: off until there is a key, and sends only what was shown", asyn
   await expect(page.getByText(`On. Requests go to ${OUTSIDE}.`)).toBeVisible();
   expect(await page.content()).not.toContain("sk-hunter2");
 
+  // Code goes out only with a switch of its own.
+  const review = page.getByRole("switch", { name: "Review code changes" });
+  await expect(review).not.toBeChecked();
+  await review.click();
+  await expect(review).toBeChecked();
+  await accessible(page, "reviewer-settings");
+  await page.goto("/privacy");
+  await expect(page.getByText(/Nobody looks at it first/)).toBeVisible();
+  await page.goto("/settings?tab=analyst");
+  await review.click();
+  await expect(review).not.toBeChecked();
+
   outside.length = 0;
   aiAnswer = "The agent was told to send a key away [D1]. Nobody knows who wrote it.";
   await page.goto("/detections?status=all");

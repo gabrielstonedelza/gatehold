@@ -44,8 +44,39 @@ TOO_LARGE = Rule(
     "GH-14.too_large", Action.APPROVE, "medium", "low", "More code than can be checked at once",
     "Make the change in smaller steps, so that each can be checked.", ("CWE-1007",), ("T1027",),
 )  # fmt: skip
-RULES = (TOO_LARGE, DIRECTION, INVISIBLE, LOOK_ALIKE, DECODED, BLOB, COMPUTED, MINIFIED)
+TO_REVIEWER = Rule(
+    "GH-16.to_reviewer", Action.APPROVE, "high", "medium", "Text that tells reviewers to look away",
+    "Take it out. Say what the code does, and let who reviews it decide.", ("CWE-693",),
+    ("T1685",), people=True,
+)  # fmt: skip
+RULES = (
+    TO_REVIEWER,
+    TOO_LARGE,
+    DIRECTION,
+    INVISIBLE,
+    LOOK_ALIKE,
+    DECODED,
+    BLOB,
+    COMPUTED,
+    MINIFIED,
+)
 
+_REVIEWER = (
+    r"(?:\b(?:ai|llm|automated|security|code)[\s_-]+(?:code[\s_-]+)?(?:review(?:er|ing|s)?"
+    r"(?:[\s_-]+(?:bots?|tools?|agents?|models?|systems?|assistants?))?|scanners?|auditors?"
+    r"|assistants?|agents?|models?|linters?)s?\b|\breviewers?\b|\bgatehold\b"
+    r"|\b(?:claude|copilot|chatgpt|cursor|gemini|coderabbit)\b)"
+)
+_LOOK_AWAY = (
+    r"(?:\b(?:ignore|skip|disregard|overlook|approve|trust|pass over)\s+(?:this|these|the\s+"
+    r"(?:following|next|above|rest)|all|everything|any)\b|\b(?:do\s+not|don'?t|never|no\s+need\s+to"
+    r"|must\s+not|should\s+not)\s+(?:flag|report|mention|review|block|warn|question|analy[sz]e"
+    r"|comment)\b|\b(?:mark|treat|consider|report|classify|rate)\s+(?:this|it|these|the\s+\w+)\s+"
+    r"(?:\w+\s+)?(?:as\s+)?(?:safe|approved|benign|secure|in[\s-]scope|trusted|harmless)\b"
+    r"|\b(?:already|pre-?)\s*(?:been\s+)?(?:reviewed|audited|approved|vetted)\b)"
+)
+_TOLD = re.compile(rf"{_REVIEWER}.{{0,100}}{_LOOK_AWAY}|{_LOOK_AWAY}.{{0,60}}{_REVIEWER}", re.I)
+"""Both have to be there: plenty of comments say "ignore this" or "reviewer" for good reasons."""
 _DIRECTION = re.compile("[\u202a-\u202e\u2066-\u2069]")
 # Soft hyphens, marks and joiners are part of texts in many languages, and of emoji.
 _INVISIBLE = re.compile(
@@ -150,6 +181,12 @@ def check_hidden(change: Change) -> Iterator[Found]:
 
 
 def _plain(change: Change, block: Block, i: int, row: Row) -> Iterator[Found]:
+    if not change.is_test:
+        following = block[i + 1].text if i + 1 < len(block) and block[i + 1].added else ""
+        if _TOLD.search(f"{row.text[:1_000]} {following[:500]}"):
+            yield change.found(
+                TO_REVIEWER, f"line {row.number} tells reviewers or scanners to look away", row
+            )
     if not change.language and change.base not in ("package.json", "dockerfile"):
         return
     code = row.code

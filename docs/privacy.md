@@ -20,6 +20,7 @@ another computer, even if an administrator sets that up in the console:
 | Exporters to a file, or to a program on this computer | Work | Work |
 | Exporters to another computer | Refused | Work, once added |
 | AI analyst | Off, unless `GATEHOLD_ANALYST_URL` points to a gateway on this computer | Works, once a key is added |
+| [AI reviewer of code](code-guard.md#ai-reviewer) | Off in the same way | Off, until an administrator switches it on. Then it sends what agents change in code by itself, without the secrets that Gatehold recognizes |
 | [Code Guard](code-guard.md#packages) asks npm, PyPI and osv.dev about new packages | Works, until an administrator turns it off under **Privacy**. Sends the name and version of a package, and nothing that was recorded | Works the same |
 
 "This computer" means `localhost`, `127.0.0.1`, `::1`, and `host.docker.internal`, which is how a

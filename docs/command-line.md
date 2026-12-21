@@ -75,6 +75,8 @@ gatehold export detections --days 7 --format jsonl --output detections.jsonl
 
 `--format` is `jsonl` or `cef`. Without `--output`, the result is printed.
 
+`gatehold export code` writes which agent [changed which code](code-guard.md#who-wrote-what).
+
 `gatehold export aibom` writes the [AI-BOM](aibom.md), with `--format cyclonedx` (the
 default) or `csv`.
 

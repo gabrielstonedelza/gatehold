@@ -41,6 +41,12 @@ If the message says that the server cannot be reached, start Gatehold. If it say
 missing, install Gatehold again, then run `gatehold install claude-code`. To go on without it, run
 `gatehold uninstall claude-code`.
 
+## A scanner of Code Guard finds nothing
+
+Run `gatehold install claude-code` again. It lists the [scanners](code-guard.md#scanners) that it finds, with their versions. A program
+that is in the repository itself is not used. They run after the agent's turn and after a commit, and take some seconds. If one
+failed, `GET /api/code/repos` says why.
+
 ## Policies do not change
 
 If a policy file has a mistake, the last version that worked stays in force, and every page of the console says

@@ -81,6 +81,30 @@ def connect(settings: Settings) -> Path:
     return path
 
 
+# --- Scanners
+
+SCANNERS = {
+    "semgrep": ("mistakes in code", "https://semgrep.dev/docs/getting-started/quickstart"),
+    "osv-scanner": ("packages with known vulnerabilities", "https://google.github.io/osv-scanner/"),
+    "gitleaks": ("more kinds of credentials", "https://github.com/gitleaks/gitleaks"),
+}
+"""What each adds, and where to get it."""
+
+
+def scanners() -> list[str]:
+    """Which of the optional ones are here, for people."""
+    from gatehold.codeguard.deep import installed
+
+    there = installed()
+    lines = []
+    for name, (finds, address) in SCANNERS.items():
+        if name in there:
+            lines.append(f"{name} {there[name]['version'] or ''}".strip() + f": finds {finds}.")
+        else:
+            lines.append(f"{name} is not installed. It would find {finds}: {address}")
+    return lines
+
+
 # --- Claude Code
 
 
@@ -133,6 +157,7 @@ def _entries(file: Path, *, fails_closed: bool) -> dict[str, list[Json]]:
         "PostToolUse": [shell, reads],
         "PostToolUseFailure": [shell],
         "UserPromptSubmit": [{"hooks": [relaxed]}],
+        "Stop": [{"hooks": [relaxed]}],
     }
 
 

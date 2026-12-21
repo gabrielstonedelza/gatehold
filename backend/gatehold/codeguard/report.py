@@ -15,6 +15,8 @@ MAX_FILES = 2_000
 type Path = Annotated[str, StringConstraints(min_length=1, max_length=4_096)]
 type Content = Annotated[str, StringConstraints(max_length=MAX_FILE)]
 type Name = Annotated[str, StringConstraints(min_length=1, max_length=200)]
+type Commit = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{7,64}$")]
+type Text = Annotated[str, StringConstraints(max_length=1_000)]
 
 
 class _Given(BaseModel):
@@ -86,6 +88,14 @@ class FileReport(_Given):
         return diff.compute(self.path, before, after, old_path=self.old_path), before, after
 
 
+class Leak(_Given):
+    """Where Gitleaks found a credential. Never which."""
+
+    path: Path
+    line: Annotated[int, Field(ge=1)]
+    rule: Name
+
+
 class ChangeReport(_Given):
     repo: RepoInfo
     capture_point: CapturePoint
@@ -97,7 +107,8 @@ class ChangeReport(_Given):
     files: list[FileReport] = Field(default=[], max_length=MAX_FILES)
     diff: Annotated[str, StringConstraints(max_length=16_000_000)] | None = None
     """Instead of files: what ``git diff`` wrote."""
-    commit_sha: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{7,64}$")] | None = None
+    commit_sha: Commit | None = None
+    leaks: list[Leak] = Field(default=[], max_length=500)
 
     def changes(self) -> list[tuple[FileDiff, str | None, str | None]]:
         """Raises ``DiffError`` if the diff cannot be read."""
@@ -148,6 +159,53 @@ class ReadingReport(_Given):
     source: Annotated[str, StringConstraints(max_length=4_096)] = ""
     """The file, address or command."""
     text: Annotated[str, StringConstraints(max_length=2_000_000)]
+
+
+class EngineState(_Given):
+    """Of a scanner on the developer's computer."""
+
+    state: Literal["ready", "missing", "off", "failed"]
+    """``off``: an administrator does not want package names to be looked up."""
+    version: Annotated[str, StringConstraints(max_length=40)] | None = None
+    problem: Text | None = None
+    ran: bool = False
+
+
+type Engines = dict[Literal["semgrep", "osv-scanner", "gitleaks"], EngineState]
+
+
+class ScanStart(_Given):
+    repo: RepoInfo
+    engines: Engines
+
+
+class EngineFinding(_Given):
+    engine: Literal["semgrep", "osv-scanner", "gitleaks"]
+    rule: Name
+    path: Path
+    line_start: Annotated[int, Field(ge=1)] | None = None
+    line_end: Annotated[int, Field(ge=1)] | None = None
+    message: Text = ""
+    severity: Literal["high", "medium", "low"] = "medium"
+    confidence: Literal["high", "medium", "low"] = "medium"
+    cwe: list[Annotated[str, StringConstraints(pattern=r"^CWE-\d{1,5}$")]] = Field(
+        default=[], max_length=10
+    )
+    package: Annotated[str, StringConstraints(max_length=300)] = ""
+    version: Annotated[str, StringConstraints(max_length=100)] = ""
+    ids: list[Annotated[str, StringConstraints(pattern=r"^[\w.:-]{1,60}$")]] = Field(
+        default=[], max_length=20
+    )
+
+
+class ScanReport(_Given):
+    """What the scanners found in a commit, or in what an agent changed since the last one."""
+
+    repo: RepoInfo
+    session: SessionId | None = None
+    commit_sha: Commit | None = None
+    engines: Engines
+    findings: list[EngineFinding] = Field(default=[], max_length=1_500)
 
 
 class PromptReport(_Given):

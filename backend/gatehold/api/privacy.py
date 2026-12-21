@@ -24,7 +24,7 @@ router = APIRouter()
 class Way(BaseModel):
     """One way out that somebody set up."""
 
-    kind: Literal["exporter", "analyst", "server", "packages"]
+    kind: Literal["exporter", "analyst", "reviewer", "server", "packages"]
     name: str
     host: str | None
     """Missing if it is a file, or if the address cannot be decrypted."""
@@ -85,6 +85,8 @@ def _ways(request: Request) -> list[Way]:
                 state=state,
             )
         )
+        if store.options.reviews_since is not None:
+            ways.append(ways[-1].model_copy(update={"kind": "reviewer"}))
     for name, url in sorted(settings.servers.items()):
         host = url.host or ""
         ways.append(Way(kind="server", name=name, host=host, here=is_here(host), state="on"))

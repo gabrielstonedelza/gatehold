@@ -17,9 +17,10 @@ from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
 from gatehold import __version__
+from gatehold.codeguard.names import CodeDecision
 from gatehold.control import ProfileMode, ReportType
 from gatehold.engine.engine import CLASSES
-from gatehold.events import Decision, PolicyMode, ServerStatus
+from gatehold.events import Decision, PolicyMode, ServerStatus, Severity
 from gatehold.store import audit
 from gatehold.store.models import (
     Agent,
@@ -29,12 +30,14 @@ from gatehold.store.models import (
     AuditLog,
     Case,
     CodeChange,
+    CodeFinding,
     Detection,
     DetectionStatus,
     Grant,
     KillSwitch,
     McpServer,
     Override,
+    Repo,
     ServerPin,
     Tool,
     UsageCap,
@@ -121,6 +124,23 @@ class Evidence:
                 for o in self.overrides
                 if (change := db.get(CodeChange, o.change_id)) is not None
             }
+            self.changes = [
+                c
+                for c in db.exec(
+                    select(CodeChange).where(
+                        CodeChange.ts >= period.since, CodeChange.ts < period.until
+                    )
+                )
+                if c.agent_id and c.kind != "command"
+            ]
+            self.repos = {r.id: r.name for r in db.exec(select(Repo))}
+            self.serious = set(
+                db.exec(
+                    select(CodeFinding.change_id).where(
+                        col(CodeFinding.severity).in_([Severity.CRITICAL, Severity.HIGH])
+                    )
+                )
+            )
             self.grants = [g for g in db.exec(select(Grant)) if period.covers(g.starts_at)]
             self.switches = [s for s in db.exec(select(KillSwitch)) if period.covers(s.engaged_at)]
             self.engaged = [s for s in db.exec(select(KillSwitch)) if s.released_at is None]
@@ -203,6 +223,18 @@ class Evidence:
                 f"{len(self.overrides)}. {made}."
             )
         return lines
+
+    def _code(self) -> list[str]:
+        if not self.changes:
+            return []
+        decisions = Counter(c.decision for c in self.changes)
+        stopped = decisions[CodeDecision.BLOCKED] + decisions[CodeDecision.WAITING]
+        return [
+            f"AI-assisted change records: {len(self.changes)} changes to code by AI agents were "
+            f"checked in this period, {stopped} of them stopped, "
+            f"{decisions[CodeDecision.APPROVED] + decisions[CodeDecision.OVERRIDDEN]} allowed by a "
+            "person. Who changed what is listed at the end of this report."
+        ]
 
     def _grants(self) -> list[str]:
         return [
@@ -287,6 +319,46 @@ def _framework(evidence: Evidence, key: str) -> list[str]:
 
 
 CONTROLS = ("profiles", "policies", "caps")
+
+
+def _change_records(evidence: Evidence) -> list[str]:
+    """What agents changed, by repository and agent (addendum 02, section 7)."""
+    if not evidence.changes:
+        return []
+    agents = {agent.id: agent.name for agent in evidence.agents}
+    groups: dict[tuple[str, str], list[CodeChange]] = {}
+    for change in evidence.changes:
+        key = (evidence.repos.get(change.repo_id, "-"), agents.get(change.agent_id or "", "-"))
+        groups.setdefault(key, []).append(change)
+    rows: list[list[object]] = []
+    for (repo, agent), changes in sorted(groups.items()):
+        decisions = Counter(change.decision for change in changes)
+        rows.append(
+            [
+                repo,
+                agent,
+                len(changes),
+                len({change.commit_sha for change in changes if change.commit_sha}),
+                decisions[CodeDecision.BLOCKED] + decisions[CodeDecision.WAITING],
+                decisions[CodeDecision.APPROVED],
+                decisions[CodeDecision.OVERRIDDEN],
+                sum(change.id in evidence.serious for change in changes),
+            ]
+        )
+    return [
+        "## AI-assisted change records",
+        "",
+        "Changes to code that AI agents made or tried to make, as Code Guard recorded them. "
+        "`gatehold export code` writes out each one, with its findings and who approved it.",
+        "",
+        *_table(
+            [
+                "Repository", "Agent", "Changes", "Commits", "Stopped", "Approved", "Overridden",
+                "With serious findings",
+            ],
+            rows,
+        ),
+    ]  # fmt: skip
 
 
 def _owasp(evidence: Evidence) -> list[str]:
@@ -389,6 +461,8 @@ def generate(store: Store, report_type: ReportType, period: Period) -> str:
         ReportType.ATLAS_COVERAGE: lambda: _atlas(evidence),
         ReportType.AGENT_REGISTER: lambda: _register(evidence),
     }[report_type]()
+    if report_type in (ReportType.NIST_AI_RMF, ReportType.ISO_42001, ReportType.OWASP_LLM):
+        body += _change_records(evidence)
     head = [
         f"# {TITLES[report_type]}",
         "",

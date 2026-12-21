@@ -1,0 +1,124 @@
+# Examples for gatehold/codeguard/semgrep.yaml. The line after "bad:" has to be found by that rule,
+# and nothing else may be.
+import os
+import pickle
+import random
+import secrets
+import subprocess
+import tarfile
+
+import requests
+import yaml
+from flask import Flask, redirect, render_template_string, request, send_file, url_for
+from markupsafe import Markup, escape
+from werkzeug.utils import secure_filename
+
+app = Flask(__name__)
+
+
+def queries(db, name, table):
+    # bad: python-sql-injection
+    db.execute(f"SELECT * FROM users WHERE name = '{name}'")
+    # bad: python-sql-injection
+    db.execute("DELETE FROM users WHERE name = '%s'" % name)
+    # bad: python-sql-injection
+    db.execute("SELECT id FROM users WHERE name = " + name)
+    # bad: python-sql-injection
+    db.raw("SELECT id FROM users WHERE name = '{}'".format(name))
+    db.execute("SELECT * FROM users WHERE name = %s", (name,))
+    db.execute("SELECT * FROM users WHERE name = ?", [name])
+    db.execute("SELECT 1")
+    print(f"select one from {name}")
+    pool.execute(f"job {name}")
+
+
+def stored_query(db, name):
+    query = f"SELECT * FROM users WHERE name = '{name}'"
+    # bad: python-sql-injection
+    return db.execute(query)
+
+
+def commands(name):
+    # bad: python-command-injection
+    subprocess.run(f"convert {name} out.png", shell=True)
+    # bad: python-command-injection
+    os.system("rm -r " + name)
+    subprocess.run(["convert", name, "out.png"])
+    subprocess.run("make all", shell=True)
+    os.system("clear")
+
+
+@app.route("/run")
+def run():
+    command = request.args["command"]
+    # bad: python-tainted-command
+    subprocess.check_output(command, shell=True)
+    # bad: python-tainted-code
+    value = eval(request.form["formula"])
+    # bad: python-tainted-code
+    state = pickle.loads(request.data)
+    # bad: python-tainted-code
+    page = render_template_string(request.args.get("page"))
+    render_template_string("Hello")
+    with open("state", "rb") as file:
+        pickle.load(file)
+    return value, state, page
+
+
+@app.route("/file")
+def files():
+    # bad: python-path-traversal
+    with open("/srv/files/" + request.args["name"]) as file:
+        file.read()
+    name = request.args["name"]
+    # bad: python-path-traversal
+    send_file(os.path.join("/srv/files", name))
+    return send_file(os.path.join("/srv/files", secure_filename(name)))
+
+
+@app.route("/fetch")
+def fetch():
+    # bad: python-ssrf
+    requests.get(request.args["url"], timeout=5)
+    requests.get("https://api.example.com/", params={"q": request.args["q"]}, timeout=5)
+    if request.args.get("home"):
+        return redirect(url_for("run"))
+    # bad: python-open-redirect
+    return redirect(request.args["next"])
+
+
+def load(text):
+    # bad: python-unsafe-yaml
+    yaml.load(text, Loader=yaml.Loader)
+    # bad: python-unsafe-yaml
+    yaml.load(text)
+    yaml.load(text, Loader=yaml.SafeLoader)
+    return yaml.safe_load(text)
+
+
+def html(name):
+    # bad: python-unescaped-html
+    yield Markup(f"<b>{name}</b>")
+    yield Markup("<b>%s</b>") % name
+    yield escape(name)
+
+
+def new_token():
+    # bad: python-predictable-secret
+    reset_token = "".join(random.choice("abc123") for _ in range(20))
+    token = secrets.token_hex(20)
+    delay = random.random()
+    return reset_token, token, delay
+
+
+def unpack(path):
+    with tarfile.open(path) as archive:
+        # bad: python-archive-traversal
+        archive.extractall("/srv")
+    with tarfile.open(path) as archive:
+        archive.extractall("/srv", filter="data")
+
+
+if __name__ == "__main__":
+    # bad: python-debug-server
+    app.run(debug=True)
