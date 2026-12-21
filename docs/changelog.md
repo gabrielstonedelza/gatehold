@@ -26,6 +26,8 @@ What changed in each version, and what to do about it. To upgrade, follow [Upgra
   vulnerable packages in the background. Missing ones are named.
 - **An AI reviewer**, off until an administrator switches it on. It sends what agents change to your own AI provider, and says
   what the task did not ask for. It never blocks.
+- **A Code page** in the console: what was blocked or waits, each change with its diff and the lines that were
+  found marked, the ledger, and the settings of each repository.
 - `gatehold export code` writes out which agent changed what, and who approved it. Compliance reports count it.
 - A kill switch also stops an agent's changes and shell commands.
 

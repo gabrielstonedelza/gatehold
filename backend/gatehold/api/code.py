@@ -225,6 +225,13 @@ class RepoView(BaseModel):
     engines_available: dict[str, Any]
     created_at: datetime
     last_seen: datetime
+    capture_points: dict[CapturePoint, datetime] = {}
+    """When each last sent something. C1 is Claude Code, C2 the git hooks."""
+
+    @classmethod
+    def of(cls, repo: Repo, store: Store) -> "RepoView":
+        seen = store.code.seen().get(repo.id, {})
+        return cls.model_validate(repo).model_copy(update={"capture_points": seen})
 
 
 class ChangeView(BaseModel):
@@ -247,6 +254,18 @@ class ChangeView(BaseModel):
     zones: list[str]
     decision: CodeDecision
     approval_request_id: str | None
+    finding_count: int = 0
+    top_finding: "TopFinding | None" = None
+    """The worst."""
+
+
+class TopFinding(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    class_code: str
+    rule_id: str
+    severity: Severity
+    explanation: str
 
 
 class FindingView(BaseModel):
@@ -267,6 +286,8 @@ class FindingView(BaseModel):
     status: FindingStatus
     ai_note: str | None
     """What the AI reviewer said about these lines."""
+    detection_id: str | None = None
+    """What it raised, if anything. Cases are opened about that."""
 
 
 class ReviewView(BaseModel):
@@ -367,13 +388,17 @@ def _missing(what: str) -> HTTPException:
 @router.get("/repos")
 def list_repos(_: Viewer, store: Stored) -> list[RepoView]:
     """Last changed first."""
-    return [RepoView.model_validate(repo) for repo in store.code.repos()]
+    seen = store.code.seen()
+    return [
+        RepoView.model_validate(repo).model_copy(update={"capture_points": seen.get(repo.id, {})})
+        for repo in store.code.repos()
+    ]
 
 
 @router.get("/repos/{repo_id}")
 def get_repo(repo_id: str, _: Viewer, store: Stored) -> RepoView:
     try:
-        return RepoView.model_validate(store.code.repo(repo_id))
+        return RepoView.of(store.code.repo(repo_id), store)
     except NotFoundError:
         raise _missing("repository") from None
 
@@ -384,7 +409,7 @@ async def set_mode(repo_id: str, change: ModeChange, principal: Admin, store: St
         return store.code.set_mode(repo_id, change.mode, actor=principal.actor)
 
     try:
-        return RepoView.model_validate(await to_thread.run_sync(apply))
+        return RepoView.of(await to_thread.run_sync(apply), store)
     except NotFoundError:
         raise _missing("repository") from None
 
@@ -421,7 +446,7 @@ def list_changes(
     repo_id: str | None = None,
     agent_id: str | None = None,
     session_id: str | None = None,
-    commit_sha: str | None = None,
+    commit_sha: Annotated[str | None, Query(pattern="^[0-9a-fA-F]{4,64}$")] = None,
     capture_point: CapturePoint | None = None,
     decision: CodeDecision | None = None,
     zone: Zone | None = None,
@@ -449,7 +474,34 @@ def list_changes(
         capture_point=capture_point,
         decision=decision,
     )
-    return [ChangeView.model_validate(row) for row in found]
+    summaries = store.code.summaries([row.id for row in found])
+    views = []
+    for row in found:
+        view = ChangeView.model_validate(row)
+        if row.id in summaries:
+            count, worst = summaries[row.id]
+            view.finding_count, view.top_finding = count, TopFinding.model_validate(worst)
+        views.append(view)
+    return views
+
+
+class CodeOverview(BaseModel):
+    """For the last 24 hours, except ``classes``, which is for 7 days."""
+
+    since: datetime
+    changes: int
+    blocked: int
+    waiting: int
+    """For a person now."""
+    overridden: int
+    classes: dict[str, int]
+    """Findings by class."""
+
+
+@router.get("/overview")
+def get_overview(_: Viewer, store: Stored) -> CodeOverview:
+    since = now() - timedelta(hours=24)
+    return CodeOverview(since=since, **store.code.overview(since))
 
 
 @router.get("/ledger")
@@ -461,7 +513,7 @@ def export_ledger(
     repo_id: str | None = None,
     agent_id: str | None = None,
     session_id: str | None = None,
-    commit_sha: str | None = None,
+    commit_sha: Annotated[str | None, Query(pattern="^[0-9a-fA-F]{4,64}$")] = None,
     decision: CodeDecision | None = None,
     after_injection: bool = False,
     overridden: bool = False,
@@ -505,12 +557,18 @@ def get_change(key: str, _: Viewer, store: Stored) -> ChangeDetail:
     except NotFoundError:
         raise _missing("change") from None
     review = store.code.review_of(change)
+    raised = store.code.detections_of([one.id for one in findings])
     return ChangeDetail(
         **ChangeView.model_validate(change).model_dump(),
         hunk_hash=change.hunk_hash,
         diff_redacted=change.diff_redacted,
         task_prompt=task.prompt_redacted if task else None,
-        findings=[FindingView.model_validate(finding) for finding in findings],
+        findings=[
+            FindingView.model_validate(finding).model_copy(
+                update={"detection_id": raised[finding.id].id if finding.id in raised else None}
+            )
+            for finding in findings
+        ],
         overrides=[OverrideView.model_validate(one) for one in store.code.overrides(change.id)],
         review=ReviewView.model_validate(review) if review else None,
     )

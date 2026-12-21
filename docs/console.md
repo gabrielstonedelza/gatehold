@@ -27,7 +27,8 @@ Answers three questions: is anything wrong, what is going on, and what needs you
 - **Traffic through the gate** shows calls on their way from agents to servers. New ones appear as they happen.
   In between, the latest are shown again, and the line below says so.
 
-- The numbers lead to what is behind them. **Pending approvals** counts calls that wait for a person.
+- The numbers lead to what is behind them. **Pending approvals** counts calls that wait for a person. With
+  [Code Guard](code-guard.md), **Blocked code changes** counts the changes it stopped in the last 24 hours.
 - **Detections, last 14 days** shows each day by severity. Select a day to see its detections.
 - **Needs attention** lists the most serious open detections.
 - **Inventory to review** lists servers that nobody approved, and tools that changed.
@@ -53,6 +54,24 @@ the session, and detections about it. **Kill switch** there stops that session.
 The list starts with what is open and most serious. The details say what happened, show the excerpt and the
 calls that prove it, and advise what to do. The buttons decide on one detection, and the boxes select several
 at once. [What each rule means](detections.md).
+
+## Code
+
+What agents change in code, from [Code Guard](code-guard.md). It has four tabs:
+
+- **Overview**: changes that were blocked, wait for a person or were overridden in the last 24 hours, findings by class
+  over 7 days, the repositories with their mode, and which [scanners](code-guard.md#scanners) and whether the
+  [AI reviewer](code-guard.md#ai-reviewer) are working.
+- **Changes**: each change with its repository, agent, file, sensitive parts, decision and worst finding. Filter by
+  decision, sensitive part, repository or agent.
+- **Ledger**: the record, filtered by repository, agent, session or commit, or to what was overridden or came after
+  planted instructions. **Export JSON Lines** writes it out without code, as `gatehold export code` does.
+- **Repositories**: how strict each is, exceptions, and when its hooks last sent something. Changes need an
+  administrator, who confirms that it is them.
+
+A change opens with its diff, in which the lines that findings are about are marked in the colour of their severity,
+next to what the agent was asked to do. A change that waits can be approved or denied there, one that was blocked
+can be [let through](code-guard.md#let-a-blocked-change-happen), and **Open case** escalates its detections.
 
 ## Approvals
 
@@ -156,7 +175,7 @@ administrators, [agent enrollment](people.md#enrolling-agents). **Access control
 | Key | What it does |
 |---|---|
 | `⌘K`, `Ctrl+K` or `/` | Search, and go to any page |
-| `g` then `o` `a` `d` `r` `c` `e` `i` `p` `m` `l` `n` `v` `s` | Overview, activity, detections, approvals, cases, agents, inventory, policies, simulation, compliance, integrations, privacy, settings |
+| `g` then `o` `a` `d` `k` `r` `c` `e` `i` `p` `m` `l` `n` `v` `s` | Overview, activity, detections, code, approvals, cases, agents, inventory, policies, simulation, compliance, integrations, privacy, settings |
 | `a`, `d` | In Approvals: approve the current call once, or deny it |
 | `j` `k` `Enter` | Go through a list, and open a row |
 | `x` | Select a row |

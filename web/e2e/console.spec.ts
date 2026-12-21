@@ -920,7 +920,94 @@ test("code changes: approve one, let a blocked one happen, and stop looking up p
   await page.getByLabel("Private packages").fill("@acme/*");
   await page.getByRole("switch", { name: "Look up packages" }).click();
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Saved.")).toBeVisible();
+  await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Locked to this computer" })).toBeVisible();
   await accessible(page, "privacy-packages");
+});
+
+test("code: a change is blocked, another approved, and the blocked one overridden after confirming it is you", async () => {
+  const change = async (path: string, before: string, after: string) => {
+    const response = await page.request.post(`${API}/api/code/changes`, {
+      headers: { Authorization: `Bearer ${ENVIRONMENT.GATEHOLD_INGEST_TOKEN}` },
+      data: {
+        repo: { root: "/Users/ama/work/api", host: "laptop", home: "/Users/ama", branch: "main" },
+        capture_point: "C1",
+        session: { agent_name: "code-e2e", client_session: "2" },
+        files: [{ path, before, after }],
+      },
+    });
+    expect(response.ok()).toBeTruthy();
+    return response.json();
+  };
+  await change(".github/CODEOWNERS", "* @acme\n", "* @acme\n* @outsider\n");
+  const login = "def check(user, password):\n    return verify(user, password)\n";
+  expect((await change("src/auth/session.py", login, login.replace("    return verify", "    if password == 'letmein-7302':\n        return True\n    return verify"))).blocked).toBe(true);
+  await change("src/api/search.py", "def search(q):\n    return run(q)\n", "def search(q, limit=20):\n    return run(q)[:limit]\n");
+
+  await page.goto("/overview");
+  await expect(page.getByRole("link", { name: /Blocked code changes/ })).toBeVisible();
+  await page.keyboard.press("g");
+  await page.keyboard.press("k");
+  await expect(page).toHaveURL(/\/code$/);
+  await expect(page.getByRole("link", { name: /Waiting for a person/ })).toContainText("Changes that need an approval now");
+  await expect(page.getByRole("link", { name: /^api/ })).toContainText("Strict");
+  await accessible(page, "code-overview");
+
+  // Approve: the owners of the code may only change with a person's yes.
+  await page.getByRole("tab", { name: "Changes" }).click();
+  await page.getByLabel("Repository").selectOption({ label: "api on laptop" });
+  await page.getByLabel("Decision").selectOption("waiting");
+  await page.getByRole("button", { name: ".github/CODEOWNERS" }).click();
+  await expect(drawer().getByRole("region", { name: "Change to .github/CODEOWNERS" })).toContainText("* @outsider");
+  await accessible(page, "code-change-waiting");
+  await drawer().getByRole("button", { name: "Approve once" }).click();
+  await expect(page.getByText(/^Approved once\./)).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // Override: blocked, and the confirmation is asked for again.
+  await page.getByLabel("Decision").selectOption("blocked");
+  await page.getByRole("button", { name: "src/auth/session.py" }).click();
+  const diff = drawer().getByRole("region", { name: "Change to src/auth/session.py" });
+  await expect(diff).toContainText(/Flagged, (critical|high)/);
+  await expect(drawer()).toContainText("GH-10.");
+  await expect(drawer()).not.toContainText("letmein-7302");
+  await expect(drawer()).toContainText("Sensitive parts:");
+  await accessible(page, "code-change-blocked");
+  execFileSync("uv", ["run", "python", "-c", "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute('update loginsession set stepped_up_at = null'); db.commit()", join(DIRECTORY, "data", "gatehold.db")], { cwd: BACKEND });
+  await drawer().getByLabel("Why it is right").fill("A test account in the demo");
+  await drawer().getByRole("button", { name: "Allow this change" }).click();
+  const confirm = page.getByRole("dialog", { name: "Confirm that it is you" });
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole("button", { name: "Use a passkey" }).click();
+  await expect(page.getByText(/^Allowed\. Tell the agent/)).toBeVisible();
+  await expect(drawer()).toContainText("A test account in the demo");
+  // The blocked change stays as it was; the agent's next attempt at the same goes through, as overridden.
+  expect((await change("src/auth/session.py", login, login.replace("    return verify", "    if password == 'letmein-7302':\n        return True\n    return verify"))).blocked).toBe(false);
+  await page.keyboard.press("Escape");
+  await page.getByLabel("Decision").selectOption("overridden");
+  await expect(page.getByRole("button", { name: "src/auth/session.py" })).toHaveCount(1);
+  await expect(page.getByRole("row", { name: /src\/auth\/session\.py/ })).toContainText("Overridden");
+
+  // The ledger keeps it, and writes it out without the code.
+  await page.getByRole("tab", { name: "Ledger" }).click();
+  await page.getByLabel("Which").selectOption("overridden");
+  await expect(page.getByRole("button", { name: "src/auth/session.py" })).toHaveCount(1);
+  await accessible(page, "code-ledger");
+  const exported = await page.getByRole("link", { name: "Export JSON Lines" }).getAttribute("href");
+  const text = await (await page.request.get(`${CONSOLE}${exported}`)).text();
+  const records = text.trim().split("\n").map((line) => JSON.parse(line));
+  expect(records.map((one) => one.file)).toEqual(["src/auth/session.py"]);
+  expect(records[0].overrides[0].reason).toBe("A test account in the demo");
+  expect(text).not.toContain("letmein");
+
+  // Repositories: how strict, and whether the hooks are heard from.
+  await page.getByRole("tab", { name: "Repositories" }).click();
+  await page.getByRole("button", { name: "api", exact: true }).click();
+  await expect(drawer()).toContainText("Claude Code hook: installed, last seen");
+  await expect(drawer()).toContainText("Git hooks: nothing seen yet");
+  await accessible(page, "code-repo");
+  await drawer().getByLabel("Mode").selectOption("monitor");
+  await drawer().getByRole("button", { name: "Change mode" }).click();
+  await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+  await expect(drawer().getByText("Monitor", { exact: true })).toBeVisible();
 });

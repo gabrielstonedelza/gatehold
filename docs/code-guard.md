@@ -81,7 +81,7 @@ something was added to it.
 
 ### Let a blocked change happen
 
-The message has a reference such as `CG-7KQ2M9XA`. Open it under **Approvals**, **Blocked code**, or run:
+The message has a reference such as `CG-7KQ2M9XA`. Open it under **Code**, **Changes**, or run:
 
 ```bash
 gatehold override CG-7KQ2M9XA --reason "Test account, only in the demo"
@@ -161,7 +161,7 @@ instructions. [Compliance reports](reports.md) count the changes for each reposi
 
 ## How strict
 
-Each repository starts in `strict` mode. An administrator changes it through the [API](api.md#code).
+Each repository starts in `strict` mode. An administrator changes it under **Code**, **Repositories**, or through the [API](api.md#code).
 
 | Mode | What it does |
 |---|---|

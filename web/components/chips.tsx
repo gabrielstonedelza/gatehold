@@ -7,13 +7,16 @@ import {
   CircleDot,
   CircleHelp,
   CircleX,
+  Hand,
   Eye,
   GraduationCap,
   Info,
+  KeyRound,
   type LucideIcon,
   OctagonAlert,
   RefreshCw,
   ShieldCheck,
+  ShieldHalf,
   Siren,
   TriangleAlert,
 } from "lucide-react";
@@ -23,6 +26,8 @@ import { cn } from "@/lib/cn";
 import { words } from "@/lib/format";
 import type {
   CaseStatus,
+  CodeDecision,
+  CodeMode,
   Decision,
   DetectionStatus,
   Mode,
@@ -139,4 +144,29 @@ const PROFILE_MODE: Record<ProfileMode, [LucideIcon, string, string]> = {
 export function ProfileModeChip({ mode }: { mode: ProfileMode }) {
   const [icon, className, text] = PROFILE_MODE[mode];
   return <Chip icon={icon} className={className}>{text}</Chip>;
+}
+
+const CODE_DECISION: Record<CodeDecision, [LucideIcon, string, string]> = {
+  allowed: [CircleCheck, "border border-strong text-decision-allow", "Allowed"],
+  approved: [ShieldCheck, "border border-success text-success", "Approved"],
+  waiting: [Hand, "bg-severity-medium-chip text-severity-medium", "Approval"],
+  blocked: [Ban, "bg-severity-critical-chip text-severity-critical", "Blocked"],
+  overridden: [KeyRound, "border border-strong text-decision-alert", "Overridden"],
+};
+
+/** What became of a change to code (addendum 02, section 9). */
+export function CodeDecisionChip({ decision }: { decision: CodeDecision }) {
+  const [icon, className, text] = CODE_DECISION[decision];
+  return <Chip icon={icon} className={className}>{text}</Chip>;
+}
+
+const CODE_MODE: Record<CodeMode, [LucideIcon, string]> = {
+  strict: [ShieldCheck, "border border-success text-success"],
+  balanced: [ShieldHalf, "border border-info text-info"],
+  monitor: [Eye, "bg-severity-medium-chip text-severity-medium"],
+};
+
+export function CodeModeChip({ mode }: { mode: CodeMode }) {
+  const [icon, className] = CODE_MODE[mode];
+  return <Chip icon={icon} className={className}>{words(mode)}</Chip>;
 }

@@ -72,7 +72,7 @@ function Content({ data }: { data: Overview }) {
   const most = Math.max(...data.agents.map((agent) => agent.calls), 1);
   return (
     <>
-      <div data-tour="numbers" className="stagger grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
+      <div data-tour="numbers" className="stagger grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
         <Number
           name="Open critical and high detections"
           value={critical + high}
@@ -96,6 +96,15 @@ function Content({ data }: { data: Overview }) {
           about={data.mode === "monitor" ? "Last 24 hours. Nothing blocks calls now." : "Last 24 hours"}
           href={`/activity?decision=block&${recent}`}
         />
+        {data.blocked_code !== null && (
+          <Number
+            name="Blocked code changes"
+            value={data.blocked_code}
+            about="Last 24 hours, by Code Guard"
+            href="/code?tab=changes&decision=blocked"
+            serious={data.blocked_code > 0}
+          />
+        )}
       </div>
       <Traffic />
       <div className="stagger grid grid-cols-1 gap-4 lg:grid-cols-3">

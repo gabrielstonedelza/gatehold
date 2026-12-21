@@ -10,7 +10,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
@@ -1255,6 +1255,9 @@ class Code:
         only of sessions in which the agent read injected instructions. ``overridden``: only what a
         person let happen although it was blocked."""
         query = select(CodeChange).order_by(col(CodeChange.ts).desc(), CodeChange.id)
+        if (commit := equal.pop("commit_sha", None)) is not None:
+            # As people copy it, often shortened.
+            query = query.where(col(CodeChange.commit_sha).startswith(commit.lower()))
         for name, wanted in equal.items():
             if wanted is not None:
                 query = query.where(getattr(CodeChange, name) == wanted)
@@ -1363,6 +1366,72 @@ class Code:
                 else None
             ),
         }
+
+    def summaries(self, ids: list[str]) -> dict[str, tuple[int, CodeFinding]]:
+        """For each change with findings: how many, and the worst."""
+        rank = {severity: number for number, severity in enumerate(reversed(Severity))}
+        found: dict[str, tuple[int, CodeFinding]] = {}
+        with DbSession(self._database) as db:
+            for one in db.exec(select(CodeFinding).where(col(CodeFinding.change_id).in_(ids))):
+                count, worst = found.get(one.change_id, (0, one))
+                if rank[one.severity] > rank[worst.severity]:
+                    worst = one
+                found[one.change_id] = (count + 1, worst)
+        return found
+
+    def seen(self) -> dict[str, dict[CapturePoint, datetime]]:
+        """When each capture point last sent something, by repository."""
+        found: dict[str, dict[CapturePoint, datetime]] = {}
+        with DbSession(self._database) as db:
+            rows = db.exec(
+                select(
+                    CodeChange.repo_id, CodeChange.capture_point, func.max(CodeChange.ts)
+                ).group_by(col(CodeChange.repo_id), col(CodeChange.capture_point))
+            )
+            for repo_id, point, last in rows:
+                found.setdefault(repo_id, {})[CapturePoint(point)] = last.replace(tzinfo=UTC)
+        return found
+
+    def overview(self, since: datetime) -> dict[str, Any]:
+        """Counts since then, and of the findings by class in the last 7 days."""
+        week = now() - timedelta(days=7)
+        with DbSession(self._database) as db:
+
+            def count(*where: Any) -> int:
+                return db.exec(select(func.count()).select_from(CodeChange).where(*where)).one()
+
+            classes = db.exec(
+                select(CodeFinding.class_code, func.count())
+                .join(CodeChange, col(CodeChange.id) == CodeFinding.change_id)
+                .where(CodeChange.ts >= week)
+                .group_by(col(CodeFinding.class_code))
+            )
+            return {
+                "changes": count(CodeChange.ts >= since),
+                "blocked": count(
+                    CodeChange.ts >= since, CodeChange.decision == CodeDecision.BLOCKED
+                ),
+                "waiting": db.exec(
+                    select(func.count())
+                    .select_from(ApprovalRequest)
+                    .where(col(ApprovalRequest.code_change_id).is_not(None))
+                    .where(ApprovalRequest.state == RequestState.PENDING)
+                ).one(),
+                "overridden": count(
+                    CodeChange.ts >= since, CodeChange.decision == CodeDecision.OVERRIDDEN
+                ),
+                "classes": dict(sorted(classes)),
+            }
+
+    def detections_of(self, finding_ids: list[str]) -> dict[str, Detection]:
+        with DbSession(self._database) as db:
+            return {
+                one.code_finding_id: one
+                for one in db.exec(
+                    select(Detection).where(col(Detection.code_finding_id).in_(finding_ids))
+                )
+                if one.code_finding_id
+            }
 
     def review_of(self, change: CodeChange) -> CodeReview | None:
         with DbSession(self._database) as db:

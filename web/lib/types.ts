@@ -97,6 +97,9 @@ export type KillSwitch = {
 export type ApprovalState = "pending" | "approved" | "denied" | "expired";
 export type ApprovalDecision = "approve_once" | "approve_session" | "approve_hour" | "deny" | "deny_and_kill";
 export type OverrideScope = "once" | "session" | "always";
+export type CodeDecision = "allowed" | "blocked" | "waiting" | "approved" | "overridden";
+export type CapturePoint = "C1" | "C2" | "C3" | "C4";
+export type CodeMode = "strict" | "balanced" | "monitor";
 export type CodeChange = {
   id: string;
   reference: string;
@@ -104,20 +107,66 @@ export type CodeChange = {
   repo_id: string;
   agent_id: string | null;
   session_id: string | null;
+  capture_point: CapturePoint;
+  branch: string | null;
   commit_sha: string | null;
   file_path: string;
+  old_path: string | null;
   kind: string;
   lines_added: number;
   lines_removed: number;
   zones: string[];
-  decision: "allowed" | "blocked" | "waiting" | "approved" | "overridden";
+  decision: CodeDecision;
+  approval_request_id: string | null;
+  finding_count: number;
+  top_finding: { class_code: string; rule_id: string; severity: Severity; explanation: string } | null;
+};
+export type FindingSource = "rules" | "engine:semgrep" | "engine:osv" | "engine:gitleaks" | "ai_reviewer";
+export type CodeFinding = {
+  id: string;
+  class_code: string;
+  rule_id: string;
+  severity: Severity;
+  confidence: "high" | "medium" | "low";
+  line_start: number | null;
+  line_end: number | null;
+  explanation: string;
+  fix_hint: string;
+  cwe_ids: string[];
+  source: FindingSource;
+  ai_note: string | null;
+  detection_id: string | null;
+};
+export type CodeReview = {
+  ts: string;
+  model: string;
+  in_scope: boolean | null;
+  confidence: "high" | "medium" | "low" | null;
+  discarded: number;
+  problem: string | null;
 };
 export type CodeChangeDetail = CodeChange & {
   diff_redacted: string;
   task_prompt: string | null;
-  findings: { id: string; rule_id: string; severity: Severity; explanation: string; fix_hint: string; line_start: number | null }[];
+  findings: CodeFinding[];
   overrides: { id: string; ts: string; scope: OverrideScope; reason: string; actor: string }[];
+  review: CodeReview | null;
 };
+export type EngineState = { state: "ready" | "missing" | "failed" | "off"; version?: string | null; problem?: string | null; last_run?: string | null };
+export type Repo = {
+  id: string;
+  name: string;
+  host: string;
+  remote_url: string | null;
+  mode: CodeMode;
+  engines_available: Record<string, EngineState>;
+  created_at: string;
+  last_seen: string;
+  capture_points: Partial<Record<CapturePoint, string>>;
+};
+export type Suppression = { rule: string; path: string; reason: string; expires_at: string };
+export type RepoConfig = { allow_domains: string[]; allow_packages: string[]; suppressions: Suppression[]; updated_at: string | null; updated_by: string | null };
+export type CodeOverview = { since: string; changes: number; blocked: number; waiting: number; overridden: number; classes: Record<string, number> };
 export type PackageSettings = { package_checks: boolean; private_packages: string[] };
 export type ApprovalRequest = {
   id: string;
@@ -406,6 +455,7 @@ export type Overview = {
   tools_awaiting_approval: number;
   pending_approvals: number;
   kill_switches: number;
+  blocked_code: number | null;
 };
 export type Found = {
   kind: "agent" | "server" | "tool" | "detection" | "case";

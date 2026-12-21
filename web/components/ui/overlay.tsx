@@ -24,10 +24,12 @@ type DrawerProps = {
   title: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
+  /** For what needs room, such as code. */
+  wide?: boolean;
 };
 
 /** Details beside a list that stays usable, so that one can go through its rows. */
-export function Drawer({ open, onClose, title, children, footer }: DrawerProps) {
+export function Drawer({ open, onClose, title, children, footer, wide }: DrawerProps) {
   return (
     <Radix.Root open={open} modal={false} onOpenChange={(next) => !next && onClose()}>
       <Radix.Portal>
@@ -38,7 +40,7 @@ export function Drawer({ open, onClose, title, children, footer }: DrawerProps) 
             event.preventDefault();
             (event.currentTarget as HTMLElement).focus();
           }}
-          className="slide-in fixed inset-y-0 right-0 z-30 flex w-[560px] max-w-full flex-col rounded-l-card border-l border-strong bg-elevated shadow-overlay outline-none"
+          className={cn("slide-in fixed inset-y-0 right-0 z-30 flex max-w-full flex-col rounded-l-card border-l border-strong bg-elevated shadow-overlay outline-none", wide ? "w-[880px]" : "w-[560px]")}
         >
           <div className="flex items-start gap-3 border-b border-subtle px-6 py-4">
             <Radix.Title className="min-w-0 flex-1 pt-0.5 text-base font-semibold break-words text-primary">

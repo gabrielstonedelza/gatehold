@@ -116,6 +116,7 @@ ACCESS: dict[str, str] = {
     "POST /api/code/scans/start": WRAPPER,
     "POST /api/code/scans": WRAPPER,
     "GET /api/code/ledger": ANALYST,
+    "GET /api/code/overview": VIEWER,
     "GET /api/code/reviewer": VIEWER,
     "PUT /api/code/reviewer": ADMIN,
     "GET /api/code/changes": VIEWER,

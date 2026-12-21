@@ -217,3 +217,47 @@ def test_the_records_are_in_the_compliance_report(client: TestClient, hook: Test
     text = made.json()["markdown"]
     assert "AI-assisted change records: 2 changes" in text
     assert "| shop | claude-code | 2 | 0 | 1 | 0 | 0 | 1 |" in text
+
+
+# --- For the console
+
+
+def test_what_the_console_shows(client: TestClient, hook: TestClient) -> None:
+    blocked = send(hook, BACKDOOR)["changes"][0]
+    report(hook, CODE)
+    commit(hook)
+    first, *_ = client.get("/api/code/changes").json()
+    assert first["capture_point"] == "C2"
+    rows = {row["reference"]: row for row in client.get("/api/code/changes").json()}
+    worst = rows[blocked["reference"]]
+    assert worst["finding_count"] >= 1
+    assert worst["top_finding"]["class_code"] == "GH-10"
+    assert worst["top_finding"]["severity"] in ("critical", "high")
+    (found,) = [
+        one
+        for one in rows.values()
+        if one["file_path"] == "src/db.py" and one["capture_point"] == "C1"
+    ]
+    assert (found["finding_count"], found["top_finding"]) == (0, None)
+    # Commits as people copy them.
+    assert len(client.get(f"/api/code/changes?commit_sha={SHA[:7]}").json()) == 2
+    assert client.get("/api/code/changes?commit_sha=xyz").status_code == 422
+
+    detail = client.get(f"/api/code/changes/{blocked['reference']}").json()
+    ids = {one["detection_id"] for one in detail["findings"]}
+    assert ids & {one["id"] for one in detections(client)}
+
+    overview = client.get("/api/code/overview").json()
+    assert (overview["changes"], overview["blocked"], overview["waiting"]) == (3, 1, 0)
+    assert overview["classes"]["GH-10"] >= 1
+    assert client.get("/api/overview").json()["blocked_code"] == 1
+    (repo,) = client.get("/api/code/repos").json()
+    assert set(repo["capture_points"]) == {"C1", "C2"}
+    assert (
+        client.get(f"/api/code/repos/{repo['id']}").json()["capture_points"]
+        == repo["capture_points"]
+    )
+
+
+def test_without_code_guard_the_overview_says_nothing_about_it(client: TestClient) -> None:
+    assert client.get("/api/overview").json()["blocked_code"] is None

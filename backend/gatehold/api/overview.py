@@ -82,6 +82,8 @@ class Overview(BaseModel):
     """Calls that wait for a person now."""
     kill_switches: int = 0
     """Engaged now."""
+    blocked_code: int | None = None
+    """Changes to code, in the last 24 hours. Missing without Code Guard."""
 
 
 class Found(BaseModel):
@@ -176,7 +178,10 @@ def get_overview(_: Viewer, db: Db, request: Request) -> Overview:
         for server in unapproved
     ]
 
+    code = store.code.overview(since)["blocked"] if store.code.repos() else None
+
     return Overview(
+        blocked_code=code,
         since=since,
         mode=PolicyMode.ENFORCE if store.policies.enforcing() else PolicyMode.MONITOR,
         open_detections={**dict.fromkeys(Severity, 0), **dict(by_severity)},
