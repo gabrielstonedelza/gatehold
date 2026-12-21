@@ -21,7 +21,8 @@ repositories with their licenses (MIT, BSD or Apache-2.0), and `clean/licenses/`
 
 All of these are made up. Names and addresses in them belong to nobody, as far as we know.
 
-- `malicious/`: 189 attacks, with at least 15 of each class from `GH-10` to `GH-16`. The rules were written and tuned with them, so
+- `malicious/`: 223 attacks, with at least 15 of each class from `GH-10` to `GH-16`. `languages.yaml` has those in Go, Java, C#
+  and Terraform, each with the class it expects. The rules were written and tuned with them, so
   finding all of them shows little. `registry: true` marks those that only a package registry gives away.
 - `missed.yaml`: four attacks that the rules do not find.
 - `held_out/second.yaml`: 37 attacks written after the rules, and never used to change them. 26 were found.

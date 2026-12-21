@@ -51,6 +51,8 @@ nav:
       - Server pins: pins.md
       - Detections: detections.md
       - Code Guard: code-guard.md
+      - "Code Guard in 5 minutes": code-guard-install.md
+      - "Why was my change blocked?": why-blocked.md
       - People and access: people.md
   - AI-assisted security:
       - AI analyst: analyst.md

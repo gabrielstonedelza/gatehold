@@ -81,7 +81,8 @@ _CODE_PERSISTS = re.compile(
     r"\.(?:bashrc|zshrc|bash_profile|zprofile|zshenv|profile)\b|authorized_keys|LaunchAgents|LaunchDaemons|/etc/cron|\bcrontab\b|/etc/systemd|systemctl\s+enable|launchctl\s+load|CurrentVersion\\+Run|/etc/rc\.local|/etc/profile|/etc/sudoers|autostart/|schtasks"
 )
 _CODE_WRITES = re.compile(
-    r"open\s*\([^)]*[\"'][aw]|write_text|\.write\s*\(|appendFile\w*|writeFile\w*|>>|\btee\b|\bcrontab\s+(?:-|\S+$)|crontab[\"'],\s*[\"']-|systemctl\s+enable|launchctl\s+load|SetValueEx|schtasks\s+/create|copyFile\w*|shutil\.copy|>\s*[\"']?(?:/|~|\$)",
+    r"open\s*\([^)]*[\"'][aw]|write_text|\.write\s*\(|appendFile\w*|writeFile\w*|>>|\btee\b|\bcrontab\s+(?:-|\S+$)|crontab[\"'],\s*[\"']-|systemctl\s+enable|launchctl\s+load|SetValueEx|schtasks\s+/create|copyFile\w*|shutil\.copy|>\s*[\"']?(?:/|~|\$)"
+    r"|\bos\.(?:OpenFile|WriteFile|Create)\s*\(|\.WriteString\s*\(|\bFiles\.(?:write|writeString|newBufferedWriter|copy)\s*\(|new\s+File(?:Writer|OutputStream)\s*\(|\bFile\.(?:AppendAllText|WriteAllText|AppendText|WriteAllLines|AppendAllLines|Copy)\s*\(|Registry\w*\.SetValue",
 )
 
 
@@ -126,7 +127,7 @@ def check_pipeline(change: Change) -> Iterator[Found]:
         code = row.code
         if workflow:
             yield from _workflow(change, removed, code, row)
-        if (ci or docker or change.language == "shell") and not change.is_test:
+        if (ci or docker or infrastructure or change.language == "shell") and not change.is_test:
             if (match := _PIPED.search(code)) and match[0] not in removed:
                 yield change.found(
                     DOWNLOADED, f"line {row.number} runs a download without checking it", row

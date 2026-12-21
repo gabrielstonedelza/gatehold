@@ -69,7 +69,10 @@ refused.
 
 ## Code
 
-Filled by the hooks of [Code Guard](code-guard.md), which is in development.
+Filled by the hooks of [Code Guard](code-guard.md) and the [pull request check](code-guard.md#pull-requests), which send
+to `POST /api/code/changes` with the ingest token. The answer says for each file its `decision` and `findings`, each
+with its rule, line and advice, and without code. If something stops, `guide` links to
+[Why was my change blocked?](why-blocked.md) in the console.
 
 | Request | Purpose |
 |---|---|

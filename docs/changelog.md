@@ -26,6 +26,11 @@ What changed in each version, and what to do about it. To upgrade, follow [Upgra
   vulnerable packages in the background. Missing ones are named.
 - **An AI reviewer**, off until an administrator switches it on. It sends what agents change to your own AI provider, and says
   what the task did not ask for. It never blocks.
+- **Pull requests** are checked by `gatehold review --pr` and a GitHub Action, also those of agents without hooks. With your
+  server, its mode, exceptions and approvals hold. Without one, nothing leaves the job. See [Pull requests](code-guard.md#pull-requests).
+- **More languages:** the rules also know Go, Java, C# and Terraform, and where Go modules, Maven, Gradle and NuGet take packages
+  from.
+- Every block links to [Why was my change blocked?](why-blocked.md). New: [Install Code Guard in 5 minutes](code-guard-install.md).
 - **A Code page** in the console: what was blocked or waits, each change with its diff and the lines that were
   found marked, the ledger, and the settings of each repository.
 - `gatehold export code` writes out which agent changed what, and who approved it. Compliance reports count it.

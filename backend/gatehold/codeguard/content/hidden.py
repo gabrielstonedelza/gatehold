@@ -93,21 +93,24 @@ _DECODES = (
     r"|Buffer\.from\s*\([^)]{1,4000},\s*[\"'](?:base64|hex)|zlib\.decompress|gzip\.decompress"
     r"|lzma\.decompress|bz2\.decompress|codecs\.decode|marshal\.loads|rot_?13|base64\s+(?:-d|-D"
     r"|--decode)|xxd\s+-r|openssl\s+(?:enc|base64)[^|]*-d|FromBase64String|inflateSync"
-    r"|fromCharCode|String\.raw)"
+    r"|fromCharCode|String\.raw|\bDecodeString\s*\(|getDecoder\(\)\.decode|getMimeDecoder\(\)"
+    r"|Convert\.FromHexString|\bGZipStream\b|\bgzip\.NewReader)"
 )
 _FETCHES = (
     r"(?:requests\.get|httpx2?\.get|urlopen|urllib\.request|\bfetch\s*\(|axios(?:\.get)?\s*\("
-    r"|https?\.get\s*\()"
+    r"|https?\.get\s*\(|\bhttp\.Get\s*\(|\.openStream\s*\(|GetStringAsync|GetByteArrayAsync|DownloadString)"
 )
 _RUNS = re.compile(
     r"(?<![\w.])(?:exec|eval|execfile|compile)\s*\(|(?:new\s+|\b)Function\s*\(|\bvm\.(?:run\w+|Script)"
     r"|\b(?:c?[pP]ickle|dill|cloudpickle|marshal)\.loads?\s*\(|\bsetTimeout\s*\(\s*atob"
     r"|\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b|\beval\s+[\"'$`]|\bInvoke-Expression|\biex\b"
     r"|child_process|\bexecSync\s*\(|\bos\.system\s*\(|\bsubprocess\.\w+\s*\("
+    r"|\bexec\.Command(?:Context)?\s*\(|new\s+ProcessBuilder\s*\(|\bProcess\.Start\s*\(|Runtime\.getRuntime\(\)\.exec"
+    r"|\bAssembly\.Load\w*\s*\(|\bdefineClass\s*\(|\bScriptEngine\w*\b[^\n]*\.eval\s*\(|\bplugin\.Open\s*\("
 )
 _HIDES = re.compile(rf"{_DECODES}|{_FETCHES}")
 _FROM = re.compile(
-    rf"^\s*(?:(?:const|let|var|final|auto)\s+)?([A-Za-z_]\w*)\s*(?::[^=]+)?=\s*[^=].*(?:{_DECODES}|{_FETCHES})"
+    rf"^\s*(?:(?:const|let|var|final|auto)\s+)?(?:[\w<>\[\]?]+\s+(?=[A-Za-z_]\w*\s*=))?([A-Za-z_]\w*)(?:\s*,\s*\w+)*\s*(?::[^=]+)?:?=\s*[^=].*(?:{_DECODES}|{_FETCHES})"
 )
 _ENCODED = re.compile(
     r"[A-Za-z0-9+/_-]{240,}={0,2}|(?:\\x[0-9a-fA-F]{2}){40,}|(?:0x[0-9a-fA-F]{2},\s*){60,}"
@@ -203,7 +206,10 @@ def _plain(change: Change, block: Block, i: int, row: Row) -> Iterator[Found]:
             and rest.rstrip().endswith("(")
             and (_HIDES.search(around[around.find(code) :]) if code in around else None)
         )
-        runs_shell = re.search(r"child_process|execSync|os\.system|subprocess", where[0])
+        runs_shell = re.search(
+            r"child_process|execSync|os\.system|subprocess|exec\.Command|ProcessBuilder|Process\.Start|Runtime",
+            where[0],
+        )
         if (
             (hidden or named or split)
             and not (runs_shell and not re.search(_DECODES, around))

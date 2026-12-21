@@ -109,6 +109,24 @@ Checked against the code of version 0.3.0.
 | A tampered release | Images are signed and come with their contents and origin. See [Check a release](releases.md) | You have to check the signature |
 | A container that is taken over | It runs without root, with a read-only file system and no capabilities | The data volume is writable |
 
+### 8. Code that agents write
+
+[Code Guard](code-guard.md) sees code at four points: Claude Code before a change, git hooks at a commit and push,
+the MCP proxy for files written through MCP servers, and the [pull request check](code-guard.md#pull-requests).
+
+| What it cannot see | Why | What covers it |
+|---|---|---|
+| Agents without hooks, such as Cursor or Copilot, as they edit | Only Claude Code asks before each change | The git hooks when they commit, and the pull request check when they push from elsewhere |
+| Commits made without the hooks: in another clone, a container, or with hooks removed | Hooks are on one computer, and can be skipped | The pull request check, which runs on GitHub and reads the whole diff. Make it a required check, and protect the branches |
+| Code that is pushed straight to a branch | No pull request, no check | Branch protection on your git server |
+| Code that is made at runtime: downloaded, generated or decoded when it runs | The diff only has what makes it, not what it makes | `GH-14` finds code that is decoded or downloaded and run. What it then does is the business of [policies](policies.md) and the computer it runs on |
+| A change spread over many harmless steps | Each change is read alone, with its session | Correlation with what the agent read, `GH-17`, and a person's review of the pull request |
+| What a fooled agent does outside the repository | Files elsewhere are only protected by the rules for commands | Limits on the computer itself, and [profiles](profiles.md) for MCP |
+
+The rules know Python, JavaScript and TypeScript best, then Go, Java, C#, shell, Terraform, workflows, Dockerfiles and
+the files that list packages. In other languages, they only see what does not depend on the language, such as
+credentials, invisible characters, addresses and guardrail files.
+
 ## Running it safely
 
 1. Keep both ports on loopback, or let only your agents and people reach them.

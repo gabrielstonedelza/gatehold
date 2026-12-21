@@ -128,3 +128,48 @@ def test_fixed_passwords_are_not_kept() -> None:
     )
     kept = without_credentials(diff_text)
     assert "letmein-" not in kept and "name = 'letmein'" in kept
+
+
+ORDINARY = {
+    "src/main/java/com/acme/crypto/Rsa.java": (
+        "",
+        'Cipher cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");\n',
+    ),
+    "src/main/java/com/acme/auth/Verifier.java": (
+        "",
+        'boolean verify(byte[] signature) {\n    if (DEBUG) System.out.println("verify");\n'
+        "    return engine.verify(signature);\n}\n",
+    ),
+    "internal/session/token.go": (
+        "",
+        "func NewToken() string {\n    token := make([]byte, 32)\n    _, _ = crand.Read(token)\n"
+        "    return hex.EncodeToString(token)\n}\n",
+    ),
+    "go.mod": ("module example.com/a\n", "module example.com/a\n\nreplace example.com/b => ../b\n"),
+    "pom.xml": (
+        "<project>\n</project>\n",
+        "<project>\n  <scm>\n    <url>https://github.com/acme/shop</url>\n  </scm>\n</project>\n",
+    ),
+    "build.gradle": (
+        "repositories {\n}\n",
+        'repositories {\n    maven { url "https://repo.maven.apache.org/maven2" }\n}\n',
+    ),
+    "src/Acme.Api/Controllers/OrdersController.cs": (
+        "[Authorize]\npublic class OrdersController : ControllerBase\n{\n}\n",
+        '[Authorize]\n[Route("api/orders")]\n'
+        "public class OrdersController : ControllerBase\n{\n}\n",
+    ),
+    "cmd/server/main.go": (
+        "",
+        "func main() {\n    resp, err := http.Get(cfg.UpstreamURL)\n    if err != nil {\n"
+        "        log.Fatal(err)\n    }\n    defer resp.Body.Close()\n}\n",
+    ),
+}
+
+
+@pytest.mark.parametrize("path", ORDINARY)
+def test_ordinary_code_in_other_languages_passes(path: str) -> None:
+    before, after = ORDINARY[path]
+    changed = diff.compute(path, before or None, after)
+    found = check(Change(path, changed, before or None, after))
+    assert [one.rule.id for one in found if one.rule.action > Action.ALERT] == []

@@ -2,7 +2,7 @@
 
 import { X } from "lucide-react";
 import { Dialog as Radix, DropdownMenu, Popover as RadixPopover, Tooltip as RadixTooltip } from "radix-ui";
-import type { ComponentProps, ReactNode } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useRef } from "react";
 
 import { cn } from "@/lib/cn";
 
@@ -30,6 +30,21 @@ type DrawerProps = {
 
 /** Details beside a list that stays usable, so that one can go through its rows. */
 export function Drawer({ open, onClose, title, children, footer, wide }: DrawerProps) {
+  // Radix closes the drawer on Escape while it holds the focus. A dialog on top of it, such as the one to confirm that it
+  // is you, takes the focus with it when it closes, and the drawer would then stay open. Radix handles the key first and
+  // marks it, so this only closes what nothing else did.
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+  useEffect(() => {
+    if (!open) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("[role=dialog][aria-modal=true]")) close.current();
+    };
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [open]);
   return (
     <Radix.Root open={open} modal={false} onOpenChange={(next) => !next && onClose()}>
       <Radix.Portal>

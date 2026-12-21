@@ -1,0 +1,47 @@
+name: Gatehold Code Guard
+description: Checks what a pull request changes with Gatehold Code Guard, and fails if a change in it is blocked.
+author: Gatehold
+branding:
+  icon: shield
+  color: purple
+
+inputs:
+  server:
+    description: >-
+      A Gatehold server that checks the pull request: its mode, exceptions and approvals hold, and the
+      change is kept in its ledger. Without one, the rules run in the job and nothing is sent anywhere.
+    required: false
+    default: ""
+  token:
+    description: The ingest token of that server. Keep it in a secret.
+    required: false
+    default: ""
+  mode:
+    description: "Without a server, how much stops the pull request: strict, balanced or monitor."
+    required: false
+    default: strict
+  base:
+    description: The branch the pull request goes into. Found by itself for pull_request events.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+      with:
+        version: 0.12.11
+        enable-cache: false
+    - name: Install Gatehold, of the same version as this action
+      shell: bash
+      env:
+        SOURCE: ${{ github.action_path }}/backend
+      run: uv tool install --quiet --python 3.12 "$SOURCE"
+    - name: Check the pull request
+      shell: bash
+      env:
+        GATEHOLD_URL: ${{ inputs.server }}
+        GATEHOLD_TOKEN: ${{ inputs.token }}
+        MODE: ${{ inputs.mode }}
+        BASE: ${{ inputs.base }}
+      run: gatehold review --pr --mode "$MODE" ${BASE:+--base "$BASE"}

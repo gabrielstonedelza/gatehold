@@ -86,10 +86,13 @@ export function ChangeDrawer({ reference, reason, onClose }: { reference: string
   const canWork = useCan("analyst");
   const toast = useToast();
   const [escalating, setEscalating] = useState(false);
+  // The change waits until the agent tries again, so the request decided here is remembered here.
+  const [decided, setDecided] = useState<string | null>(null);
   const decide = useAction(
     (decision: ApprovalDecision) => call(`approvals/${found.data?.approval_request_id}/decide`, { method: "POST", json: { decision } }),
     {
       done: (_, decision) => {
+        setDecided(found.data?.approval_request_id ?? null);
         toast(DECIDED[decision] ?? "Decided.");
         // The buttons are gone, and with them the focus, which Escape needs to close the details.
         document.querySelector<HTMLElement>("[role=dialog][data-state=open]")?.focus();
@@ -98,7 +101,7 @@ export function ChangeDrawer({ reference, reason, onClose }: { reference: string
   );
   const change = found.data;
   const raised = (change?.findings ?? []).filter((one) => one.detection_id).map((one) => ({ id: one.detection_id as string, title: `${one.rule_id} in ${change?.file_path}` }));
-  const waiting = change?.decision === "waiting" && change.approval_request_id && canWork;
+  const waiting = change?.decision === "waiting" && change.approval_request_id && change.approval_request_id !== decided && canWork;
   return (
     <Drawer
       wide

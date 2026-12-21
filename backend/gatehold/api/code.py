@@ -57,6 +57,7 @@ from gatehold.store.store import Store
 router = APIRouter(prefix="/code")
 
 MAX_REPORT_BYTES = 32_000_000
+_STOPS = (CodeDecision.BLOCKED, CodeDecision.WAITING)
 LONGEST_SUPPRESSION = timedelta(days=366)
 LEDGER_PAGE = 500
 
@@ -72,6 +73,17 @@ Stored = Annotated[Store, Depends(_store)]
 # --- For capture points
 
 
+class PointView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    rule: str
+    severity: str
+    title: str
+    why: str
+    advice: str
+    line: int | None
+
+
 class JudgedView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -82,6 +94,7 @@ class JudgedView(BaseModel):
     zones: list[str]
     decision: CodeDecision
     rules: list[str]
+    findings: list[PointView] = []
 
 
 class Verdict(BaseModel):
@@ -94,6 +107,15 @@ class Verdict(BaseModel):
     """For the agent. Empty if there is nothing to say."""
     session_id: str | None
     changes: list[JudgedView]
+    guide: str = ""
+    """Why changes are blocked, and what to do: in the documentation in the console."""
+
+    def guided(self, settings: Settings) -> "Verdict":
+        if not self.blocked and not any(one.decision in _STOPS for one in self.changes):
+            return self
+        guide = f"{str(settings.console_url).rstrip('/')}/docs/why-blocked"
+        message = f"{self.message}\nWhy, and what to do: {guide}" if self.message else ""
+        return self.model_copy(update={"guide": guide, "message": message})
 
 
 class Warned(BaseModel):
@@ -120,9 +142,12 @@ async def _who(request: Request, store: Store, session: SessionId, host: str) ->
     return who
 
 
-async def _recorded(store: Store, report: ChangeReport, who: Who | None) -> Verdict:
+async def _recorded(
+    request: Request, store: Store, report: ChangeReport, who: Who | None
+) -> Verdict:
     try:
-        return Verdict.model_validate(await to_thread.run_sync(store.code.record, report, who))
+        verdict = Verdict.model_validate(await to_thread.run_sync(store.code.record, report, who))
+        return verdict.guided(request.app.state.settings)
     except DiffError:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "The diff cannot be read."
@@ -133,7 +158,7 @@ async def _recorded(store: Store, report: ChangeReport, who: Who | None) -> Verd
 async def report_changes(request: Request, store: Stored) -> Verdict:
     report = await _read(request, ChangeReport)
     who = await _who(request, store, report.session, report.repo.host) if report.session else None
-    return await _recorded(store, report, who)
+    return await _recorded(request, store, report, who)
 
 
 @router.post("/commands")
@@ -142,6 +167,7 @@ async def report_command(request: Request, store: Stored) -> Verdict:
     report = await _read(request, CommandReport)
     who = await _who(request, store, report.session, report.repo.host)
     verdict = Verdict.model_validate(await to_thread.run_sync(store.code.command, report, who))
+    verdict = verdict.guided(request.app.state.settings)
     if not verdict.blocked:
         snapshots: Snapshots = request.app.state.snapshots
         key = (who.agent_id, report.session.client_session, report.call_id)
@@ -167,7 +193,7 @@ async def report_command_done(request: Request, store: Stored) -> Verdict:
             if (old := before.get(file.path, file.committed)) != file.after
         ],
     )
-    return await _recorded(store, changes, who)
+    return await _recorded(request, store, changes, who)
 
 
 class ScanRules(BaseModel):

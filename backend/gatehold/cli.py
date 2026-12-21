@@ -622,6 +622,64 @@ def uninstall_claude_code(
     typer.echo(f"Removed Gatehold's hooks from {file}." if found else f"None in {file}.")
 
 
+class ReviewMode(StrEnum):
+    STRICT = "strict"
+    BALANCED = "balanced"
+    MONITOR = "monitor"
+
+
+@app.command()
+def review(
+    pr: Annotated[
+        bool, typer.Option("--pr", help="Check what a pull request changes, as CI does.")
+    ] = False,
+    base: Annotated[
+        str | None,
+        typer.Option(help="The branch it goes into. Found by itself in GitHub Actions."),
+    ] = None,
+    server: Annotated[
+        str | None,
+        typer.Option(envvar="GATEHOLD_URL", help="A Gatehold server to check it, and keep it."),
+    ] = None,
+    mode: Annotated[
+        ReviewMode, typer.Option(help="Without a server: how much stops the pull request.")
+    ] = ReviewMode.STRICT,
+) -> None:
+    """Check a pull request with Code Guard. Fails if a change in it is blocked.
+
+    With a server, give its ingest token in GATEHOLD_TOKEN: its mode, exceptions and approvals
+    hold, and the change is in the ledger. Without one, the rules run here, and nothing is sent.
+    """
+    import os
+
+    from gatehold.codeguard import review as checking
+    from gatehold.codeguard.names import CodeMode
+
+    if not pr:
+        raise _fail("Say what to check: gatehold review --pr")
+    root = str(Path.cwd())
+    try:
+        diff = checking.changes(root, checking.base_of(root, base))
+        if server:
+            token = os.environ.get("GATEHOLD_TOKEN", "")
+            if not token:
+                raise _fail("Give the ingest token of that server in GATEHOLD_TOKEN.")
+            result = checking.on_server(diff, root, server, token)
+        else:
+            result = checking.alone(diff, CodeMode(mode.value))
+    except checking.ReviewError as error:
+        raise _fail(f"Gatehold could not check this: {error}.") from None
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        for line in checking.annotations(result):
+            typer.echo(line)
+        if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+            with Path(path).open("a", encoding="utf-8") as summary:
+                summary.write(checking.summary(result))
+    typer.echo(checking.report(result))
+    if result.blocked:
+        raise typer.Exit(1)
+
+
 @app.command()
 def override(
     reference: Annotated[str, typer.Argument(help="Such as CG-7KQ2M9XA.")],

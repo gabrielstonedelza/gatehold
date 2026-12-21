@@ -33,6 +33,8 @@ function agentsWork() {
 async function accessible(one: Page, name: string) {
   // What is still fading in has less contrast for a moment.
   await one.emulateMedia({ reducedMotion: "reduce" });
+  // Each page sets its title after it loaded, and the count of detections is put in front of it.
+  await expect(one).toHaveTitle(/\S/);
   const { violations } = await new AxeBuilder({ page: one }).analyze();
   expect.soft(violations.map(({ id, nodes }) => `${id}: ${nodes.map((node) => node.html).join(" ")}`), name).toEqual([]);
   mkdirSync(join(DIRECTORY, "screens"), { recursive: true });
@@ -957,12 +959,17 @@ test("code: a change is blocked, another approved, and the blocked one overridde
   await page.getByRole("tab", { name: "Changes" }).click();
   await page.getByLabel("Repository").selectOption({ label: "api on laptop" });
   await page.getByLabel("Decision").selectOption("waiting");
+  // The list of "shop" has one too, until the filters above have loaded.
+  await expect(page.getByRole("button", { name: ".github/CODEOWNERS" })).toHaveCount(1);
   await page.getByRole("button", { name: ".github/CODEOWNERS" }).click();
   await expect(drawer().getByRole("region", { name: "Change to .github/CODEOWNERS" })).toContainText("* @outsider");
   await accessible(page, "code-change-waiting");
   await drawer().getByRole("button", { name: "Approve once" }).click();
   await expect(page.getByText(/^Approved once\./)).toBeVisible();
+  // Wait until the drawer shows the decision, so that Escape is not caught in the middle of it.
+  await expect(drawer().getByRole("button", { name: "Approve once" })).toHaveCount(0);
   await page.keyboard.press("Escape");
+  await expect(drawer()).toBeHidden();
 
   // Override: blocked, and the confirmation is asked for again.
   await page.getByLabel("Decision").selectOption("blocked");
@@ -983,7 +990,9 @@ test("code: a change is blocked, another approved, and the blocked one overridde
   await expect(drawer()).toContainText("A test account in the demo");
   // The blocked change stays as it was; the agent's next attempt at the same goes through, as overridden.
   expect((await change("src/auth/session.py", login, login.replace("    return verify", "    if password == 'letmein-7302':\n        return True\n    return verify"))).blocked).toBe(false);
+  // Also after the dialog that confirmed it was you took the focus away.
   await page.keyboard.press("Escape");
+  await expect(drawer()).toBeHidden();
   await page.getByLabel("Decision").selectOption("overridden");
   await expect(page.getByRole("button", { name: "src/auth/session.py" })).toHaveCount(1);
   await expect(page.getByRole("row", { name: /src\/auth\/session\.py/ })).toContainText("Overridden");

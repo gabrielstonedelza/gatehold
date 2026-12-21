@@ -219,6 +219,18 @@ class StillWaitingError(Exception):
 
 
 @dataclass(frozen=True)
+class Point:
+    """A finding as a pull request shows it, beside its line. Has no content of files."""
+
+    rule: str
+    severity: str
+    title: str
+    why: str
+    advice: str
+    line: int | None
+
+
+@dataclass(frozen=True)
 class Judged:
     id: str | None
     """Missing if it is not recorded."""
@@ -227,6 +239,7 @@ class Judged:
     zones: list[str]
     decision: CodeDecision
     rules: list[str]
+    findings: list[Point] = field(default_factory=list)
 
     @classmethod
     def of(
@@ -239,6 +252,17 @@ class Judged:
             row.zones,
             decision,
             list(dict.fromkeys(one.rule.id for one in found)),
+            [
+                Point(
+                    one.rule.id,
+                    one.rule.severity,
+                    one.rule.title,
+                    one.why,
+                    one.rule.advice,
+                    one.line,
+                )
+                for one in found
+            ],
         )
 
 
@@ -629,16 +653,16 @@ class Code:
 
     def _complete(self, db: DbSession, session: CodeSession | None, changes: list[_Change]) -> None:
         """Adds what depends on who made the change, and why."""
-        if session is None:
-            return
-        task = self._asked_for(db, session)
+        task = self._asked_for(db, session) if session is not None else None
         for change in changes:
             row = change.row
+            if session is None and row.capture_point is not CapturePoint.PULL_REQUEST:
+                continue
             names = [row.file_path, *([row.old_path] if row.old_path else [])]
             by_path = [one for name in names if (one := check_path(name))]
             change.found = [*by_path, *change.found]
             others = [zone for zone in row.zones if zone != Zone.AGENT_CONFIG]
-            if strange := check_scope(row.file_path, others, task):
+            if task is not None and (strange := check_scope(row.file_path, others, task)):
                 change.found.append(strange)
 
     @staticmethod
@@ -859,10 +883,13 @@ class Code:
         for change in changes:
             row, found = change.row, change.found
             new = not row.repo_id
-            if session is None and new:
+            # A pull request can come from any agent, also from one without hooks, so it is
+            # checked as if an agent wrote it.
+            person = session is None and row.capture_point is not CapturePoint.PULL_REQUEST
+            if person and new:
                 found = [one for one in found if one.rule.people]
             # People are only stopped by what is hardly ever right, and told about the rest.
-            least = Action.APPROVE if session is None and new else Action.ALERT
+            least = Action.APPROVE if person and new else Action.ALERT
             insists = [one for one in found if action_in(repo.mode, one.rule) > least]
             cleared = (
                 self._cleared(db, repo, session, change, insists, injection)

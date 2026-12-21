@@ -33,6 +33,21 @@ it may happen.
 gatehold override CG-7KQ2M9XA --reason "Test account, only in the demo"
 ```
 
+## gatehold review
+
+Checks what a pull request changes with [Code Guard](code-guard.md#pull-requests), and fails if a change in it is
+blocked. In GitHub Actions it finds the branch by itself, and shows findings beside their lines.
+
+```bash
+gatehold review --pr --base origin/main
+```
+
+| Option | What it does |
+|---|---|
+| `--base` | The branch the pull request goes into |
+| `--server`, or `GATEHOLD_URL` | A Gatehold server that checks it, with its ingest token in `GATEHOLD_TOKEN`. Its mode, exceptions and approvals hold |
+| `--mode` | Without a server: `strict`, `balanced` or `monitor` |
+
 ## gatehold status
 
 Says whether the server works, and ends with an error if not. `--url` checks another one.

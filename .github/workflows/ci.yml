@@ -55,6 +55,21 @@ jobs:
       - run: uvx zizmor@1.33.1 --offline ../.github/workflows
       - run: uv run --only-group docs mkdocs build --strict --config-file ../mkdocs.yml
 
+  # The pull request check that users add, on this repository's own pull requests. Only in
+  # monitor mode: the tests here hold the attacks that it is to stop.
+  code-guard:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./ # zizmor: ignore[self-repository] the documented form for an action in the repository
+        with:
+          mode: monitor
+
   web:
     runs-on: ubuntu-latest
     timeout-minutes: 15

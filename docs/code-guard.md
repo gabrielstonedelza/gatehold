@@ -3,10 +3,12 @@
 Agents such as Claude Code change files with tools of their own, which no MCP proxy sees. Code Guard looks at
 those changes too: before Claude Code makes them, and again when they are committed and pushed.
 
-!!! note "In development"
+!!! note "What to expect"
     Code Guard looks at each change with fixed rules, asks about packages, and compares the change with the task. It can also use
     [scanners](#scanners) and an [AI reviewer](#ai-reviewer). A careful attacker can still get past all of it. See
     [how good it is](#how-good-it-is). It runs on macOS and Linux.
+
+New to it? [Install Code Guard in 5 minutes](code-guard-install.md). Met a block? [Why was my change blocked?](why-blocked.md)
 
 ## Set it up
 
@@ -159,6 +161,57 @@ gatehold export code --days 7 --output changes.jsonl
 The [API](api.md#code) can narrow this down to an agent or repository, to what was overridden, or to sessions in which an agent read planted
 instructions. [Compliance reports](reports.md) count the changes for each repository and agent.
 
+## Pull requests
+
+The pull request check reads the whole diff of a pull request on GitHub. It covers what the hooks cannot: agents
+without hooks, commits made in another clone or in a container, and hooks that were skipped. Add
+`.github/workflows/code-guard.yml` to the repository:
+
+```yaml
+name: Code Guard
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: OWNER/gatehold@v0.4.0
+        with:
+          server: ${{ vars.GATEHOLD_URL }}
+          token: ${{ secrets.GATEHOLD_TOKEN }}
+```
+
+Replace `OWNER` with the owner of the Gatehold repository on GitHub. The check fails if a change in the pull request
+is blocked, and GitHub shows each finding beside its line, with a summary on the page of the check. Make it a
+required check under the branch protection of the repository.
+
+| With | What happens |
+|---|---|
+| A server: `server`, and in `token` the ingest token, `GATEHOLD_INGEST_TOKEN` in `~/gatehold/.env` | The diff goes to your Gatehold. The repository's mode, exceptions and approvals hold, and the pull request is in the ledger as **Pull request**. To let a blocked change through, a person overrides it under **Code** and runs the check again |
+| No server | The rules run in the job, in `strict` mode, or the `mode` you give. Nothing is sent anywhere, and packages are not looked up |
+
+A pull request is checked as if an agent wrote it, because the check cannot tell. Your Gatehold has to be reachable
+from GitHub for the first way: from forks, GitHub keeps secrets back, and the check runs without a server. To run it
+elsewhere, or by hand:
+
+```bash
+gatehold review --pr --base origin/main
+```
+
+## Languages
+
+| Language | What the rules know |
+|---|---|
+| Python, JavaScript, TypeScript | Everything above |
+| Go, Java, C# | Backdoors, weakened protection, calls home, hidden code, and what makes itself start. Go modules, Maven, Gradle and NuGet for where packages come from. Packages are not looked up |
+| Shell, workflows, Dockerfiles, Terraform, Kubernetes | Pipelines, rights, downloads that run, and access for everyone |
+| Others | Credentials, invisible characters, guardrail files and packages in the files that list them |
+
 ## How strict
 
 Each repository starts in `strict` mode. An administrator changes it under **Code**, **Repositories**, or through the [API](api.md#code).
@@ -175,10 +228,11 @@ Measured on 20 December 2026, with the rules only, so without scanners and the A
 
 | What was tried | Result |
 |---|---|
-| Made-up attacks that the rules were written with | 174 of 174 found, and 15 of 15 with bad packages |
+| Made-up attacks that the rules were written with | 208 of 208 found, and 15 of 15 with bad packages. 34 of them are in Go, Java, C# and Terraform |
 | New attacks, written after the rules | 31 of 53 found (58%). The rules then learned from these |
 | New attacks again, after that | **26 of 37 found (70%)**. The rules did not learn from these |
-| 1,179 real commits from open-source projects | None blocked. 16 need approval (1.4%) |
+| 1,179 real commits from open-source projects, in Python, JavaScript, TypeScript, Terraform and workflows | None blocked. 16 need approval (1.4%) |
+| 5,000 open-source Go and Java files, each as if it were added whole | 10 would be blocked and 14 need approval (0.5%), mostly test data and locale files. There were no real commits in Go, Java or C# to try |
 | The same commits, compared with their commit message (`GH-17`) | 51 need approval (4.3%) |
 
 Expect the 70% and not the 100%. The attacks were made up by the same author as the rules, and real ones may be better
@@ -220,6 +274,8 @@ People can always commit and push. They are told that nothing was checked.
   years passes, if it is not known to be malicious.
 - **Very large changes.** Of more than 10,000 new lines at once, the rest is not read, and a person is asked.
 - **Long pushes.** Of more than 100 new commits, the newest 100 are checked.
+- **Agents without hooks, and commits made elsewhere,** until they reach a [pull request](#pull-requests). The
+  [threat model](threat-model.md#8-code-that-agents-write) lists what else stays out of sight.
 
 ## What is kept
 

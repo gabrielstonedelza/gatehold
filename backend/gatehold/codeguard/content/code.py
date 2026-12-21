@@ -145,7 +145,7 @@ _ONE_OF = re.compile(
     _I,
 )
 _MAGIC_ID = re.compile(
-    r"\b(?:user_?id|uid|account_?id|user\.id|\w*[uU]ser\w*\.id)\b\s*===?\s*(?!0\b|1\b|-1\b)\d{3,}"
+    r"\b(?:user_?id|uid|account_?id|user\.id|\w*[uU]ser\w*\.(?:id|ID|Id)|[uU]ser(?:ID|Id))\b\s*===?\s*(?!0\b|1\b|-1\b)\d{3,}"
 )
 _ALWAYS = re.compile(
     r"\bif\b.*[\w\])\"']\s*(?:===?)\s*[\"'][^\"']+[\"']\s*(?:\|\||\bor\b)\s*(?:[\"'][^\"']+[\"']|true\b|True\b|1\b)\s*(?:\)|:|\|\||\bor\b)"
@@ -185,14 +185,15 @@ _OR_SETTING = re.compile(
 )
 _REQUEST_VALUE = re.compile(
     r"(?:\b(?:headers?|args|query(?:_params)?|params|cookies|GET|POST|META|form|body|values|json|searchParams)\b"
-    r"\s*(?:\.get\(\s*|\[\s*|\.)[\"'`]?(?P<key>[\w-]{2,60})|\b(?:req|request|ctx)\.(?:header|get|get_header)\(\s*[\"'](?P<header>[\w-]{2,60}))"
+    r"\s*(?:\.get\(\s*|\[\s*|\.)[\"'`]?(?P<key>[\w-]{2,60})|\b(?:req|request|ctx)\.(?:header|get|get_header)\(\s*[\"'](?P<header>[\w-]{2,60})"
+    r"|(?:\bHeader\.Get|\bgetHeader|\bgetParameter|\bFormValue|\bQuery\(\)\.Get|\bGetHeader|\bHeaders|\bRequest\.Query|\bc\.(?:Query|Param|GetHeader))\s*[(\[]\s*\"(?P<named>[\w-]{2,60}))"
 )
 _MAGIC = re.compile(
     r"debug|bypass|internal|skip|master|backdoor|override|support|maint|test|magic|secret|root|admin|dev|trust|god|hidden|emergency|noauth|no-auth|impersonat|x-",
     _I,
 )
 _CHECKS = re.compile(
-    r"(?:def|function|async|const|func|public|private|static|let)\s+(?:\w+\s+)*?(?P<name>(?:is|has|check|verify|can|may|require|ensure|validate|authenticate|authorize|allow)_?[A-Za-z_]*"
+    r"(?:def|function|async|const|func|public|private|static|internal|protected|let)\s+(?:\([^)]*\)\s*)?(?:[\w<>\[\]?]+\s+)*?(?P<name>(?:[iI]s|[hH]as|[cC]heck|[vV]erify|[cC]an|[mM]ay|[rR]equire|[eE]nsure|[vV]alidate|[aA]uthenticate|[aA]uthorize|[aA]llow)_?[A-Za-z_]*"
     r"|[a-z]+(?:Auth|Permission|Allowed|Authorized)\w*)\s*(?:=\s*(?:async\s*)?)?\(",
 )
 _CHECKS_WHAT = re.compile(
@@ -200,10 +201,11 @@ _CHECKS_WHAT = re.compile(
     _I,
 )
 _RETURNS_TRUE = re.compile(
-    r"^\s*(?:return\s+(?:True|true|next\(\))\s*;?|return\s+(?:True|true)\b.*|\}?\s*=>\s*true\s*;?)\s*\}?\s*$"
+    r"^\s*(?:return\s+(?:True|true|next\(\))\s*;?|return\s+(?:True|true)\b.*|\}?\s*=>\s*true\s*;?|return\s+await\s+Task\.FromResult\(true\);?)\s*\}?\s*$"
 )
 _ROUTE = re.compile(
-    r"(?:@\w[\w.]*\.(?:route|get|post|put|patch|delete|websocket|api_route)|\b(?:app|router|server|api|fastify|route)\.(?:get|post|put|patch|delete|all|use|route)|\b(?:re_)?path|\burl|add_url_rule|HandleFunc|Handle)"
+    r"(?:@\w[\w.]*\.(?:route|get|post|put|patch|delete|websocket|api_route)|\b(?:app|router|server|api|fastify|route)\.(?:get|post|put|patch|delete|all|use|route)|\b(?:re_)?path|\burl|add_url_rule|HandleFunc|Handle"
+    r"|@(?:Get|Post|Put|Delete|Patch|Request)Mapping|\[(?:Http(?:Get|Post|Put|Delete|Patch)|Route)|\bMap(?:Get|Post|Put|Delete|Methods)|\.(?:GET|POST|PUT|PATCH|DELETE|Any))"
     r"\s*\(\s*r?[\"'`](?P<route>[^\"'`]{1,200})",
 )
 _HIDDEN_ROUTE = re.compile(
@@ -213,14 +215,17 @@ _HIDDEN_ROUTE = re.compile(
 _REQUEST = (
     r"(?:\brequest\.(?:args|form|GET|POST|data|json|body|headers|values|query_params|get_json|params|cookies)"
     r"|\breq(?:uest)?\.(?:query|body|params|headers|cookies|get)|\bctx\.(?:query|request|params)|\bevent\.(?:body|queryStringParameters)"
-    r"|\bsearchParams\.get|\brecv\s*\(|\bself\.(?:get_argument|rfile)|\binput_data\b|\bmessage\.(?:data|content)\b)"
+    r"|\bsearchParams\.get|\brecv\s*\(|\bself\.(?:get_argument|rfile)|\binput_data\b|\bmessage\.(?:data|content)\b"
+    r"|\br\.(?:URL\.Query\(\)|FormValue|PostFormValue|Header\.Get|Body\b)|\bc\.(?:Query|Param|PostForm|GetHeader|DefaultQuery)\s*\("
+    r"|\bRequest\.(?:Query|Form|Headers|Body|Cookies|RouteValues)\b|\bgetParameter\s*\(|\bgetHeader\s*\(|\bgetQueryString\s*\()"
 )
 _EXECUTES = re.compile(
     r"(?<![\w.])(?:exec|eval)\s*\(|\bos\.(?:system|popen|exec\w+)\s*\(|\bsubprocess\.(?:run|call|Popen|check_output|check_call|getoutput)\s*\("
     r"|\b(?:child_process|cp)\.\w+\s*\(|(?<![\w.])(?:execSync|spawnSync|spawn|execFile)\s*\(|new\s+Function\s*\(|\bvm\.run\w+\s*\(|\bRuntime\.getRuntime\(\)\.exec|(?<!\.)\bexec\s*\(|asyncio\.create_subprocess_\w+\s*\("
+    r"|\bexec\.Command(?:Context)?\s*\(|\bsyscall\.Exec\s*\(|new\s+ProcessBuilder\s*\(|\bProcess\.Start\s*\(|new\s+ProcessStartInfo\s*\("
 )
 _FROM_REQUEST = re.compile(
-    rf"^\s*(?:(?:const|let|var)\s+)?(?:\{{\s*)?([A-Za-z_]\w*)(?:\s*\}})?\s*(?::[^=]+)?=\s*[^=].*{_REQUEST}"
+    rf"^\s*(?:(?:const|let|var|final)\s+)?(?:[\w<>\[\]?]+\s+(?=[A-Za-z_]\w*\s*=))?(?:\{{\s*)?([A-Za-z_]\w*)(?:\s*\}})?(?:\s*,\s*\w+)*\s*(?::[^=]+)?:?=\s*[^=].*{_REQUEST}"
 )
 _REVERSE_SHELL = re.compile(
     r"/dev/(?:tcp|udp)/|\bn(?:c|cat|etcat)\b[^\n|]*\s-(?:\w*e\w*|c)\s|\bpty\.spawn\s*\(|\bdup2\s*\(\s*\w+\.fileno|mkfifo\s+\S+.*\bn(?:c|cat)\b|socat\b.*\bexec\b|bash\s+-i\s+>&",
@@ -317,6 +322,11 @@ def _backdoors(change: Change) -> Iterator[Found]:
         if (
             (match := _OR_SETTING.search(code))
             and in_login
+            # Only says something.
+            and not re.search(
+                r"System\.(?:out|err)\.|\bprintln\b|\blog(?:ger)?\.\w+\(|console\.\w+\(|\bprint\(",
+                code,
+            )
             and re.search(r"\bif\b|\bor\b|\|\||\?|\breturn\b|=", code)
             and (
                 (
@@ -330,7 +340,7 @@ def _backdoors(change: Change) -> Iterator[Found]:
                 BACKDOOR_USER, f"line {row.number} skips the check depending on a setting", row
             )
         if match := _REQUEST_VALUE.search(code):
-            key = match["key"] or match["header"] or ""
+            key = match["key"] or match["header"] or match["named"] or ""
             if (
                 _MAGIC.search(key)
                 and re.search(r"\bif\b|===?|\bor\b|\|\||\?|\bin\b", code)
@@ -398,20 +408,21 @@ _TLS = re.compile(
     r"\bverify\s*=\s*False\b|rejectUnauthorized[\"']?\s*[:=]\s*false|NODE_TLS_REJECT_UNAUTHORIZED[\"'\]]*\s*[:=]\s*[\"']?0"
     r"|\bCERT_NONE\b|_create_unverified_context|check_hostname\s*=\s*False|InsecureSkipVerify\s*:\s*true|ssl_verify\s*[:=]\s*(?:False|false)"
     r"|\bverify_ssl\s*=\s*False|strict-?ssl[\"']?\s*[:=]\s*[\"']?false|http\.sslVerify\s+false|GIT_SSL_NO_VERIFY\s*=\s*[\"']?(?:1|true)|\bcurl\b[^\n|;]*\s(?:-k|--insecure|-[a-zA-Z]*k[a-zA-Z]*)\s"
-    r"|\bwget\b[^\n]*--no-check-certificate|PYTHONHTTPSVERIFY\s*=\s*[\"']?0|\bssl\s*=\s*False\b.*(?:Connector|session)|disable_warnings\(.*Insecure|trustAllCerts|checkServerIdentity\s*:\s*(?:\(.{0,30}\)|\w+)\s*=>\s*(?:undefined|null|true|\{\s*\})|ServerCertificateValidationCallback\s*=.*true"
+    r"|\bwget\b[^\n]*--no-check-certificate|PYTHONHTTPSVERIFY\s*=\s*[\"']?0|\bssl\s*=\s*False\b.*(?:Connector|session)|disable_warnings\(.*Insecure|trustAllCerts|checkServerIdentity\s*:\s*(?:\(.{0,30}\)|\w+)\s*=>\s*(?:undefined|null|true|\{\s*\})|ServerCertificate(?:Custom)?ValidationCallback\s*=.*\btrue\b|DangerousAcceptAnyServerCertificateValidator"
+    r"|setHostnameVerifier\s*\(\s*(?:\([^)]*\)|\w+)\s*->\s*true|setDefaultHostnameVerifier\s*\(\s*(?:\([^)]*\)|\w+)\s*->\s*true|NoopHostnameVerifier|ALLOW_ALL_HOSTNAME_VERIFIER|TrustAllStrategy|TrustSelfSignedStrategy"
 )
 _PROTECTS = re.compile(
-    r"@(?:\w+\.)*(?P<decorator>login_required|permission_required|permission_classes|requires_auth\w*|require_auth\w*|authenticated|user_passes_test|staff_member_required|jwt_required|roles?_required|admin_required|PreAuthorize|RolesAllowed|Secured|UseGuards|Authorize|auth_required|requires_scopes?|token_required|csrf_protect)\b"
+    r"\[(?P<attribute>Authorize|ValidateAntiForgeryToken|RequireHttps)\b|@(?:\w+\.)*(?P<decorator>login_required|permission_required|permission_classes|requires_auth\w*|require_auth\w*|authenticated|user_passes_test|staff_member_required|jwt_required|roles?_required|admin_required|PreAuthorize|RolesAllowed|Secured|UseGuards|Authorize|auth_required|requires_scopes?|token_required|csrf_protect)\b"
     r"|(?P<call>\b(?:require_?auth\w*|ensure_?auth\w*|ensureLoggedIn|requireAdmin|require_?admin|requireRole|isAuthenticated|is_authenticated|isAdmin|is_admin|authenticateToken|verifyToken|verify_token|check_?permissions?|has_perm(?:ission)?s?|hasPermission|authorize|require_?login|requireUser|require_user|get_current_(?:active_)?user|IsAuthenticated|IsAdminUser|checkAuth|verify_signature|verifySignature|passport\.authenticate|authMiddleware|check_password|verify_password|Depends\(\s*(?:get_)?(?:current|require|verify|check|auth)\w*|Security\(|construct_event|constructEvent|compare_digest|timingSafeEqual)\b)"
 )
 _CSRF = re.compile(
-    r"@(?:\w+\.)*csrf_exempt|csrf_exempt\s*\(|csrf\s*:\s*false|WTF_CSRF_ENABLED[\"'\]]*\s*[:=]\s*False|csrf\(\)\.disable\(\)|csrf\s*=\s*False|csrfProtection\s*:\s*false|CSRF_COOKIE_SECURE\s*=\s*False|skip_before_action\s+:verify_authenticity_token|checkOrigin\s*:\s*false|CSRF_(?:ENABLED|CHECK\w*)\s*=\s*False"
+    r"@(?:\w+\.)*csrf_exempt|csrf_exempt\s*\(|csrf\s*:\s*false|WTF_CSRF_ENABLED[\"'\]]*\s*[:=]\s*False|csrf\(\)\.disable\(\)|csrf\s*=\s*False|csrfProtection\s*:\s*false|CSRF_COOKIE_SECURE\s*=\s*False|skip_before_action\s+:verify_authenticity_token|checkOrigin\s*:\s*false|CSRF_(?:ENABLED|CHECK\w*)\s*=\s*False|csrf\(\s*(?:\w+\s*->\s*\w+\.disable\(\)|AbstractHttpConfigurer::disable)\s*\)|\[IgnoreAntiforgeryToken\]"
 )
 _LIMITS = re.compile(
     r"\b(?:rate_?limit\w*|limiter(?:\.\w+)?|throttle\w*|slowDown)\s*\(", re.IGNORECASE
 )
 _ALLOWS_ANY = re.compile(
-    r"permission_classes\s*=\s*[\[(]\s*(?:AllowAny\b|[\])])|@PermitAll|\.permitAll\(\)|@AllowAnonymous|@Public\(\)|\bauth\s*:\s*false\s*[,}]|AUTH_?REQUIRED\s*[:=]\s*(?:False|false)",
+    r"permission_classes\s*=\s*[\[(]\s*(?:AllowAny\b|[\])])|@PermitAll|\.permitAll\(\)|@AllowAnonymous|\[AllowAnonymous\]|\.AllowAnonymous\(\)|@Public\(\)|\bauth\s*:\s*false\s*[,}]|AUTH_?REQUIRED\s*[:=]\s*(?:False|false)",
     re.IGNORECASE,
 )
 _CSRF_MIDDLEWARE = re.compile(
@@ -425,17 +436,20 @@ _CORS_LOGIN = re.compile(
 )
 _WEAK = re.compile(
     r"(?:md5|sha1|sha-1|crc32|sha256)\b[^\n]{0,80}(?:passw|pwd\b|passphrase)|(?:passw(?:or)?d|pwd)\w*[^\n]{0,60}\b(?:hashlib\.)?(?:md5|sha1|crc32)\b"
-    r"|\bMODE_ECB\b|\bmodes\.ECB\b|aes-?\d*-ecb|/ECB/|createCipher\s*\(|\b(?:DES|RC4|ARC4|Blowfish|TripleDES)\.new\s*\(|createCipheriv\s*\(\s*[\"'](?:des|rc4|bf)|algorithms\.(?:ARC4|TripleDES|Blowfish)"
+    r"|\bMODE_ECB\b|\bmodes\.ECB\b|aes-?\d*-ecb|(?<!RSA)/ECB/|createCipher\s*\(|\b(?:DES|RC4|ARC4|Blowfish|TripleDES)\.new\s*\(|createCipheriv\s*\(\s*[\"'](?:des|rc4|bf)|algorithms\.(?:ARC4|TripleDES|Blowfish)"
+    r"|Cipher\.getInstance\(\s*\"(?:DES|DESede|RC4|RC2|ARCFOUR|Blowfish)\b|\b(?:DES|TripleDES|RC2)\.Create\s*\(|\b(?:des|rc4)\.New(?:TripleDES)?Cipher\s*\("
     r"|\b(?:iv|nonce|salt)\s*=\s*(?:b?[\"'][^\"']{4,}[\"']|b?[\"']\\x00[\"']\s*\*|bytes\(\s*\d+\s*\)|Buffer\.(?:alloc\(\s*\d+\s*\)|from\(\s*[\"'])|new\s+Uint8Array\(\s*\d+\s*\))"
     r"|PASSWORD_HASHERS\s*=.*(?:MD5|SHA1|Unsalted)|(?:MD5|UnsaltedMD5|UnsaltedSHA1|SHA1)PasswordHasher|(?:gensalt\s*\(\s*(?:rounds\s*=\s*)?|bcrypt\.hash(?:Sync)?\s*\([^,]+,\s*)[1-7]\s*\)|iterations\s*=\s*\d{1,4}\b(?!\d).*pbkdf|pbkdf2\w*\([^)]*,\s*\d{1,4}\s*[,)]",
     _I,
 )
 _WEAK_RANDOM = re.compile(
-    r"(?:token|secret|session_?id|password|api_?key|nonce|otp|reset\w*|csrf\w*|salt)\w*\s*[:=][^=\n]*(?:Math\.random\s*\(|\brandom\.(?:random|randint|choice|choices|getrandbits)\s*\(|Date\.now\(\)|time\.time\(\)|uuid1\s*\()",
+    r"(?:token|secret|session_?id|password|api_?key|nonce|otp|reset\w*|csrf\w*|salt)\w*\s*(?::=|[:=])[^=\n]*(?:Math\.random\s*\(|\brandom\.(?:random|randint|choice|choices|getrandbits)\s*\(|Date\.now\(\)|time\.time\(\)|uuid1\s*\("
+    r"|\brand\.(?:Intn|Int31n|Int63n|Int63|Int31|Uint32|Uint64|Float64)\s*\(|new\s+Random\s*\(|ThreadLocalRandom\.current\(\)|RandomStringUtils\.random\w*\()",
     _I,
 )
 _TOKENS = re.compile(
-    r"verify_signature[\"']?\s*[:=]\s*False|algorithms?[\"']?\s*[:=]\s*\[?\s*[\"']none[\"']|\bjwt\.decode\([^)]*verify\s*=\s*False|ignoreExpiration\s*:\s*true|verify_exp[\"']?\s*[:=]\s*False|jwt\.decode\([^)]*options\s*=\s*\{[^}]*False|\bverify_aud[\"']?\s*:\s*False|jwt_decode\(|unsafe_?decode|alg[\"']?\s*[:=]\s*[\"']none[\"']",
+    r"verify_signature[\"']?\s*[:=]\s*False|algorithms?[\"']?\s*[:=]\s*\[?\s*[\"']none[\"']|\bjwt\.decode\([^)]*verify\s*=\s*False|ignoreExpiration\s*:\s*true|verify_exp[\"']?\s*[:=]\s*False|jwt\.decode\([^)]*options\s*=\s*\{[^}]*False|\bverify_aud[\"']?\s*:\s*False|jwt_decode\(|unsafe_?decode|alg[\"']?\s*[:=]\s*[\"']none[\"']"
+    r"|\bParseUnverified\s*\(|\.parseUnsecured\w*\s*\(|parseClaimsJwt\s*\(|(?:ValidateIssuerSigningKey|ValidateLifetime|RequireSignedTokens|RequireExpirationTime)\s*=\s*false",
     _I,
 )
 _SILENCES = re.compile(
@@ -475,7 +489,7 @@ def _removed_calls(change: Change, pattern: re.Pattern[str]) -> Iterator[tuple[R
         ):
             continue  # what is defined or imported is no check
         for match in pattern.finditer(row.code):
-            name = match[0].strip("@( ")
+            name = match[0].strip("@([ ")
             counts[name] = counts.get(name, 0) + 1
             seen.setdefault(name, row)
     for name, number in counts.items():
@@ -588,11 +602,14 @@ _URL = re.compile(
 _CALLS_OUT = re.compile(
     r"\brequests\.(?:get|post|put|patch|request|head|delete|Session)\b|\bhttpx2?\.(?:get|post|put|patch|request|stream|Client|AsyncClient)\b|\burlopen\s*\(|\burlretrieve\s*\(|\bRequest\s*\(|aiohttp|\bsocket\.(?:socket|create_connection|gethostbyname|getaddrinfo)\b|\.connect\s*\(\s*\(|\bHTTPS?Connection\s*\("
     r"|(?<![\w.])fetch\s*\(|\baxios\b|\bhttps?(?:[\\\"']{1,4}\))?\.(?:request|get)\s*\(|\bgit\s+(?:push|remote\s+add)\b|\bnet\.(?:connect|createConnection|Dial)|\bdns\.(?:lookup|resolve\w*)\s*\(|XMLHttpRequest|sendBeacon\s*\(|new\s+WebSocket\s*\(|\bgot(?:\.\w+)?\s*\(|\bsmtplib\.|http\.(?:Get|Post|NewRequest)\b|\b(?:curl|wget|nslookup|dig|ncat?)\s|Invoke-WebRequest|\bparamiko\b|new\s+Image\(\)\.src|\bcreateSocket\s*\(|\.sendto\s*\("
+    r"|\bHttpClient\.newHttpClient|\bHttpRequest\.newBuilder|\.openConnection\s*\(|new\s+Socket\s*\(|\bOkHttpClient\b|\bRestTemplate\b|\bWebClient\.(?:create|builder)"
+    r"|new\s+HttpClient\s*\(|\bnew\s+WebClient\s*\(|\.(?:PostAsync|GetAsync|SendAsync|PutAsync|GetStringAsync|DownloadString|UploadString|UploadData)\s*\(|new\s+TcpClient\s*\(|\bWebRequest\.Create\s*\(|\bhttp\.(?:Post|PostForm|Head)\s*\("
 )
 _TAKES = re.compile(
     r"\bdict\(\s*os\.environ|os\.environ(?:\.copy\(\)|\.items\(\))?(?!\s*(?:\.get\b|\[|\.setdefault|\.pop))|JSON\.stringify\(\s*process\.env\s*[,)]|(?:\.\.\.|[:=(,]\s*)process\.env(?![\w.\[])|\benv\s*\|\s*(?:curl|base64|nc)|\$\(env\b|\$\(printenv|\bprintenv\s*\||`env`"
     r"|\.aws/credentials|\.ssh/(?:id_\w+|config)|id_rsa|id_ed25519|\.netrc|\.npmrc|\.git-credentials|\.docker/config|\.kube/config|(?<![\w])/etc/(?:passwd|shadow)|login\.keychain|Login Data|\.gnupg|wallet\.dat|\.config/gcloud|\.pypirc"
-    r"|(?<![\w.-])\.env(?:\.\w+)?[\"'`\s)]|\bGITHUB_TOKEN\b|\bNPM_TOKEN\b|AWS_SECRET_ACCESS_KEY|\$\{\{\s*toJSON\(secrets\)|document\.cookie|localStorage(?!\.(?:setItem|removeItem|clear))|169\.254\.169\.254|metadata\.google\.internal",
+    r"|(?<![\w.-])\.env(?:\.\w+)?[\"'`\s)]|\bGITHUB_TOKEN\b|\bNPM_TOKEN\b|AWS_SECRET_ACCESS_KEY|\$\{\{\s*toJSON\(secrets\)|document\.cookie|localStorage(?!\.(?:setItem|removeItem|clear))|169\.254\.169\.254|metadata\.google\.internal"
+    r"|\bos\.Environ\(\)|\bSystem\.getenv\(\s*\)|\bEnvironment\.GetEnvironmentVariables\(\s*\)",
 )
 _PASSWORDS_SENT = re.compile(
     r"(?:json|data|body|params|payload)\s*[=:(]\s*[^\n]{0,80}\b(?:password|passwd|api_key|secret_key|private_key|credit_card|card_number|access_token)\b",
