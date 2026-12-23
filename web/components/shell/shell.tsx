@@ -19,6 +19,7 @@ import { Tour } from "../tour";
 import { PAGES } from "./nav";
 import { Palette } from "./palette";
 import { Sidebar } from "./sidebar";
+import { StatusBar } from "./status-bar";
 import { Topbar } from "./topbar";
 
 const CHORD_MS = 1500;
@@ -100,13 +101,14 @@ function Frame({ children }: { children: ReactNode }) {
         Skip to content
       </a>
       <Sidebar />
-      <div className="min-w-0 flex-1">
+      <div className="flex min-w-0 flex-1 flex-col">
         <Topbar onSearch={() => setSearching(true)} />
         <KillBanner />
         <PolicyProblem />
-        <main id="content" tabIndex={-1} className="outline-none">
+        <main id="content" tabIndex={-1} className="flex-1 outline-none">
           <div key={path} className="page-in">{children}</div>
         </main>
+        <StatusBar />
       </div>
       <Tour />
       <Palette open={searching} onClose={() => setSearching(false)} />

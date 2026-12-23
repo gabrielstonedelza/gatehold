@@ -92,6 +92,7 @@ export default function Detections() {
             label="Detections"
             rows={rows}
             columns={columns}
+            edge={(row) => `var(--severity-${row.severity})`}
             openId={url.get("open")}
             onOpen={(row) => url.set({ open: row.id })}
             selected={selected}

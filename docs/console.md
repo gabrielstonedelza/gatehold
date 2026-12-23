@@ -5,6 +5,19 @@ left, and select **Take the tour**.
 
 ## On every page
 
+- **The menu** follows the work: **Watch** what agents do, **Respond** to what was found, **Control** what is allowed,
+  and **Assure** others of it.
+- **The line at the bottom** says how things are in one word, with the numbers behind it, whether the stream of activity is
+  connected, and the time in UTC. The word is the first of these that is true:
+
+  | Word | It means |
+  | --- | --- |
+  | **Critical** | A critical detection is open |
+  | **Elevated** | A high detection is open |
+  | **Waiting for you** | An action waits for a person |
+  | **Watching** | Nothing serious is open, and Gatehold only watches |
+  | **Guarded** | Nothing serious is open, and policies can block calls |
+
 - **ENFORCE or MONITOR,** at the top: whether anything can block calls: a policy,
   [tool approval](tool-approval.md) or an agent's [profile](profiles.md). MONITOR means that
   Gatehold only watches.
@@ -20,13 +33,12 @@ left, and select **Take the tour**.
 
 ## Overview
 
-![The overview with its numbers, the traffic through the gate and the getting started list](images/overview.png)
+![The overview with its state, its numbers and the agents at work](images/overview.png)
 
 Answers three questions: is anything wrong, what is going on, and what needs you?
 
-- **Traffic through the gate** shows calls on their way from agents to servers. New ones appear as they happen.
-  In between, the latest are shown again, and the line below says so.
-
+- **The first panel** says how things are in one word, and why.
+- **Agents at work** is a small [agent floor](#agent-floor).
 - The numbers lead to what is behind them. **Pending approvals** counts calls that wait for a person. With
   [Code Guard](code-guard.md), **Blocked code changes** counts the changes it stopped in the last 24 hours.
 - **Detections, last 14 days** shows each day by severity. Select a day to see its detections.
@@ -36,6 +48,22 @@ Answers three questions: is anything wrong, what is going on, and what needs you
   answers for.
 - **Stop everything** engages a [kill switch](kill-switches.md) for all tool calls. While any switch
   is engaged, a red banner on every page says what it stops.
+
+## Agent floor
+
+![Agents at their desks, the gate, and the servers and repositories behind it](images/floor.png)
+
+Your agents at work, as a picture for a wall display or a second screen. Agents sit at desks on the left, the gate is in the
+middle, and MCP servers and code repositories are on the right.
+
+- **Each packet is real:** a tool call or a code change that Gatehold recorded. Green passed, yellow passed or waits and raised
+  an alert, and red was blocked and breaks at the gate.
+- **Now** marks what just happened. When it is quiet, the last 60 actions are shown again, and the line below says
+  **Replay**. That line leads to the details.
+- Up to eight agents and eight servers or repositories are shown, those that were active last.
+- Select an agent, server or repository to open it. **Last actions** beside the picture says the same in words.
+- **Pause** stops the movement. With less motion asked for in your system settings, it is a still picture. A browser without
+  WebGL shows a flat one.
 
 ## Live activity
 
@@ -51,7 +79,7 @@ the session, and detections about it. **Kill switch** there stops that session.
 
 ![The list of detections with one open](images/detections-drawer.png)
 
-The list starts with what is open and most serious. The details say what happened, show the excerpt and the
+The list starts with what is open and most serious. The colour at the edge of a row is its severity. The details say what happened, show the excerpt and the
 calls that prove it, and advise what to do. The buttons decide on one detection, and the boxes select several
 at once. [What each rule means](detections.md).
 

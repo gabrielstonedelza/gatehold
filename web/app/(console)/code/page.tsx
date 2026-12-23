@@ -60,11 +60,11 @@ export default function Code() {
   );
 }
 
-function Number({ name, value, about, href, serious }: { name: string; value: number; about: string; href: string; serious?: boolean }) {
+function Number({ name, value, about, href, tone }: { name: string; value: number; about: string; href: string; tone?: string | false }) {
   return (
-    <Link href={href} className={cn("lift block rounded-card border border-subtle bg-surface p-5 hover:bg-hover", serious && "beacon")}>
+    <Link href={href} className="lift block rounded-card border border-subtle bg-surface p-5 hover:bg-hover">
       <span className="block">{name}</span>
-      <span className="mt-2 block text-2xl font-semibold text-primary"><CountUp value={value} /></span>
+      <span className={cn("mt-2 block text-2xl font-semibold", tone || "text-primary")}><CountUp value={value} /></span>
       <span className="mt-1 block text-xs text-muted">{about}</span>
     </Link>
   );
@@ -82,8 +82,8 @@ function Overview() {
         return (
           <div className="space-y-4">
             <div className="stagger grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              <Number name="Blocked code changes" value={data.blocked} about="Last 24 hours" href="/code?tab=changes&decision=blocked" serious={data.blocked > 0} />
-              <Number name="Waiting for a person" value={data.waiting} about={data.waiting ? "Changes that need an approval now" : "Nothing waits"} href="/approvals" serious={data.waiting > 0} />
+              <Number name="Blocked code changes" value={data.blocked} about="Last 24 hours" href="/code?tab=changes&decision=blocked" />
+              <Number name="Waiting for a person" value={data.waiting} about={data.waiting ? "Changes that need an approval now" : "Nothing waits"} href="/approvals" tone={data.waiting > 0 && "text-decision-alert"} />
               <Number name="Changes" value={data.changes} about="Last 24 hours, by agents and commits" href="/code?tab=changes" />
               <Number name="Overridden" value={data.overridden} about="Last 24 hours, allowed by a person" href="/code?tab=changes&decision=overridden" />
             </div>

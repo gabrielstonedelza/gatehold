@@ -172,6 +172,7 @@ export default function Activity() {
             label="Tool calls"
             rows={rows}
             columns={columns}
+            edge={(row) => (row.policy_decision === "allow" ? undefined : `var(--decision-${row.policy_decision})`)}
             openId={url.get("open")}
             onOpen={(row) => url.set({ open: row.id })}
             arrived={(row) => row.arrived === true}

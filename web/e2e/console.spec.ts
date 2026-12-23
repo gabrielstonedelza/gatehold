@@ -151,12 +151,15 @@ test("overview answers what is wrong, what happens and what needs attention", as
   await page.goto("/overview");
   await expect(page.getByRole("link", { name: /Tool calls\s*11/ })).toBeVisible();
   await expect(page.getByRole("link", { name: /Blocked calls\s*1/ })).toBeVisible();
-  await expect(page.getByText("ENFORCE")).toBeVisible();
+  await expect(page.getByText("ENFORCE", { exact: true })).toBeVisible();
   await expect(page.getByText("Live", { exact: true })).toBeVisible();
   await expect(page.getByText("Server not approved yet").first()).toBeVisible();
   // The numbers have stopped running.
   await page.waitForTimeout(1500);
   await accessible(page, "overview");
+
+  await expect(page.getByRole("region", { name: "State", exact: true })).toContainText(/Critical|Elevated/);
+  await expect(page.getByRole("region", { name: "Agents at work" })).toBeVisible();
 
   await page.getByRole("button", { name: "Show table" }).click();
   await accessible(page, "overview-table");
@@ -205,6 +208,28 @@ test("the tour leads through every page, and the checklist knows what is done", 
   await page.goto("/overview");
   await expect(started).toContainText("2 of 5 done");
   await expect(started.getByRole("link", { name: /Approve a server/ })).toBeVisible();
+});
+
+test("the agent floor shows who does what, in the picture and in words", async () => {
+  const failed: string[] = [];
+  page.on("pageerror", (error) => failed.push(error.message));
+  await page.goto("/overview");
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Agent floor" }).click();
+  await expect(page).toHaveURL(/\/floor/);
+  const floor = page.getByRole("region", { name: "Agents at work" });
+  await expect(floor.getByRole("link", { name: /^claude-code/ }).first()).toBeVisible();
+  await expect(floor.getByText(/Replay of the last \d+ actions|Now/).first()).toBeVisible();
+  await expect(page.getByRole("list", { name: "Last actions, newest first" }).getByRole("listitem").first()).toBeVisible();
+  await floor.getByRole("button", { name: "Pause" }).click();
+  await expect(floor.getByRole("button", { name: "Play" })).toBeVisible();
+  await floor.getByRole("button", { name: "Play" }).click();
+  await accessible(page, "floor");
+
+  // The state of things is on every page.
+  await expect(page.getByRole("contentinfo", { name: "State of Gatehold" })).toContainText(/critical \d+/);
+  await page.getByRole("list", { name: "Last actions, newest first" }).getByRole("link").first().click();
+  await expect(drawer()).toBeVisible();
+  expect(failed).toEqual([]);
 });
 
 test("activity: filters, details and new calls", async () => {

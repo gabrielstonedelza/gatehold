@@ -19,7 +19,7 @@ import type { ApprovalRequest } from "@/lib/types";
 
 import { Logo } from "../logo";
 import { useTour } from "../tour";
-import { PAGES } from "./nav";
+import { GROUPS } from "./nav";
 
 export function Sidebar() {
   const path = usePathname();
@@ -54,8 +54,11 @@ export function Sidebar() {
         <Logo alive />
         <span className={cn("max-md:sr-only", narrow && "sr-only")}>Gatehold</span>
       </Link>
-      <nav aria-label="Main" className="flex-1 space-y-1 overflow-y-auto px-3 py-2">
-        {PAGES.map(({ href, name, icon: Icon }) => {
+      <nav aria-label="Main" className="flex-1 overflow-y-auto px-3 pb-2">
+        {GROUPS.map((group) => (
+          <div key={group.name} className="space-y-0.5 pt-3">
+            <h2 className={cn("eyebrow px-2.5 pb-1 text-muted max-md:sr-only", narrow && "sr-only")}>{group.name}</h2>
+            {group.pages.map(({ href, name, icon: Icon }) => {
           const active = path.startsWith(href);
           const link = (
             <Link
@@ -64,8 +67,8 @@ export function Sidebar() {
               data-tour={href}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "group relative flex h-9 items-center gap-3 rounded-control px-2.5 font-medium transition-colors",
-                "before:absolute before:inset-y-2 before:-left-3 before:w-0.5 before:rounded-full before:bg-accent before:transition-transform before:duration-200",
+                "group relative flex h-8 items-center gap-3 rounded-control px-2.5 font-medium transition-colors",
+                "before:absolute before:inset-y-0 before:-left-3 before:w-0.5 before:rounded-full before:bg-accent before:transition-transform before:duration-200",
                 active ? "bg-accent-subtle text-primary before:scale-y-100" : "text-secondary before:scale-y-0 hover:bg-hover hover:text-primary",
               )}
             >
@@ -87,6 +90,8 @@ export function Sidebar() {
           );
           return narrow ? <Tooltip key={href} text={name}>{link}</Tooltip> : link;
         })}
+          </div>
+        ))}
       </nav>
       <div className="space-y-1 border-t border-subtle p-3">
         <Button

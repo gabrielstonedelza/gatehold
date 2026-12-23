@@ -35,6 +35,10 @@ What changed in each version, and what to do about it. To upgrade, follow [Upgra
   found marked, the ledger, and the settings of each repository.
 - `gatehold export code` writes out which agent changed what, and who approved it. Compliance reports count it.
 - A kill switch also stops an agent's changes and shell commands.
+- **An agent floor** in the console: your agents at their desks in 3D, and what they do on its way through the gate. A small
+  one is on the Overview. See [Agent floor](console.md#agent-floor).
+- **The console says how things are** in one word, on the Overview and in a line at the bottom of every page. The menu is grouped by
+  the work, and rows carry the colour of their severity.
 
 - The server can record changes to code: what changed, in which repository, by which agent, and for which
   task. It keeps redacted lines and never whole files, and deletes them after `retention_days`. That there
@@ -42,6 +46,7 @@ What changed in each version, and what to do about it. To upgrade, follow [Upgra
 - Each change is sorted by the sensitive parts of a repository that it touches: `auth`, `crypto`, `network`,
   `ci`, `deps`, `infra`, `agent-config` and `secrets`.
 - In the [API](api.md#code), `server_id` of an approval can now be empty.
+- **Live activity loads faster**, and no longer gets slower with every agent: calls and their answers are read together.
 
 Migration `0012` adds six tables, and links to them from approvals and detections. Migration `0013` adds two more, for packages and overrides.
 

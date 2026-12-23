@@ -38,7 +38,7 @@ import type {
 } from "@/lib/types";
 
 const CHIP =
-  "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap";
+  "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-chip px-2 text-xs font-medium whitespace-nowrap";
 const PLAIN = "border border-strong text-secondary";
 
 function Chip({ icon: Icon, className, children }: { icon: LucideIcon; className: string; children: ReactNode }) {
