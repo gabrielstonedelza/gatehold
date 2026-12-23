@@ -109,29 +109,24 @@ def list_calls(
 ) -> list[CallView]:
     """Tool calls, each together with its answer. Newest first."""
     store: Store = request.app.state.store
-    found = store.events.load(
-        store.events.search(
-            limit=limit,
-            method="tools/call",
-            direction=Direction.REQUEST,
-            decision=decision,
-            agent_id=agent_id,
-            session_id=session_id,
-            server_id=server_id,
-            tool_name=tool_name,
-            since=since,
-            before=(before_ts, before_id) if before_ts else None,
-        )
+    found = store.events.search(
+        limit=limit,
+        method="tools/call",
+        direction=Direction.REQUEST,
+        decision=decision,
+        agent_id=agent_id,
+        session_id=session_id,
+        server_id=server_id,
+        tool_name=tool_name,
+        since=since,
+        before=(before_ts, before_id) if before_ts else None,
     )
-    answers = store.events.answers(found)
     return [
         CallView(
             **summary(event),
-            answer=Answer.model_validate(answers[event.id], from_attributes=True)
-            if event.id in answers
-            else None,
+            answer=Answer.model_validate(answer, from_attributes=True) if answer else None,
         )
-        for event in found
+        for event, answer in store.events.calls(found)
     ]
 
 

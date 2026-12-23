@@ -8,7 +8,7 @@ import contextlib
 import shutil
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -57,6 +57,14 @@ MERGE_MAX_BYTES = 16 * 1024 * 1024
 MERGE_MIN_AGE = 600  # seconds
 
 
+_Place = tuple[str, str]
+"""The date and the agent of a partition."""
+
+
+def _place(ts: datetime, agent_id: str) -> _Place:
+    return ts.astimezone(UTC).date().isoformat(), agent_id
+
+
 def _connect() -> duckdb.DuckDBPyConnection:
     # Never let DuckDB fetch extensions: Gatehold makes no network calls of its own.
     return duckdb.connect(
@@ -95,21 +103,36 @@ class EventStore:
         # Keeps maintenance from deleting files that a query has listed but not yet read, or a
         # directory that is being written to.
         self._lock = threading.Lock()
+        self._reader: duckdb.DuckDBPyConnection | None = None
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    @contextlib.contextmanager
+    def _reading(self) -> Iterator[duckdb.DuckDBPyConnection]:
+        """Holds the lock, with a connection that is kept, because opening one takes longer than
+        many queries. Only for queries: what writes has a connection of its own.
+
+        One at a time: DuckDB already uses every core for a query, and has all its files open."""
+        with self._lock:
+            if self._reader is None:
+                self._reader = _connect()
+            try:
+                with self._reader.cursor() as db:
+                    yield db
+            except (duckdb.FatalException, duckdb.InternalException):
+                self._reader = None  # DuckDB refuses to go on with it
+                raise
 
     def write(self, events: Sequence[Event], batch_id: str | None = None) -> None:
         """Persist a batch as one file per date and agent. Repeating a ``batch_id`` replaces its
         files instead of adding to them."""
         partitions: dict[tuple[str, str], list[Event]] = {}
         for event in events:
-            key = (event.ts.astimezone(UTC).date().isoformat(), event.agent_id)
-            partitions.setdefault(key, []).append(event)
+            partitions.setdefault(_place(event.ts, event.agent_id), []).append(event)
         name = batch_id or new_id()
         for (day, agent), batch in partitions.items():
-            directory = self._root / f"date={day}" / f"agent={agent}"
-            with self._lock:
-                directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-                self._write_file(directory / f"{name}.parquet", batch)
+            self._write_file(
+                self._root / f"date={day}" / f"agent={agent}" / f"{name}.parquet", batch
+            )
 
     def _write_file(self, path: Path, events: list[Event]) -> None:
         columns = ", ".join(f"{column} {kind}" for column, kind in _COLUMNS.items())
@@ -120,7 +143,9 @@ class EventStore:
                 f"INSERT INTO batch VALUES ({placeholders})",  # noqa: S608 (constants only)
                 [self._row(event) for event in events],
             )
-            self._save(db.table("batch"), path)
+            with self._lock:
+                path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                self._save(db.table("batch"), path)
 
     @staticmethod
     def _save(rows: duckdb.DuckDBPyRelation, path: Path) -> None:
@@ -141,7 +166,7 @@ class EventStore:
     def recent(self, limit: int = 100) -> list[Event]:
         """The newest events, newest first."""
         events: list[Event] = []
-        with self._lock, _connect() as db:
+        with self._reading() as db:
             for day in sorted(self._root.glob("date=*"), reverse=True):
                 files = [str(path) for path in day.glob("agent=*/*.parquet")]
                 if files:
@@ -195,7 +220,7 @@ class EventStore:
         where = " AND ".join(test for test, _ in tests) or "true"
         first_day = since.astimezone(UTC).date().isoformat() if since else ""
         found: list[tuple[str, datetime, str]] = []
-        with self._lock, _connect() as db:
+        with self._reading() as db:
             for day in sorted(self._root.glob("date=*"), reverse=True):
                 if day.name.removeprefix("date=") < first_day or len(found) >= limit:
                     break
@@ -216,7 +241,7 @@ class EventStore:
         """Tool calls by agent, by the decision, and by full hours after ``since``."""
         counts: dict[tuple[str, Decision, int], int] = {}
         first = since.astimezone(UTC)
-        with self._lock, _connect() as db:
+        with self._reading() as db:
             files = [
                 str(path)
                 for day in self._root.glob("date=*")
@@ -240,7 +265,7 @@ class EventStore:
     def count_denials(self, since: datetime) -> dict[str, int]:
         """Tool calls that agents' profiles denied, by agent, since then."""
         first = since.astimezone(UTC)
-        with self._lock, _connect() as db:
+        with self._reading() as db:
             files = [
                 str(path)
                 for day in self._root.glob("date=*")
@@ -262,7 +287,7 @@ class EventStore:
     def tool_usage(self, agent_id: str, since: datetime, samples: int = 3) -> list[ToolUsage]:
         """What one agent called since then, by server and tool, with a few redacted arguments."""
         first = since.astimezone(UTC)
-        with self._lock, _connect() as db:
+        with self._reading() as db:
             files = [
                 str(path)
                 for day in self._root.glob("date=*")
@@ -344,7 +369,7 @@ class EventStore:
         }
         first = since.astimezone(UTC).date().isoformat() if since else ""
         last = until.astimezone(UTC).date().isoformat() if until else "9999"
-        with self._lock, _connect() as db:
+        with self._reading() as db:
             files = [
                 str(path)
                 for day in self._root.glob("date=*")
@@ -381,53 +406,111 @@ class EventStore:
             [(str(name), number) for name, number in counted],
         )
 
+    def calls(self, found: Sequence[tuple[str, datetime, str]]) -> list[tuple[Event, Event | None]]:
+        """The requests that ``search`` found, in the same order, each with its answer if there is
+        one. The same as ``load`` and ``answers``, in one query."""
+        wanted = self._request_places(found)
+        for place, ids in self._answer_places(found).items():
+            wanted[place] = wanted.get(place, set()) | ids
+        stored = self._fetch(wanted)
+        requests = self._requests(stored, found)
+        answers = self._answers(stored, requests)
+        return [(request, answers.get(request.id)) for request in requests]
+
     def answers(self, requests: Sequence[Event]) -> dict[str, Event]:
         """The answers to requests, as far as there are any, by the id of the request."""
-        by_agent: dict[str, list[Event]] = {}
-        for request in requests:
-            by_agent.setdefault(request.agent_id, []).append(request)
-        found: dict[str, Event] = {}
-        for agent_id, mine in by_agent.items():
-            wanted = {answer_id(request.id): request.id for request in mine}
-            first = min(request.ts for request in mine)
-            last = max(request.ts for request in mine) + timedelta(hours=1)
-            for event in self.find(list(wanted), agent_id, first, last):
-                found[wanted[event.id]] = event
-        return found
+        places = self._answer_places([(r.id, r.ts, r.agent_id) for r in requests])
+        return self._answers(self._fetch(places), requests)
 
     def load(self, found: Sequence[tuple[str, datetime, str]]) -> list[Event]:
         """The events that ``search`` found, in the same order."""
-        events: dict[str, Event] = {}
-        groups: dict[tuple[str, date], list[tuple[str, datetime]]] = {}
-        for event_id, ts, agent_id in found:
-            groups.setdefault((agent_id, ts.date()), []).append((event_id, ts))
-        for (agent_id, _), members in groups.items():
-            ts = members[0][1]
-            for event in self.find([event_id for event_id, _ in members], agent_id, ts, ts):
-                events[event.id] = event
-        return [events[event_id] for event_id, _, _ in found if event_id in events]
+        return self._requests(self._fetch(self._request_places(found)), found)
 
     def find(
         self, ids: Sequence[str], agent_id: str, first: datetime, last: datetime
     ) -> list[Event]:
         """An agent's events by id, oldest first. Any that are past retention are left out."""
-        days = [
-            (first.astimezone(UTC).date() + timedelta(days=n)).isoformat()
-            for n in range((last.astimezone(UTC).date() - first.astimezone(UTC).date()).days + 1)
-        ]
-        with self._lock, _connect() as db:
+        wanted = {place: set(ids) for place in self._places(agent_id, first, last)}
+        events = self._pick(self._fetch(wanted), wanted)
+        return sorted(events.values(), key=lambda event: (event.ts, event.id))
+
+    @staticmethod
+    def _places(agent_id: str, first: datetime, last: datetime) -> list[_Place]:
+        start = first.astimezone(UTC)
+        days = (last.astimezone(UTC).date() - start.date()).days
+        return [_place(start + timedelta(days=n), agent_id) for n in range(days + 1)]
+
+    @staticmethod
+    def _request_places(found: Sequence[tuple[str, datetime, str]]) -> dict[_Place, set[str]]:
+        wanted: dict[_Place, set[str]] = {}
+        for event_id, ts, agent_id in found:
+            wanted.setdefault(_place(ts, agent_id), set()).add(event_id)
+        return wanted
+
+    @classmethod
+    def _answer_places(
+        cls, requests: Sequence[tuple[str, datetime, str]]
+    ) -> dict[_Place, set[str]]:
+        by_agent: dict[str, list[tuple[str, datetime]]] = {}
+        for event_id, ts, agent_id in requests:
+            by_agent.setdefault(agent_id, []).append((event_id, ts))
+        wanted: dict[_Place, set[str]] = {}
+        for agent_id, mine in by_agent.items():
+            ids = {answer_id(event_id) for event_id, _ in mine}
+            times = [ts for _, ts in mine]
+            for place in cls._places(agent_id, min(times), max(times) + timedelta(hours=1)):
+                wanted[place] = ids
+        return wanted
+
+    def _fetch(self, wanted: Mapping[_Place, set[str]]) -> dict[tuple[_Place, str], Event]:
+        """Events by partition and id. One query, however many partitions there are. An id counts
+        only together with its partition: another agent may have used the same one."""
+        ids = sorted(set().union(*wanted.values()))
+        if not ids:
+            return {}
+        with self._reading() as db:
             files = [
                 str(path)
-                for day in days
+                for day, agent_id in wanted
                 for path in (self._root / f"date={day}" / f"agent={agent_id}").glob("*.parquet")
             ]
-            if not files or not ids:
-                return []
+            if not files:
+                return {}
             rows = db.execute(
-                f"SELECT * FROM ({_SELECT}) WHERE list_contains(?, id) ORDER BY ts, id",  # noqa: S608
-                [files, list(ids)],
+                "SELECT DISTINCT ON (id, agent_id, ts::DATE) "  # noqa: S608 (constants only)
+                f"{', '.join(_COLUMNS)} FROM {_FILES} WHERE id IN (SELECT unnest(?))",
+                [files, ids],
             ).fetchall()
-        return [self._event(row) for row in rows]
+        events = map(self._event, rows)
+        return {(_place(event.ts, event.agent_id), event.id): event for event in events}
+
+    @staticmethod
+    def _pick(
+        stored: Mapping[tuple[_Place, str], Event], wanted: Mapping[_Place, set[str]]
+    ) -> dict[str, Event]:
+        return {
+            event_id: stored[place, event_id]
+            for place, ids in wanted.items()
+            for event_id in ids
+            if (place, event_id) in stored
+        }
+
+    @classmethod
+    def _requests(
+        cls,
+        stored: Mapping[tuple[_Place, str], Event],
+        found: Sequence[tuple[str, datetime, str]],
+    ) -> list[Event]:
+        events = cls._pick(stored, cls._request_places(found))
+        return [events[event_id] for event_id, _, _ in found if event_id in events]
+
+    @classmethod
+    def _answers(
+        cls, stored: Mapping[tuple[_Place, str], Event], requests: Sequence[Event]
+    ) -> dict[str, Event]:
+        places = cls._answer_places([(r.id, r.ts, r.agent_id) for r in requests])
+        events = cls._pick(stored, places)
+        return {r.id: events[answer_id(r.id)] for r in requests if answer_id(r.id) in events}
 
     @staticmethod
     def _event(row: tuple[object, ...]) -> Event:

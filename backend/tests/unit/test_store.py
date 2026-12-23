@@ -1,3 +1,4 @@
+import contextlib
 import os
 import sqlite3
 import stat
@@ -6,6 +7,7 @@ import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta, timezone
 
+import duckdb
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
@@ -16,8 +18,17 @@ from sqlmodel import SQLModel, select
 
 from gatehold.config import Settings
 from gatehold.control import Effect
-from gatehold.events import Decision, Direction, Event, EventBatch, SessionInfo, Transport
+from gatehold.events import (
+    Decision,
+    Direction,
+    Event,
+    EventBatch,
+    SessionInfo,
+    Transport,
+    answer_id,
+)
 from gatehold.proxy.delivery import Spool
+from gatehold.store import events as event_store
 from gatehold.store.models import Agent, ClientType, Session
 from gatehold.store.store import Store
 
@@ -205,3 +216,94 @@ def test_denials_by_profiles_are_counted_per_agent(store: Store) -> None:
     ]
     store.events.write(events)
     assert store.events.count_denials(now - timedelta(hours=24)) == {"agent1": 1, "agent2": 1}
+
+
+def make_answer(request: Event, after: timedelta) -> Event:
+    return request.model_copy(
+        update={
+            "id": answer_id(request.id),
+            "ts": request.ts + after,
+            "direction": Direction.RESPONSE,
+        }
+    )
+
+
+def test_calls_come_with_their_answers(store: Store) -> None:
+    start = datetime(2026, 1, 1, 23, 30, tzinfo=UTC)
+    requests = [make_event(start + timedelta(minutes=i), f"agent{i % 3}") for i in range(6)]
+    # The first is answered on the next day, and the last never.
+    answers = [make_answer(request, timedelta(minutes=40)) for request in requests[:-1]]
+    for event in [*requests, *answers]:
+        store.events.write([event])
+    store.events.write([requests[0], answers[0]])  # again, in a different file
+
+    found = store.events.search(limit=10, direction=Direction.REQUEST)
+    calls = store.events.calls(found)
+    assert calls == list(zip(requests, [*answers, None], strict=True))[::-1]
+    assert [request for request, _ in calls] == store.events.load(found)
+    assert {r.id: a for r, a in calls if a} == store.events.answers(requests)
+
+
+def test_an_answer_of_another_agent_is_not_shown(store: Store) -> None:
+    request = make_event(datetime(2026, 1, 1, tzinfo=UTC))
+    other = make_event(request.ts, "agent2")
+    fake = make_answer(request, timedelta(seconds=1)).model_copy(update={"agent_id": "agent2"})
+    store.events.write([request, other, fake])
+    calls = store.events.calls(store.events.search(limit=10, direction=Direction.REQUEST))
+    assert dict((request.id, answer) for request, answer in calls) == {
+        request.id: None,
+        other.id: None,
+    }
+
+
+@pytest.mark.parametrize("agents", [1, 12])
+def test_the_number_of_queries_does_not_grow_with_the_agents(
+    store: Store, monkeypatch: pytest.MonkeyPatch, agents: int
+) -> None:
+    start = datetime(2026, 1, 1, 23, 59, tzinfo=UTC)
+    requests = [make_event(start, f"agent{i}") for i in range(agents)]
+    store.events.write([*requests, *(make_answer(r, timedelta(minutes=2)) for r in requests)])
+
+    reads, opened = 0, 0
+    reading, connect = store.events._reading, event_store._connect
+
+    def count_reads() -> contextlib.AbstractContextManager[duckdb.DuckDBPyConnection]:
+        nonlocal reads
+        reads += 1
+        return reading()
+
+    def count_connections() -> duckdb.DuckDBPyConnection:
+        nonlocal opened
+        opened += 1
+        return connect()
+
+    monkeypatch.setattr(store.events, "_reading", count_reads)
+    monkeypatch.setattr(event_store, "_connect", count_connections)
+    for _ in range(2):
+        calls = store.events.calls(store.events.search(limit=100, direction=Direction.REQUEST))
+        assert len(calls) == agents
+        assert all(answer for _, answer in calls)
+    assert reads == 4  # to search, and to load everything found
+    assert opened == 1
+
+
+def test_queries_see_changed_files_and_survive_a_broken_connection(store: Store) -> None:
+    first = make_event(datetime.now(UTC))
+    second = first.model_copy(update={"tool_name": "write_file"})
+    store.events.write([first], "0" * 32)
+    assert store.events.recent() == [first]
+    store.events.write([second], "0" * 32)
+    assert store.events.recent() == [second]
+
+    with pytest.raises(duckdb.FatalException), store.events._reading():
+        raise duckdb.FatalException("database has been invalidated")
+    assert store.events.recent() == [second]
+
+
+def test_the_connection_for_queries_cannot_fetch_extensions(store: Store) -> None:
+    with store.events._reading() as db:
+        settings = db.execute(
+            "SELECT value FROM duckdb_settings() WHERE name IN "
+            "('autoinstall_known_extensions', 'autoload_known_extensions')"
+        ).fetchall()
+    assert settings == [("false",), ("false",)]
