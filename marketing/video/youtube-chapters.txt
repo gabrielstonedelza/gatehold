@@ -1,7 +1,7 @@
 0:00 An agent, talked into a leak
 0:26 Meet Gatehold, in one command
-0:43 Every tool call, and alerts
-0:55 Evidence and least privilege
-1:07 Kill switch and attack simulation
-1:17 Code Guard: every change checked
-1:27 Who it's for, and where it runs
+0:43 Every agent at work, and alerts
+1:03 Evidence and least privilege
+1:15 Kill switch and attack simulation
+1:25 Code Guard: every change checked
+1:35 Who it's for, and where it runs

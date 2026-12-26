@@ -30,26 +30,26 @@ const K = {
     <div style="position:absolute;left:56px;top:56px">${mark(34)}</div>
     <h1 style="position:absolute;left:56px;top:150px;font-size:96px;width:620px">Your AI agent <span class="r">leaked</span> the passwords.</h1>
     <div style="position:absolute;left:58px;bottom:70px;font-size:34px" class="sub">Would you <span class="c" style="font-weight:800">know?</span></div>
-    <div class="shot" style="left:690px;top:120px;width:640px;transform:rotate(-3deg)"><img src="build/still-detection.jpg" style="width:1180px;margin-left:-560px"></div>
-    <div class="chip" style="position:absolute;left:660px;top:560px;font-size:28px;transform:rotate(-3deg)"><span class="dot"></span>Critical: sensitive data sent out</div>`),
+    <div class="shot" style="left:680px;top:150px;width:700px;height:430px;transform:rotate(-3deg)"><img src="build/still-gate.jpg" style="width:1010px;margin-left:-215px;margin-top:-35px"></div>
+    <div class="chip" style="position:absolute;left:640px;top:590px;font-size:28px;transform:rotate(-3deg)"><span class="dot"></span>Blocked: send_email</div>`),
   // LinkedIn image, 1200 x 1200
   linkedin: () => set(1200, 1200, `
     <div style="position:absolute;left:80px;top:80px">${mark(44)}</div>
     <h1 style="position:absolute;left:80px;top:190px;font-size:104px;width:1040px">What did your <span class="c">AI agents</span> actually do today?</h1>
     <div class="sub" style="position:absolute;left:84px;top:560px;font-size:36px;width:1000px">See every tool call. Get alerted when one goes wrong. Limit each agent to what it needs.</div>
-    <div class="shot" style="left:80px;top:720px;width:1040px;height:400px"><img src="build/still-alert.jpg" style="width:1040px;margin-top:-250px"></div>`),
+    <div class="shot" style="left:80px;top:700px;width:1040px;height:420px"><img src="build/still-gate.jpg" style="width:1040px;margin-top:-20px"></div>`),
   // X and other wide feeds, 1600 x 900
   wide: () => set(1600, 900, `
     <div style="position:absolute;left:72px;top:64px">${mark(38)}</div>
     <h1 style="position:absolute;left:72px;top:170px;font-size:92px;width:760px">See what your AI agents do. <span class="c">Stop what they shouldn't.</span></h1>
     <div class="sub" style="position:absolute;left:76px;bottom:90px;font-size:30px">Self-hosted · For MCP agents · <code style="color:#eef3fa">gatehold wrap</code></div>
-    <div class="shot" style="left:880px;top:150px;width:780px;transform:rotate(-2.5deg)"><img src="build/still-alert.jpg"></div>`),
+    <div class="shot" style="left:850px;top:190px;width:830px;height:510px;transform:rotate(-2.5deg)"><img src="build/still-gate.jpg" style="width:1190px;margin-left:-250px;margin-top:-20px"></div>`),
   // Instagram and stories, 1080 x 1350
   portrait: () => set(1080, 1350, `
     <div style="position:absolute;left:72px;top:72px">${mark(42)}</div>
     <h1 style="position:absolute;left:72px;top:180px;font-size:100px;width:940px">Your AI agent can be <span class="r">talked into</span> anything.</h1>
     <div class="sub" style="position:absolute;left:76px;top:560px;font-size:38px;width:920px">Gatehold sees every tool call, and stops the ones it shouldn't make.</div>
-    <div class="shot" style="left:72px;top:760px;width:936px;height:500px"><img src="build/still-detection.jpg" style="width:1500px;margin-left:-560px"></div>`),
+    <div class="shot" style="left:72px;top:760px;width:936px;height:500px"><img src="build/still-gate.jpg" style="width:1160px;margin-left:-130px;margin-top:-10px"></div>`),
 };
 K[kind](); window.ready = true;
 </script>

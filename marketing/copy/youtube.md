@@ -19,6 +19,7 @@ teams have no record of what their agents actually did.
 Gatehold sits between your AI agents and their MCP tools. One command, `gatehold wrap`,
 puts every tool call through a gate you control:
 
+▸ Watch your agents at work on the 3D agent floor, and see the gate slam shut when one crosses the line
 ▸ See every tool call, live, with what went in and what came back
 ▸ Get alerted the moment something looks wrong: prompt injection, data leaks, poisoned tools
 ▸ Read the evidence and what to do next, mapped to OWASP and MITRE ATLAS
@@ -40,11 +41,11 @@ Built for security teams, AI analysts and anyone who lets agents act.
 Chapters
 0:00 An agent, talked into a leak
 0:26 Meet Gatehold, in one command
-0:43 Every tool call, and alerts
-0:55 Evidence and least privilege
-1:07 Kill switch and attack simulation
-1:17 Code Guard: every change checked
-1:27 Who it's for, and where it runs
+0:43 Every agent at work, and alerts
+1:03 Evidence and least privilege
+1:15 Kill switch and attack simulation
+1:25 Code Guard: every change checked
+1:35 Who it's for, and where it runs
 
 #AISecurity #MCP #AIAgents
 

@@ -22,34 +22,48 @@ See what your AI agents do.
 Stop what they shouldn't.
 
 6
-00:00:15,350 --> 00:00:17,869
+00:00:15,350 --> 00:00:18,193
+This is the agent floor.
+Every spark is something an
+
+7
+00:00:18,193 --> 00:00:20,816
+agent really did.
+And when one crosses the line,
+
+8
+00:00:20,816 --> 00:00:21,910
+the gate slams shut.
+
+9
+00:00:23,350 --> 00:00:25,869
 When something looks wrong,
 you know at once.
 
-7
-00:00:17,869 --> 00:00:19,828
+10
+00:00:25,869 --> 00:00:27,828
 No digging.
 The alert comes to you.
 
-8
-00:00:20,728 --> 00:00:23,382
+11
+00:00:28,728 --> 00:00:31,382
 And if it all goes wrong, one
 switch stops everything.
 
-9
-00:00:24,282 --> 00:00:27,309
+12
+00:00:32,282 --> 00:00:35,309
 It runs on your own machine.
 Your data stays with you.
 
-10
-00:00:27,309 --> 00:00:28,935
+13
+00:00:35,309 --> 00:00:36,935
 No telemetry, and no account.
 
-11
-00:00:29,835 --> 00:00:31,837
+14
+00:00:37,835 --> 00:00:39,837
 Gatehold.
 Know what your agents are
 
-12
-00:00:31,837 --> 00:00:32,180
+15
+00:00:39,837 --> 00:00:40,180
 doing.

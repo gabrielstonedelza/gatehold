@@ -21,6 +21,7 @@ So I built Gatehold.
 
 It sits between your AI agents and their tools, and now their code too:
 
+→ Watch your agents at work in 3D, and see the gate slam shut when one crosses the line
 → See every tool call, live, with what went in and what came back
 → Get alerted the moment something looks wrong, with the evidence and what to do next
 → Least privilege, learned from what each agent actually does

@@ -19,7 +19,7 @@ One command: gatehold wrap
 Every tool call now passes through it. Nothing else changes.
 
 4/ What you get:
-• every call, live
+• every call, live, and your agents at work in 3D
 • alerts on injection, leaks and poisoned tools
 • evidence + what to do, mapped to OWASP & MITRE ATLAS
 • least privilege, learned per agent
