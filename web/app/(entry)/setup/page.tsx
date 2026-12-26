@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, CircleCheck } from "lucide-react";
+import { Check } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useState, useSyncExternalStore } from "react";
@@ -15,14 +15,13 @@ import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
 import { call, useAction, useApi } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import type { AuthState, Call, Me, Mode } from "@/lib/types";
+import type { AuthState, Me, Mode } from "@/lib/types";
 
-const STEPS = ["Administrator", "Second factor", "Mode", "Connect", "First call"];
+const STEPS = ["Administrator", "Second factor", "Mode", "Connect"];
 
 export default function Setup() {
   const state = useApi<AuthState>("auth/state");
   const [step, setStep] = useState(1);
-  const [mode, setMode] = useState<Mode>("monitor");
   return (
     <Loaded query={state}>
       {({ setup_needed, passkeys_possible }) => (
@@ -33,9 +32,8 @@ export default function Setup() {
           ) : (
             <LoggedIn>
               {step === 1 && <SecondFactorStep possible={passkeys_possible} next={() => setStep(2)} />}
-              {step === 2 && <ModeStep next={(chosen) => { setMode(chosen); setStep(3); }} />}
-              {step === 3 && <ConnectStep next={() => setStep(4)} />}
-              {step === 4 && <FirstCall mode={mode} back={() => setStep(3)} />}
+              {step === 2 && <ModeStep next={() => setStep(3)} />}
+              {step === 3 && <ConnectStep />}
             </LoggedIn>
           )}
         </>
@@ -46,7 +44,7 @@ export default function Setup() {
 
 function Progress({ current }: { current: number }) {
   return (
-    <ol aria-label="Steps" className="flex flex-wrap gap-x-5 gap-y-2 text-xs">
+    <ol aria-label="Steps" className="mb-5 flex flex-wrap gap-x-5 gap-y-2 text-xs">
       {STEPS.map((name, step) => (
         <li key={name} aria-current={step === current ? "step" : undefined} className={cn("flex items-center gap-2", step === current ? "font-medium text-primary" : "text-muted")}>
           <span className={cn("flex size-5 items-center justify-center rounded-full border transition-colors duration-300", step === current ? "border-accent bg-accent-subtle text-primary" : "border-strong")}>
@@ -82,6 +80,7 @@ function onHashChange(changed: () => void) {
 
 function Administrator() {
   const client = useQueryClient();
+  const [refused, setRefused] = useState(false);
   // After the #, so that the token is not sent anywhere or logged before it is used.
   const token = useSyncExternalStore(onHashChange, () => new URLSearchParams(location.hash.slice(1)).get("token") ?? "", () => "");
   return (
@@ -90,24 +89,34 @@ function Administrator() {
       about={
         token
           ? "The link that you opened proves that you have access to the server. It works once, for 30 minutes."
-          : "Open the setup link from the server's log: it proves that you have access to the server. Gatehold prints a new one when it starts, or with:"
+          : "Open the setup link: it proves that you have access to the server. To get one, run this in a terminal on the server's computer, and open the link that it prints:"
       }
     >
-      {!token && (
+      {(!token || refused) && (
         <div className="mb-5 space-y-2">
-          <Snippet text="gatehold setup-url" />
-          <p className="text-xs text-muted">With Docker: docker compose -p gatehold exec gatehold gatehold setup-url</p>
+          {token && <p>To get a new link, run this in a terminal on the server&apos;s computer:</p>}
+          <Snippet label="Command for a setup link" text="docker compose -p gatehold exec gatehold gatehold setup-url" wrap />
+          <p className="text-xs text-muted">
+            Installed without Docker? Run <code className="font-mono text-secondary">gatehold setup-url</code> instead.
+          </p>
         </div>
       )}
       <EntryForm
         action="Create administrator"
         onSubmit={async (values) => {
-          await call<Me>("auth/setup", { method: "POST", json: { ...values, token: values.token?.trim() } });
+          try {
+            // People paste the whole link as often as the token in it.
+            const token = values.token?.trim().replace(/^.*#token=/, "");
+            await call<Me>("auth/setup", { method: "POST", json: { ...values, token } });
+          } catch (error) {
+            setRefused(true);
+            throw error;
+          }
           history.replaceState(null, "", location.pathname);
           await client.invalidateQueries();
         }}
       >
-        <Field label="Setup token" hint={token ? "Filled in from the link." : "The part of the link after #token="}>
+        <Field label="Setup token" hint={token ? "Filled in from the link." : "Paste the whole link, or only the part after #token=."}>
           {(props) => <Input {...props} key={token} name="token" type="password" defaultValue={token} autoComplete="off" required />}
         </Field>
         <Field label="Email">
@@ -149,13 +158,13 @@ const MODES: { mode: Mode; name: string; about: string }[] = [
   },
 ];
 
-function ModeStep({ next }: { next: (mode: Mode) => void }) {
+function ModeStep({ next }: { next: () => void }) {
   const [mode, setMode] = useState<Mode>("monitor");
   const save = useAction(
     async () => {
       await call("access", { method: "PUT", json: { tool_approval_mode: mode } });
     },
-    { done: () => next(mode) },
+    { done: next },
   );
   return (
     <Step title="Choose how to start" about="You can change this at any time under Settings, Access control.">
@@ -182,44 +191,16 @@ function ModeStep({ next }: { next: (mode: Mode) => void }) {
   );
 }
 
-function ConnectStep({ next }: { next: () => void }) {
-  return (
-    <Step title="Connect your first server" about="Gatehold sits between an agent and its MCP servers.">
-      <Connect />
-      <Button variant="primary" className="mt-5" onClick={next}>Continue</Button>
-    </Step>
-  );
-}
-
-function FirstCall({ mode, back }: { mode: Mode; back: () => void }) {
+/** The last step. The overview takes over from here, until the first call has come. */
+function ConnectStep() {
   const router = useRouter();
   const { start } = useTour();
-  const first = useApi<Call[]>("calls?limit=1", { refresh: 2000 }).data?.[0];
   return (
-    <Step
-      title="See the first call"
-      about={
-        mode === "enforce"
-          ? "Ask your agent to do something that needs the server. Its tools wait for your approval under Inventory, Tool approval: until then the agent does not see them."
-          : "Ask your agent to do something that needs the server, such as listing files."
-      }
-    >
-      <div role="status" className="mb-5 rounded-control border border-subtle bg-base p-4">
-        {first ? (
-          <p className="flex items-center gap-3 text-primary">
-            <CircleCheck size={18} strokeWidth={1.75} className="check shrink-0 text-success" />
-            <span>Gatehold saw a call to <code className="font-mono">{first.tool_name}</code>.</span>
-          </p>
-        ) : (
-          <p className="flex items-center gap-3">
-            <span className="relative size-2 rounded-full bg-accent"><span className="ring-out absolute inset-0 rounded-full bg-accent" /></span> Waiting for a call
-          </p>
-        )}
-      </div>
-      <div className="flex gap-2">
-        <Button asChild variant="primary"><Link href={first ? "/activity" : "/overview"}>{first ? "Open live activity" : "Finish later"}</Link></Button>
-        <Button onClick={() => { start(); router.push("/overview"); }}>Take the tour</Button>
-        <Button variant="ghost" onClick={back}>Back</Button>
+    <Step title="Connect your first server" about="Gatehold sits between an agent and its MCP servers. You can also do this later: the overview shows these steps again.">
+      <Connect />
+      <div className="mt-5 flex gap-2">
+        <Button asChild variant="primary"><Link href="/overview">Finish setup</Link></Button>
+        <Button onClick={() => { start(); router.push("/overview"); }}>Finish and take the tour</Button>
       </div>
     </Step>
   );

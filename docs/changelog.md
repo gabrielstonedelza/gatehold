@@ -36,7 +36,9 @@ What changed in each version, and what to do about it. To upgrade, follow [Upgra
 - `gatehold export code` writes out which agent changed what, and who approved it. Compliance reports count it.
 - A kill switch also stops an agent's changes and shell commands.
 - **An agent floor** in the console: your agents at their desks in 3D, and what they do on its way through the gate. A small
-  one is on the Overview. See [Agent floor](console.md#agent-floor).
+  one is on the Overview, and the front page shows one with made-up work. See [Agent floor](console.md#agent-floor).
+- **An alarm** you can hear from another room: a siren and red light in the console for each critical or high detection until
+  somebody stops it, and one short sound for a blocked call. See [Console](console.md#on-every-page).
 - **The console says how things are** in one word, on the Overview and in a line at the bottom of every page. The menu is grouped by
   the work, and rows carry the colour of their severity.
 
@@ -46,6 +48,13 @@ What changed in each version, and what to do about it. To upgrade, follow [Upgra
 - Each change is sorted by the sensitive parts of a repository that it touches: `auth`, `crypto`, `network`,
   `ci`, `deps`, `infra`, `agent-config` and `secrets`.
 - In the [API](api.md#code), `server_id` of an approval can now be empty.
+- **A lost setup link is easier to replace.** The setup page gives the command for Docker first, also when a link is too old, and
+  `gatehold setup-url` says what to run when the server is in Docker or cannot be reached. The page also
+  accepts the whole link where it asks for the token.
+- **Setup ends when you know how to connect an agent.** It no longer waits for a first call. The overview shows how to make one,
+  with something to ask your agent, and shows the call as soon as it happens.
+- **Logging in asks for what you added.** With a passkey, the browser asks for it right after the password. Only accounts with an
+  authenticator app are asked for its code.
 - **Live activity loads faster**, and no longer gets slower with every agent: calls and their answers are read together.
 
 Migration `0012` adds six tables, and links to them from approvals and detections. Migration `0013` adds two more, for packages and overrides.

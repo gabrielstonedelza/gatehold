@@ -439,6 +439,9 @@ def _check(response: Any) -> None:
         raise _fail(str(message or f"The server answered HTTP {response.status_code}."))
 
 
+_IN_DOCKER = "docker compose -p gatehold exec gatehold gatehold setup-url"
+
+
 @app.command("setup-url")
 def setup_url() -> None:
     """Print a new link for setting up Gatehold, if nobody has yet. Valid for 30 minutes."""
@@ -456,9 +459,20 @@ def setup_url() -> None:
                 headers={"Authorization": f"Bearer {token}"},
             )
     except httpx2.HTTPError as error:
-        raise _fail(f"Gatehold is not reachable at {settings.local_url}: {error}") from None
+        raise _fail(
+            f"Gatehold is not reachable at {settings.local_url}: {error}\n"
+            "Is it running? If it has another address, set GATEHOLD_SERVER_URL. "
+            f"If it runs in Docker, use:\n\n  {_IN_DOCKER}"
+        ) from None
     if response.status_code == 409:
         raise _fail("Gatehold is already set up. Log in, or use 'gatehold admin reset'.")
+    # 503 before setup, 401 after it: the server does not know this computer's token.
+    if response.status_code in (401, 503):
+        raise _fail(
+            f"The Gatehold at {settings.local_url} keeps its data somewhere else, so it does not "
+            f"accept this command from here. If it runs in Docker, use:\n\n  {_IN_DOCKER}\n\n"
+            "Otherwise, run it as the user, and with the GATEHOLD_DATA_DIR, of the server."
+        )
     if not response.is_success:
         raise _fail(f"The server answered HTTP {response.status_code}.")
     typer.echo(response.json()["url"])

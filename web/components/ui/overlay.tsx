@@ -188,10 +188,12 @@ export function MenuItem({ danger, ...props }: ComponentProps<typeof DropdownMen
 }
 
 export function Popover({
+  label,
   trigger,
   children,
   onOpenChange,
 }: {
+  label: string;
   trigger: ReactNode;
   children: ReactNode;
   onOpenChange?: (open: boolean) => void;
@@ -200,7 +202,7 @@ export function Popover({
     <RadixPopover.Root onOpenChange={onOpenChange}>
       <RadixPopover.Trigger asChild>{trigger}</RadixPopover.Trigger>
       <RadixPopover.Portal>
-        <RadixPopover.Content align="end" sideOffset={8} className={cn(PANEL, "w-96 max-w-[calc(100vw-32px)] p-4 outline-none")}>
+        <RadixPopover.Content aria-label={label} align="end" sideOffset={8} className={cn(PANEL, "w-96 max-w-[calc(100vw-32px)] p-4 outline-none")}>
           {children}
         </RadixPopover.Content>
       </RadixPopover.Portal>

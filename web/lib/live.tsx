@@ -33,6 +33,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     let retry: ReturnType<typeof setTimeout>;
     let interrupted = false;
     const stale = new Set<string>();
+    let next = 0;
     const refresh = setInterval(() => {
       for (const kind of stale) void client.invalidateQueries({ queryKey: [kind] });
       stale.clear();
@@ -59,6 +60,11 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       for (const [kind, affected] of Object.entries(AFFECTED)) {
         source.addEventListener(kind, (message: MessageEvent<string>) => {
           affected.forEach((one) => stale.add(one));
+          // An alarm cannot wait for the timer, which browsers slow down to once a minute in a hidden tab.
+          if (kind === "detection" && Date.now() >= next) {
+            next = Date.now() + REFRESH_MS;
+            void client.invalidateQueries({ queryKey: ["detections"] });
+          }
           if (kind === "event") {
             const event = JSON.parse(message.data) as McpEvent;
             listeners.current.forEach((listener) => listener(event));

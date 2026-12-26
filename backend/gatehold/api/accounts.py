@@ -305,8 +305,7 @@ def set_up(setup: Setup, accounts: Stored, request: Request, response: Response)
     if not tokens.check(setup.token.get_secret_value().strip()):
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
-            "This setup link is not valid, or not any more. Run 'gatehold setup-url' for a new "
-            "one.",
+            "This setup link is not valid, or not any more. It works once, for 30 minutes.",
         )
     try:
         user = accounts.set_up(setup.email, setup.password.get_secret_value())
@@ -318,8 +317,24 @@ def set_up(setup: Setup, accounts: Stored, request: Request, response: Response)
     return _enter(request, response, accounts, user, "setup")
 
 
+def _second_factor(user: User, passkey: bool) -> HTTPException:
+    """Asks for what the person has set up, and not for anything else."""
+    if passkey and user.totp_confirmed_at:
+        message, needs = "Enter the code from your app, or use your passkey.", "passkey_or_code"
+    elif passkey:
+        message, needs = "Confirm with your passkey.", "passkey"
+    elif user.totp_confirmed_at:
+        message, needs = "Enter the code from your authenticator app.", "code"
+    else:
+        message = "Passkeys do not work at this address. Enter one of your recovery codes."
+        needs = "recovery_code"
+    return problem(status.HTTP_401_UNAUTHORIZED, message, needs)
+
+
 @auth.post("/login", dependencies=[Depends(check_header)])
-def log_in(login: Login, accounts: Stored, request: Request, response: Response) -> Me:
+def log_in(
+    login: Login, accounts: Stored, passkeys: Keys, request: Request, response: Response
+) -> Me:
     address = _address(request)
     try:
         user = accounts.check_password(login.email, login.password.get_secret_value(), address)
@@ -335,12 +350,7 @@ def log_in(login: Login, accounts: Stored, request: Request, response: Response)
         if login.code is None:
             # The password was right. Codes are counted when they are tried.
             accounts.not_a_failure(address)
-            message = (
-                "Enter the code from your authenticator app, or a recovery code."
-                if user.totp_confirmed_at
-                else "Log in with your passkey, or enter a recovery code."
-            )
-            raise problem(status.HTTP_401_UNAUTHORIZED, message, "code")
+            raise _second_factor(user, passkeys.possible and bool(accounts.passkeys(user.id)))
         if not accounts.check_code(user, login.code.get_secret_value(), address):
             log.warning("login_failed", method="code")
             raise problem(status.HTTP_401_UNAUTHORIZED, "This code is not right.", "code")

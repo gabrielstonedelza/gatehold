@@ -14,6 +14,8 @@ import { cn } from "@/lib/cn";
 import { useLive } from "@/lib/live";
 import type { Detection, PolicyList } from "@/lib/types";
 
+import { AlarmSound } from "./alarm";
+
 function Notifications() {
   const { detections, serious, markSeen } = useAlerts();
   const unread = detections.length;
@@ -21,6 +23,7 @@ function Notifications() {
   const [shown, setShown] = useState<Detection[]>([]);
   return (
     <Popover
+      label="New detections"
       onOpenChange={(open) => {
         if (!open) return;
         setShown(detections);
@@ -103,6 +106,7 @@ export function Topbar({ onSearch }: { onSearch: () => void }) {
           </span>
           <span className="max-sm:sr-only">{connected ? "Live" : "Connecting"}</span>
         </span>
+        <AlarmSound />
         <Notifications />
       </div>
     </header>

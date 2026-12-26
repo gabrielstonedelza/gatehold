@@ -59,7 +59,11 @@ gatehold status
 ## gatehold setup-url
 
 Prints a new link for setting up Gatehold, if nobody has yet. It works once, for 30 minutes. Runs on the
-server's computer, as it reads the administrator token.
+server's computer, as it reads the administrator token. With Docker, that token is in the container, so run it there:
+
+```bash
+docker compose -p gatehold exec gatehold gatehold setup-url
+```
 
 ## gatehold admin reset
 

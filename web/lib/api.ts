@@ -8,7 +8,7 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
-    /** What the server wants first: "code", "step_up" or "second_factor". */
+    /** What the server wants first: "passkey", "code", "passkey_or_code", "recovery_code", "step_up" or "second_factor". */
     readonly needs?: string,
   ) {
     super(message);
@@ -79,12 +79,13 @@ export function keyOf(path: string): [string, string] {
   return [path.split(/[/?]/)[0] ?? "", path];
 }
 
-export function useApi<T>(path: string | null, options: { refresh?: number; list?: boolean } = {}) {
+export function useApi<T>(path: string | null, options: { refresh?: number | ((data: T | undefined) => number | false); list?: boolean } = {}) {
+  const { refresh } = options;
   return useQuery({
     queryKey: keyOf(path ?? ""),
     queryFn: () => call<T>(path ?? ""),
     enabled: path !== null,
-    refetchInterval: options.refresh,
+    refetchInterval: typeof refresh === "function" ? (query) => refresh(query.state.data) : refresh,
     // Lists keep their rows until those for another filter have come. Details never do: their
     // buttons would act on something else than what was asked for.
     placeholderData: options.list ? keepPreviousData : undefined,

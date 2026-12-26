@@ -8,6 +8,7 @@ import { Card, Loading, Problem } from "@/components/layout";
 import { SecondFactor, StepUp } from "@/components/security";
 import { ApiError, useApi } from "@/lib/api";
 import { useKeys } from "@/lib/keys";
+import { AlarmProvider } from "@/lib/alarm";
 import { AlertsProvider } from "@/lib/alerts";
 import { LiveProvider } from "@/lib/live";
 import { useApplyTheme } from "@/lib/theme";
@@ -16,6 +17,7 @@ import type { Me, PolicyList } from "@/lib/types";
 
 import { KillBanner } from "../kill";
 import { Tour } from "../tour";
+import { AlarmBanner } from "./alarm";
 import { PAGES } from "./nav";
 import { Palette } from "./palette";
 import { Sidebar } from "./sidebar";
@@ -42,7 +44,9 @@ export function Shell({ children }: { children: ReactNode }) {
       <StepUp me={me.data} />
       <LiveProvider>
         <AlertsProvider>
-          <Frame>{children}</Frame>
+          <AlarmProvider>
+            <Frame>{children}</Frame>
+          </AlarmProvider>
         </AlertsProvider>
       </LiveProvider>
     </MeProvider>
@@ -103,6 +107,7 @@ function Frame({ children }: { children: ReactNode }) {
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar onSearch={() => setSearching(true)} />
+        <AlarmBanner />
         <KillBanner />
         <PolicyProblem />
         <main id="content" tabIndex={-1} className="flex-1 outline-none">

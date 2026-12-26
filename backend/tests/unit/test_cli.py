@@ -1,5 +1,7 @@
 import socket
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Thread
 from typing import Any
 
 import pytest
@@ -70,3 +72,32 @@ def test_setup_url_needs_a_server(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
         monkeypatch.setenv("GATEHOLD_PORT", str(probe.getsockname()[1]))
         result = runner.invoke(app, ["setup-url"])
     assert result.exit_code == 1 and "not reachable" in result.output
+    assert "docker compose -p gatehold exec gatehold gatehold setup-url" in result.output
+
+
+@pytest.mark.parametrize("status", [401, 503])
+def test_setup_url_beside_a_server_in_docker(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, status: int
+) -> None:
+    """The server's token is in its container, so it refuses the one of this computer."""
+    monkeypatch.setenv("GATEHOLD_DATA_DIR", str(tmp_path / "data"))
+
+    class Refuses(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.send_response(status)
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Refuses)
+    thread = Thread(target=server.handle_request)
+    thread.start()
+    try:
+        monkeypatch.setenv("GATEHOLD_PORT", str(server.server_port))
+        result = runner.invoke(app, ["setup-url"])
+    finally:
+        thread.join(timeout=10)
+        server.server_close()
+    assert result.exit_code == 1 and "HTTP" not in result.output
+    assert "docker compose -p gatehold exec gatehold gatehold setup-url" in result.output

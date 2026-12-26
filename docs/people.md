@@ -27,6 +27,9 @@ page that adds one:
 With the first of them come ten **recovery codes**. Each works once, instead of the passkey or the app, so keep
 them somewhere safe. **Settings**, **Security** makes new ones, which replace the old ones.
 
+After your password, Gatehold asks for what you added: your passkey, the code from your app, or either if you
+have both. Without them, use a recovery code.
+
 Passkeys only work at the address in `GATEHOLD_CONSOLE_URL`, and not at a bare IP address. **If that address
 changes, every passkey stops working.** Log in with a password and a recovery code, then add passkeys again.
 

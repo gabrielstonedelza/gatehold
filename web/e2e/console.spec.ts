@@ -73,6 +73,18 @@ test.beforeAll(async ({ browser }) => {
   context = await browser.newContext({ baseURL: CONSOLE, viewport: { width: 1440, height: 900 } });
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   page = await context.newPage();
+  // Notes each sound as it starts: whether it goes on until it is stopped.
+  await page.addInitScript(() => {
+    // Stay where the test is, until the one about the alarm.
+    if (location.protocol === "http:" && !localStorage.getItem("gatehold.alarm-overview")) localStorage.setItem("gatehold.alarm-overview", "off");
+    const sounds: boolean[] = [];
+    Object.assign(window, { sounds });
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      sounds.push(this.loop);
+      start.apply(this, args);
+    };
+  });
   watch(page);
   // A fingerprint reader that always agrees.
   const devtools = await context.newCDPSession(page);
@@ -105,16 +117,34 @@ test("first run: from an empty server to the first call", async () => {
   await expect(page).toHaveURL(/\/setup$/);
   await accessible(page, "setup");
 
+  await expect(page.getByLabel("Command for a setup link")).toHaveText("docker compose -p gatehold exec gatehold gatehold setup-url");
+  await expect(page.getByText("Installed without Docker?")).toBeVisible();
   await page.getByLabel("Setup token").fill("wrong");
   await page.getByLabel("Email").fill(ADMIN);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Create administrator" }).click();
   await expect(page.getByText(/This setup link is not valid/)).toBeVisible();
 
+  // A link that is too old says how to get a new one. Fresh page, as the token is read from the address.
+  await page.goto("about:blank");
+  await page.goto("/setup#token=too-old");
+  await expect(page.getByLabel("Setup token")).toHaveValue("too-old");
+  await expect(page.getByLabel("Command for a setup link")).toBeHidden();
+  await page.getByLabel("Email").fill(ADMIN);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Create administrator" }).click();
+  await expect(page.getByLabel("Command for a setup link")).toBeVisible();
+
   // The link that the server prints when it starts, made again as an operator would.
   const link = await page.request.post(`${API}/api/auth/setup-token`, { headers: { Authorization: `Bearer ${ADMIN_TOKEN}` } });
-  await page.goto((await link.json()).url);
-  await expect(page.getByLabel("Setup token")).toHaveValue(/.+/);
+  const { url } = await link.json();
+  await page.goto("about:blank");
+  await page.goto(url);
+  await expect(page.getByLabel("Setup token")).toHaveValue(url.split("#token=")[1]);
+  // Pasting the whole link into the form works as well as opening it.
+  await page.goto("about:blank");
+  await page.goto("/setup");
+  await page.getByLabel("Setup token").fill(` ${url} `);
   await page.getByLabel("Email").fill(ADMIN);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Create administrator" }).click();
@@ -138,12 +168,29 @@ test("first run: from an empty server to the first call", async () => {
   await page.getByLabel("Your agent").selectOption({ label: "A remote server, for any agent" });
   await expect(page.getByLabel("Address for the agent")).toContainText("/mcp/github");
   await accessible(page, "setup-connect");
-  await page.getByRole("button", { name: "Continue" }).click();
-
-  await expect(page.getByText("Waiting for a call")).toBeVisible();
+  // Setup ends here, and the overview shows how to make the first call.
+  await page.getByRole("link", { name: "Finish setup" }).click();
+  await expect(page).toHaveURL(/\/overview$/);
+  const first = page.getByRole("heading", { name: "Make your first call" });
+  await expect(first).toBeVisible();
+  await expect(page.getByLabel("Command for Claude Code")).toBeVisible();
+  await expect(page.getByLabel("Something to ask your agent")).toBeVisible();
+  await expect(page.getByText("Its tools wait for your approval first")).toBeVisible();
+  await accessible(page, "overview-first-call");
   agentsWork();
-  await expect(page.getByText("Gatehold saw a call")).toBeVisible();
-  await page.getByRole("link", { name: "Open live activity" }).click();
+  // It appears by itself.
+  await expect(page.getByRole("link", { name: /Tool calls\s*[1-9]/ })).toBeVisible();
+  await expect(first).toBeHidden();
+
+  // An agent that is connected, but has not used a tool yet.
+  await page.route("**/calls?limit=1", (route) => route.fulfill({ json: [] }));
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Your agent is connected" })).toBeVisible();
+  await expect(page.getByLabel("Command for Claude Code")).toBeHidden();
+  await page.unroute("**/calls?limit=1");
+  await expect(page.getByRole("heading", { name: "Your agent is connected" })).toBeHidden();
+
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Live activity" }).click();
   await expect(page.getByRole("heading", { name: "Live activity" })).toBeVisible();
 });
 
@@ -261,6 +308,52 @@ test("activity: filters, details and new calls", async () => {
   await expect(rows).toHaveCount(33);
   await expect(rows.filter({ hasText: "No answer" })).toHaveCount(0);
   await accessible(page, "activity");
+});
+
+test("alarm: rings and glows until somebody stops it, and again the next time", async () => {
+  const banner = page.getByRole("alert", { name: "Alarm" });
+  const sounds = () => page.evaluate(() => (window as unknown as { sounds: boolean[] }).sounds);
+  await page.goto("/overview");
+  // The work of the agents in the last test is still unanswered, also after a reload.
+  await expect(banner).toContainText(/Critical|High/);
+  await expect(page.getByTestId("glow")).toBeVisible();
+  await page.getByRole("heading", { name: "Overview" }).click();
+  await expect.poll(async () => (await sounds()).includes(true)).toBe(true);
+  await accessible(page, "alarm");
+  await banner.getByRole("button", { name: "Stop alarm" }).click();
+  await expect(banner).toBeHidden();
+  await expect(page.getByTestId("glow")).toBeHidden();
+
+  // What was there before does not ring, only what happens now.
+  await page.reload();
+  await expect(page.getByRole("region", { name: "State", exact: true })).toContainText(/Critical|Elevated/);
+  await expect(banner).toBeHidden();
+  await page.getByRole("button", { name: /^Alarm sound|turn on sound$/ }).click();
+  await accessible(page, "alarm-settings");
+  await page.getByRole("switch", { name: "Sound", exact: true }).click();
+  await page.getByRole("switch", { name: "Open the Overview" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Alarm sound: off" })).toBeVisible();
+  // Whatever page is open, it leads to the Overview.
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Policies" }).click();
+  await expect(page).toHaveURL(/\/policies$/);
+  agentsWork();
+  await expect(page).toHaveURL(/\/overview$/);
+  const blocked = page.getByRole("status", { name: "Blocked" });
+  await expect(blocked).toContainText("Blocked: cursor tried send_email");
+  await accessible(page, "alarm-blocked");
+  await blocked.getByRole("button", { name: "Close" }).click();
+  await expect(blocked).toBeHidden();
+  await expect(banner).toBeVisible();
+  // Switched off, it only shows.
+  expect(await sounds()).toEqual([]);
+  await page.getByRole("button", { name: "Alarm sound: off" }).click();
+  await page.getByRole("switch", { name: "Sound", exact: true }).click();
+  await expect.poll(sounds).toContain(true);
+  await page.getByRole("switch", { name: "Open the Overview" }).click();
+  await page.keyboard.press("Escape");
+  await banner.getByRole("button", { name: "Stop alarm" }).click();
+  await expect(banner).toBeHidden();
 });
 
 test("detections: by keyboard, and on to a case", async () => {
@@ -505,7 +598,7 @@ test("policies: checked, then tested, and only then enforced", async () => {
   await accessible(page, "policies");
   await toggle.click();
   const confirm = page.getByRole("dialog", { name: "Let no-mail block calls?" });
-  await expect(confirm).toContainText(/would have blocked 6/);
+  await expect(confirm).toContainText(/would have blocked 8/);
   await accessible(page, "policy-test");
   await confirm.getByRole("button", { name: "Enforce" }).click();
   await expect(toggle).toBeChecked();
@@ -582,7 +675,8 @@ test("simulation: attacks replayed, gaps shown, and a rule to close them", async
   await accessible(page, "simulation-empty");
   await page.getByLabel("Scenarios").selectOption("GH-03");
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByText("Simulation finished.")).toBeVisible();
+  // It replays every attack, which takes a while on a busy computer.
+  await expect(page.getByText("Simulation finished.")).toBeVisible({ timeout: 60_000 });
   const coverage = page.getByRole("region", { name: "Coverage" });
   await expect(coverage).toContainText("Coverage");
   await expect(coverage).toContainText("With policies only");
@@ -834,7 +928,21 @@ test("people: an invited analyst sees only what the role allows", async ({ brows
   const secret = (await phone.getByLabel("Key").textContent()) ?? "";
   await phone.getByLabel("Code from the app").fill(totp(secret));
   await phone.getByRole("button", { name: "Confirm" }).click();
+  const recovery = (await phone.getByRole("list", { name: "Recovery codes" }).getByRole("listitem").first().textContent()) ?? "";
   await phone.getByRole("button", { name: "I saved them" }).click();
+  await expect(phone.getByRole("heading", { name: "Overview" })).toBeVisible();
+
+  // With an app and no passkey, the next login asks for a code from the app.
+  await phone.context().clearCookies();
+  await phone.goto("/login");
+  await phone.getByLabel("Email").fill("kofi@example.com");
+  await phone.getByLabel("Password").fill(PASSWORD);
+  await phone.getByRole("button", { name: "Log in", exact: true }).click();
+  await expect(phone.getByLabel("Code from your authenticator app")).toBeVisible();
+  await expect(phone.getByRole("button", { name: /passkey/ })).toHaveCount(0);
+  await phone.getByRole("button", { name: "Use a recovery code instead" }).click();
+  await phone.getByLabel("Recovery code").fill(recovery);
+  await phone.getByRole("button", { name: "Log in", exact: true }).click();
   await expect(phone.getByRole("heading", { name: "Overview" })).toBeVisible();
   for (const path of ["/overview", "/activity", "/detections", "/cases", "/inventory", "/policies", "/integrations", "/settings", "/settings?tab=analyst"]) {
     await phone.goto(path);
@@ -878,6 +986,28 @@ test("the audit log, and logging in with a passkey", async () => {
   await page.getByLabel("Password").fill("not the password");
   await page.getByRole("button", { name: "Log in", exact: true }).click();
   await expect(page.locator("form").getByRole("alert")).toBeVisible();
+
+  // The account has a passkey and no app: the browser asks for the passkey at once, and nothing asks for a code.
+  await page.evaluate(() => {
+    navigator.credentials.get = () => Promise.reject(new DOMException("Cancelled", "NotAllowedError"));
+  });
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Log in", exact: true }).click();
+  await expect(page.getByText("No passkey was used. Try again.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Continue with your passkey" })).toBeVisible();
+  await expect(page.getByLabel(/code/i)).toHaveCount(0);
+  await accessible(page, "login-passkey");
+  await page.getByRole("button", { name: "Use a recovery code instead" }).click();
+  await expect(page.getByLabel("Recovery code")).toBeVisible();
+  // Without cancelling, that is all it takes.
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(ADMIN);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Log in", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Overview" })).toBeVisible();
+  await page.getByRole("button", { name: ADMIN }).click();
+  await page.getByRole("menuitem", { name: "Log out" }).click();
+  await expect(page).toHaveURL(/\/login$/);
 
   // Does not lead to other websites.
   await page.goto("/login?next=//example.com/trap");

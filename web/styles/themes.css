@@ -133,3 +133,37 @@ html[data-glow] :focus-visible {
     transform: translateY(6px);
   }
 }
+
+/*
+ * Red light while an alarm rings: around the window, on its banner and on the state of things.
+ * About one flash in 1.2 seconds, as more than three in one second can cause seizures. With less
+ * motion asked for, it stays lit.
+ */
+@keyframes flash {
+  50% {
+    opacity: 0.15;
+  }
+}
+.alarm-glow {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 0 3px var(--severity-critical),
+    inset 0 0 90px 12px color-mix(in oklab, var(--severity-critical) 55%, transparent);
+  animation: flash 1.2s ease-in-out infinite;
+}
+.alarm-glow.once {
+  animation: flash 1.2s ease-in-out 2, fade-out 600ms ease-in 2.4s forwards;
+}
+.alarm-banner {
+  background: color-mix(in oklab, var(--severity-critical) 14%, var(--bg-surface));
+}
+.alarm-panel {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 44px 4px color-mix(in oklab, var(--severity-critical) 60%, transparent);
+  animation: flash 1.2s ease-in-out infinite;
+}

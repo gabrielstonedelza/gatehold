@@ -34,7 +34,9 @@ once. For a new one:
 docker compose -p gatehold exec gatehold gatehold setup-url
 ```
 
-You add a passkey or an authenticator app, and keep the recovery codes that it shows.
+You add a passkey or an authenticator app, and keep the recovery codes that it shows. Then you choose
+whether Gatehold only watches or also blocks, and see how to connect an agent. After that, the overview
+shows how to make the first call, until there is one.
 
 ## 3. Day to day
 
@@ -61,7 +63,7 @@ Other agents are in [Connect agents](connect.md).
 
 ## 5. See the first detection
 
-Start your agent and ask it to list the files in the folder. The call appears under **Live activity**,
+Start your agent and ask it to list the files in the folder. The call appears on the overview and under **Live activity**,
 and **Detections** shows GH-07: nobody has approved this server yet. Review its tools under
 **Inventory**, and approve it.
 

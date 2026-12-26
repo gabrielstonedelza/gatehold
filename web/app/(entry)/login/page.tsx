@@ -35,43 +35,55 @@ export default function Login() {
     router.replace(safe(next));
   };
   const passkey = useAction<void, Me>(passkeyLogin, { done: enter });
-  // Asked for once the password was right. The form keeps what was typed.
-  const [codeNeeded, setCodeNeeded] = useState("");
+  // What the server asks for once the password was right: only what this account has. The form keeps what was typed.
+  const [needs, setNeeds] = useState("");
+  const restart = () => setNeeds("");
+  const recovery = needs === "recovery_code";
 
   return (
     <Card>
       <h1 className="mb-5 text-base font-semibold text-primary">Log in</h1>
       <EntryForm
-        action="Log in"
+        action={needs === "passkey" ? "Continue with your passkey" : "Log in"}
         onSubmit={async (values) => {
+          if (needs === "passkey") {
+            await passkeyLogin();
+            return enter();
+          }
           try {
             await call<Me>("auth/login", { method: "POST", json: values });
           } catch (error) {
-            if (error instanceof ApiError && error.needs === "code" && !codeNeeded) {
-              setCodeNeeded(error.message);
-              throw new Error(error.message);
-            }
-            throw error;
+            if (!(error instanceof ApiError) || !error.needs || needs) throw error;
+            setNeeds(error.needs);
+            if (error.needs !== "passkey") throw error;
+            // Ask for it at once. If that is cancelled, the button asks again.
+            await passkeyLogin();
           }
           enter();
         }}
       >
         <Field label="Email">
-          {(props) => <Input {...props} name="email" type="email" autoComplete="username" required autoFocus />}
+          {(props) => <Input {...props} name="email" type="email" autoComplete="username" required autoFocus onChange={restart} />}
         </Field>
         <Field label="Password">
-          {(props) => <Input {...props} name="password" type="password" autoComplete="current-password" required />}
+          {(props) => <Input {...props} name="password" type="password" autoComplete="current-password" required onChange={restart} />}
         </Field>
-        {codeNeeded && (
-          <Field label="Code" hint="From your authenticator app, or one of your recovery codes.">
+        {needs === "passkey" && <p>Your password is right. Now confirm with your passkey: your fingerprint, your face or your security key.</p>}
+        {needs && needs !== "passkey" && (
+          <Field
+            key={needs}
+            label={recovery ? "Recovery code" : "Code from your authenticator app"}
+            hint={recovery ? "One of the ten codes that you saved during setup. Each works once." : "Six digits. It changes every 30 seconds."}
+          >
             {(props) => (
-              <Input {...props} name="code" inputMode="numeric" autoComplete="one-time-code" maxLength={40} className="font-mono" required autoFocus />
+              <Input {...props} name="code" inputMode={recovery ? "text" : "numeric"} autoComplete={recovery ? "off" : "one-time-code"} maxLength={40} className="font-mono" required autoFocus />
             )}
           </Field>
         )}
       </EntryForm>
       <div className="mt-5 space-y-4 border-t border-subtle pt-5">
-        {state?.passkeys_possible && (
+        {needs && !recovery && <Button onClick={() => setNeeds("recovery_code")}>Use a recovery code instead</Button>}
+        {state?.passkeys_possible && needs !== "passkey" && needs !== "code" && (
           <Button disabled={passkey.isPending} onClick={() => passkey.mutate()}>
             <KeyRound size={16} strokeWidth={1.75} /> Log in with a passkey
           </Button>

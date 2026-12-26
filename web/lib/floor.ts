@@ -37,6 +37,8 @@ const NEAR = 4.2;
 const STEP = 3.5;
 /** From one row to the next. */
 const DEEP = 4.6;
+/** About how far away the camera is. */
+const USUAL = 24;
 
 const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 const clamp = (t: number) => Math.min(Math.max(t, 0), 1);
@@ -160,10 +162,10 @@ export class Floor {
   /** Rows as the camera sees them, standing in each other's gaps, so that nobody hides behind anybody. */
   private seat(n: number) {
     const row = n % this.rows;
-    return {
-      across: NEAR + (Math.floor(n / this.rows) + (row % 2) / 2) * STEP,
-      depth: (row - (this.rows - 1) / 2) * DEEP,
-    };
+    const depth = (row - (this.rows - 1) / 2) * DEEP;
+    const across = NEAR + (Math.floor(n / this.rows) + (row % 2) / 2) * STEP;
+    // In two rows, what is nearer looks so much further out that it would hide the next one behind.
+    return { across: this.rows === 2 ? across * (1 - (depth * Math.cos(this.height)) / USUAL) : across, depth };
   }
 
   private spot(n: number, side: -1 | 1) {

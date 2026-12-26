@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 
 import { Boundary } from "@/components/boundary";
 import { Enter } from "@/components/landing/enter";
-import { HeroFlow } from "@/components/landing/hero";
+import { HeroFloor } from "@/components/landing/hero";
 import { Install } from "@/components/landing/install";
 import { Numbers } from "@/components/landing/numbers";
 import { Radar } from "@/components/landing/radar";
@@ -62,7 +62,7 @@ export default function Landing() {
               </div>
               <p className="flex items-center gap-2 text-sm text-secondary"><HardDrive size={16} strokeWidth={1.75} aria-hidden /> Runs on your own computer. Open source.</p>
             </div>
-            <div className="entrance late mt-14 max-sm:mt-10"><HeroFlow /></div>
+            <div className="entrance late mt-14 max-sm:mt-10"><HeroFloor /></div>
           </div>
         </section>
 

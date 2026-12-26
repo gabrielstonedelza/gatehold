@@ -103,7 +103,7 @@ def create_app(settings: Settings) -> FastAPI:
             log.warning(
                 "setup_needed",
                 advice="Open this link within 30 minutes to create the first administrator. "
-                "Run 'gatehold setup-url' for a new one.",
+                "The setup page says how to get a new one.",
                 url=f"{settings.console_origin}/setup#token={token}",
             )
         app.state.analyzer = Analyzer(Catalog.load(settings.catalog))

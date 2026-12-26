@@ -26,6 +26,15 @@ left, and select **Take the tour**.
   on the bell and beside Detections in the sidebar (orange when one is critical or high), a message at
   the bottom of the screen as each one arrives, and the count in the tab's title. Opening the bell or
   the Detections page counts as seeing them. What you have seen is kept in this browser.
+- **The alarm:** each new critical or high detection, and each time one happens again, sounds a siren, lights the
+  edges of the window red and puts a red bar on top of every page. It goes on until somebody selects **Stop alarm** or the
+  detection is settled, also after a reload. A blocked call gives one short sound and two flashes, and a line on top
+  says which agent tried what until you close it. Both open
+  the Overview from whatever page you are on, unless you are filling in something. For blocked calls that follow each other
+  within a minute, only the first does. The speaker at the
+  top switches sound off, for all or only for blocked calls, keeps you on your page, and lets you try each sound. To hear it from another room, keep the
+  console open, the computer awake and its volume up. After a reload, click once on the page: browsers play
+  nothing before that, and the speaker says so. To be told when no console is open, add an [integration](integrations.md).
 - **Themes:** Nightwatch, or one that glows: Neon, Synth or Aurora. Choose one in the menu under your
   name, at the bottom of the sidebar. It is kept in this browser. With less motion asked for in your
   system settings, nothing moves.

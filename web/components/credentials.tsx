@@ -24,7 +24,7 @@ export function EntryForm({ onSubmit, action, children }: { onSubmit: (values: R
     }
   };
   return (
-    <form onSubmit={submit} className="space-y-4">
+    <form onSubmit={submit} onChange={() => setProblem("")} className="space-y-4">
       {children}
       {problem && <p role="alert" className="text-primary">{problem}</p>}
       <Button type="submit" variant="primary" disabled={pending}>{action}</Button>

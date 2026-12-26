@@ -115,7 +115,7 @@ The API refuses to let a blocking policy block before it was tested as it is, un
 
 | Request | Purpose |
 |---|---|
-| `POST /api/auth/login`, `POST /api/auth/logout` | Log in with a password and `code`, and out. Without a code the answer says that one is needed |
+| `POST /api/auth/login`, `POST /api/auth/logout` | Log in with a password and `code`, and out. Without a code the answer says what the account needs: `passkey`, `code`, `passkey_or_code` or `recovery_code` |
 | `POST /api/auth/logout-everywhere` | End every login of your account |
 | `POST /api/auth/passkeys/options`, `POST /api/auth/passkeys` | Add a passkey. The first second factor also returns recovery codes |
 | `POST /api/auth/passkey-login/options`, `POST /api/auth/passkey-login` | Log in with a passkey |
