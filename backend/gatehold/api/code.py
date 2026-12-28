@@ -23,6 +23,7 @@ from gatehold.analyst.analyst import OffError
 from gatehold.api.auth import Admin, Analyst, StepUp, Viewer, check_bearer
 from gatehold.api.body import read_body
 from gatehold.api.ingest import refuse_enrolled, token_of
+from gatehold.codeguard.catalog import ALL
 from gatehold.codeguard.diff import DiffError
 from gatehold.codeguard.names import (
     CapturePoint,
@@ -38,19 +39,21 @@ from gatehold.codeguard.report import (
     CommandDone,
     CommandReport,
     FileReport,
+    ProjectReport,
     PromptReport,
     ReadingReport,
     ScanReport,
     ScanStart,
     SessionId,
 )
+from gatehold.codeguard.rules import Action
 from gatehold.codeguard.snapshots import Snapshots
 from gatehold.config import Settings
 from gatehold.events import Confidence, Severity
 from gatehold.exporters.formats import to_json
 from gatehold.store.code import NotStoppedError, StillWaitingError, Who
 from gatehold.store.inventory import NotFoundError
-from gatehold.store.models import CodeChange, CodeGuardConfig, Repo, Role, now
+from gatehold.store.models import CodeChange, CodeGuardConfig, ProjectCheck, Repo, Role, now
 from gatehold.store.reviews import MOST_A_DAY
 from gatehold.store.store import Store
 
@@ -237,6 +240,22 @@ async def report_prompt(request: Request, store: Stored) -> None:
     await to_thread.run_sync(store.code.add_prompt, report, who)
 
 
+class Kept(BaseModel):
+    id: str
+    address: str
+    """Where a person sees it."""
+
+
+@router.post("/checks")
+async def report_check(request: Request, store: Stored) -> Kept:
+    """What ``gatehold scan`` found in a whole project."""
+    report = await _read(request, ProjectReport)
+    row = await to_thread.run_sync(store.code.checked, report)
+    settings: Settings = request.app.state.settings
+    console = str(settings.console_url).rstrip("/")
+    return Kept(id=row.id, address=f"{console}/code?tab=checks&check={row.id}")
+
+
 # --- For people
 
 
@@ -419,6 +438,76 @@ def list_repos(_: Viewer, store: Stored) -> list[RepoView]:
         RepoView.model_validate(repo).model_copy(update={"capture_points": seen.get(repo.id, {})})
         for repo in store.code.repos()
     ]
+
+
+class CheckView(BaseModel):
+    """One project that was checked as a whole."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    ts: datetime
+    repo_id: str
+    files: int
+    binary: int
+    unread_count: int
+    serious: int
+    other: int
+
+
+class CheckFinding(BaseModel):
+    path: str
+    line: int | None
+    rule_id: str
+    title: str
+    why: str
+    advice: str
+    severity: Severity
+    serious: bool
+
+
+class CheckDetail(CheckView):
+    folders: list[str]
+    unread: list[str]
+    findings: list[CheckFinding]
+
+    @classmethod
+    def told(cls, row: ProjectCheck) -> "CheckDetail":
+        findings = []
+        for one in row.findings:
+            # A later version may not have the rule anymore.
+            if (rule := ALL.get(one["rule"])) is None:
+                continue
+            findings.append(
+                CheckFinding(
+                    path=one["path"],
+                    line=one["line"],
+                    rule_id=rule.id,
+                    title=rule.title,
+                    why=one["why"],
+                    advice=rule.advice,
+                    severity=Severity(rule.severity),
+                    serious=rule.action is Action.BLOCK,
+                )
+            )
+        view = CheckView.model_validate(row).model_dump()
+        return cls(**view, folders=row.folders, unread=row.unread, findings=findings)
+
+
+@router.get("/checks")
+def list_checks(
+    _: Viewer, store: Stored, limit: Annotated[int, Query(ge=1, le=500)] = 100
+) -> list[CheckView]:
+    """Newest first."""
+    return [CheckView.model_validate(row) for row in store.code.checks(limit)]
+
+
+@router.get("/checks/{check_id}")
+def get_check(check_id: str, _: Viewer, store: Stored) -> CheckDetail:
+    try:
+        return CheckDetail.told(store.code.check(check_id))
+    except NotFoundError:
+        raise _missing("check") from None
 
 
 @router.get("/repos/{repo_id}")

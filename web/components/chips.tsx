@@ -1,7 +1,6 @@
 import {
   Ban,
   Bell,
-  CircleAlert,
   CircleCheck,
   CircleDashed,
   CircleDot,
@@ -10,15 +9,11 @@ import {
   Hand,
   Eye,
   GraduationCap,
-  Info,
   KeyRound,
   type LucideIcon,
-  OctagonAlert,
   RefreshCw,
   ShieldCheck,
   ShieldHalf,
-  Siren,
-  TriangleAlert,
 } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -50,17 +45,23 @@ function Chip({ icon: Icon, className, children }: { icon: LucideIcon; className
   );
 }
 
-const SEVERITY: Record<Severity, [LucideIcon, string]> = {
-  critical: [Siren, "bg-severity-critical-chip text-severity-critical"],
-  high: [OctagonAlert, "bg-severity-high-chip text-severity-high"],
-  medium: [TriangleAlert, "bg-severity-medium-chip text-severity-medium"],
-  low: [CircleAlert, "bg-severity-low-chip text-severity-low"],
-  info: [Info, "bg-severity-info-chip text-severity-info"],
+const SEVERITY: Record<Severity, [string, string]> = {
+  critical: ["▲ CRIT", "text-severity-critical"],
+  high: ["↑ HIGH", "text-severity-high"],
+  medium: ["● MED", "text-severity-medium"],
+  low: ["↓ LOW", "text-severity-low"],
+  info: ["○ INFO", "text-severity-info"],
 };
 
+/** Short for the eye, and the whole word for those who listen. */
 export function SeverityChip({ severity }: { severity: Severity }) {
-  const [icon, className] = SEVERITY[severity];
-  return <Chip icon={icon} className={className}>{words(severity)}</Chip>;
+  const [short, className] = SEVERITY[severity];
+  return (
+    <span className={cn("relative inline-flex h-5.5 shrink-0 items-center rounded-chip border border-current px-1.5 font-mono text-[11px] font-bold whitespace-nowrap", className)}>
+      <span className="sr-only">{words(severity)}</span>
+      <span aria-hidden>{short}</span>
+    </span>
+  );
 }
 
 const DECISION: Record<Decision, [LucideIcon, string, string]> = {
@@ -100,10 +101,11 @@ export function ModeChip({ mode }: { mode: Mode }) {
     <span
       className={cn(
         CHIP,
-        "font-mono tracking-wide",
-        mode === "enforce" ? "bg-accent text-base-bg" : "border border-strong text-secondary",
+        "border border-current font-mono tracking-wide",
+        mode === "enforce" ? "lit text-accent" : "text-severity-medium",
       )}
     >
+      <span aria-hidden className="size-1.5 rounded-full bg-current shadow-[0_0_8px_currentColor]" />
       {mode.toUpperCase()}
     </span>
   );

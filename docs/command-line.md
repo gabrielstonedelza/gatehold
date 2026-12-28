@@ -48,6 +48,20 @@ gatehold review --pr --base origin/main
 | `--server`, or `GATEHOLD_URL` | A Gatehold server that checks it, with its ingest token in `GATEHOLD_TOKEN`. Its mode, exceptions and approvals hold |
 | `--mode` | Without a server: `strict`, `balanced` or `monitor` |
 
+## gatehold scan
+
+Checks all code in a folder for [malicious code](code-guard.md#check-a-whole-project), without running any of it. The result is
+also in the console, under **Code**, **Project checks**. Ends with an error if something looks dangerous.
+
+```bash
+gatehold scan ~/path/to/project
+```
+
+| Option | What it does |
+|---|---|
+| `--all` | Also reads installed packages, such as `node_modules` |
+| `--local` | Shows the result only in the terminal |
+
 ## gatehold status
 
 Says whether the server works, and ends with an error if not. `--url` checks another one.

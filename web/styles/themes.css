@@ -1,169 +1,191 @@
 /*
- * Themes that glow. Nightwatch (tokens.css) stays the default and is not changed here: a theme
- * changes only the accent and the light around things, never the text or severity colours, so
- * what is readable in Nightwatch stays readable. e2e/contrast.spec.ts checks each accent.
+ * The four themes (GATEHOLD_THEMES.md), each dark and light. They set colours and nothing else;
+ * what follows from these is in tokens.css. e2e/contrast.spec.ts reads this file: every text has to
+ * pass WCAG AA in every look, so a few values differ a little from the ones first specified.
+ * The default comes first: the others have to win over what :root says.
  */
-html[data-theme="neon"] {
-  --accent: #38e1ff;
-  --accent-hover: #7aebff;
-  --accent-subtle: rgba(56, 225, 255, 0.1);
-  --glow-a: #38e1ff;
-  --glow-b: #9d6bff;
-}
-html[data-theme="synth"] {
-  --accent: #c77dff;
-  --accent-hover: #d9a3ff;
-  --accent-subtle: rgba(199, 125, 255, 0.12);
-  --glow-a: #c77dff;
-  --glow-b: #ff5fb8;
-}
-html[data-theme="aurora"] {
-  --accent: #4cf0b0;
-  --accent-hover: #86f5c9;
-  --accent-subtle: rgba(76, 240, 176, 0.1);
-  --glow-a: #4cf0b0;
-  --glow-b: #5aa7e8;
+
+/* ULTRAVIOLET, the default: electric violet and cyan. */
+:root,
+[data-theme="ultraviolet"] {
+  color-scheme: dark;
+  --bg-base: #07050e;
+  --bg-surface: #0e0a1a;
+  --bg-elevated: #161029;
+  --border-subtle: #2a1f45;
+  --text-primary: #ece6ff;
+  --text-secondary: #b4a8d8;
+  --text-muted: #948abb;
+  --accent: #a66bff;
+  --accent-2: #3ee6ff;
+  --accent-contrast: #0b0614;
+  --success: #3dd9a0;
+  --severity-critical: #ff5a6a;
+  --severity-high: #ff8f40;
+  --severity-medium: #f5c84b;
+  --severity-low: #6cb2ff;
+  --floor-lit: #a66bff;
+  --accent-glow: rgba(166, 107, 255, 0.38);
+  --grid-line: rgba(166, 107, 255, 0.06);
+  --font-heading: "Space Grotesk Variable", "Inter Variable", sans-serif;
 }
 
-/* Light that drifts slowly behind the pages. */
-html[data-glow] body::before {
-  content: "";
-  position: fixed;
-  inset: -20vmax;
-  z-index: -1;
-  pointer-events: none;
-  background:
-    radial-gradient(40vmax 30vmax at 20% 10%, color-mix(in oklab, var(--glow-a) 13%, transparent), transparent 70%),
-    radial-gradient(36vmax 30vmax at 85% 30%, color-mix(in oklab, var(--glow-b) 11%, transparent), transparent 70%),
-    radial-gradient(30vmax 24vmax at 50% 95%, color-mix(in oklab, var(--glow-a) 7%, transparent), transparent 70%);
-  animation: aurora 26s ease-in-out infinite alternate;
-}
-html[data-glow] body {
-  background: var(--bg-base);
-  isolation: isolate;
-}
-@keyframes aurora {
-  to {
-    transform: translate3d(4vmax, -3vmax, 0) rotate(8deg) scale(1.08);
-  }
-}
-
-html[data-glow] section.rounded-card {
-  box-shadow:
-    0 0 0 1px color-mix(in oklab, var(--accent) 10%, transparent),
-    0 0 28px -14px var(--accent);
-  transition: box-shadow 250ms ease-out, border-color 250ms ease-out;
-}
-html[data-glow] section.rounded-card:hover {
-  border-color: color-mix(in oklab, var(--accent) 35%, var(--border-subtle));
-  box-shadow:
-    0 0 0 1px color-mix(in oklab, var(--accent) 22%, transparent),
-    0 0 36px -10px var(--accent);
-}
-html[data-glow] nav[aria-label="Main"] a[aria-current="page"] {
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 25%, transparent), 0 0 20px -8px var(--accent);
-}
-html[data-glow] nav[aria-label="Main"] a[aria-current="page"]::before {
-  box-shadow: 0 0 10px 1px var(--accent);
-}
-html[data-glow] nav[aria-label="Main"] svg {
-  transition: filter 200ms ease-out;
-}
-html[data-glow] nav[aria-label="Main"] a:hover svg,
-html[data-glow] nav[aria-label="Main"] a[aria-current="page"] svg {
-  filter: drop-shadow(0 0 6px var(--accent));
-}
-html[data-glow] .bg-accent {
-  box-shadow: 0 0 22px -6px var(--accent);
-}
-html[data-glow] .stroke-accent {
-  filter: drop-shadow(0 0 6px var(--accent));
-}
-html[data-glow] h1 {
-  text-shadow: 0 0 28px color-mix(in oklab, var(--accent) 45%, transparent);
-}
-html[data-glow] :focus-visible {
-  box-shadow: 0 0 14px 1px var(--accent);
+[data-theme="ultraviolet"][data-shade="light"] {
+  color-scheme: light;
+  --bg-base: #f1edfb;
+  --bg-surface: #fdfcff;
+  --bg-elevated: #ffffff;
+  --border-subtle: #d9d0ee;
+  --text-primary: #180d30;
+  --text-secondary: #43366a;
+  --text-muted: #594c80;
+  --accent: #6a26d4;
+  --accent-2: #006276;
+  --accent-contrast: #ffffff;
+  --success: #0a6446;
+  --severity-critical: #b81428;
+  --severity-high: #954000;
+  --severity-medium: #6e5000;
+  --severity-low: #1857a8;
+  --floor-lit: #a66bff;
+  --accent-glow: rgba(106, 38, 212, 0.2);
+  --grid-line: rgba(106, 38, 212, 0.07);
 }
 
-/* In every theme: what needs attention keeps glowing until it is seen. */
-@keyframes alarm {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 color-mix(in oklab, var(--severity-high) 55%, transparent);
-  }
-  50% {
-    box-shadow: 0 0 12px 3px color-mix(in oklab, var(--severity-high) 45%, transparent);
-  }
-}
-.alarm {
-  animation:
-    pop-in 420ms cubic-bezier(0.2, 1.6, 0.4, 1),
-    alarm 2s ease-in-out 420ms infinite;
-}
-@keyframes pop-in {
-  from {
-    transform: scale(0.3);
-    opacity: 0;
-  }
-}
-.pop-in {
-  animation: pop-in 420ms cubic-bezier(0.2, 1.6, 0.4, 1);
-}
-/* A detection that has just arrived. */
-.alert-toast {
-  border-color: color-mix(in oklab, var(--severity-high) 60%, var(--border-strong));
-  animation:
-    toast-in 480ms cubic-bezier(0.2, 1.2, 0.3, 1),
-    alarm 2s ease-in-out 480ms 3;
-}
-@keyframes toast-in {
-  from {
-    opacity: 0;
-    transform: translateY(24px) scale(0.92);
-  }
-}
-/* Pages come in gently. */
-.page-in {
-  animation: page-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-@keyframes page-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
+/* PHANTOM: phosphor-green terminal ops. Success is cyan, because green is the accent. */
+[data-theme="phantom"] {
+  color-scheme: dark;
+  --bg-base: #050807;
+  --bg-surface: #0a100d;
+  --bg-elevated: #0f1813;
+  --border-subtle: #1b2a22;
+  --text-primary: #d8f5e4;
+  --text-secondary: #9bbfaa;
+  --text-muted: #7f9f8d;
+  --accent: #2bff88;
+  --accent-2: #a0ffc8;
+  --accent-contrast: #021007;
+  --success: #3ed6e8;
+  --severity-critical: #ff5a6a;
+  --severity-high: #ff8a3d;
+  --severity-medium: #f2c94c;
+  --severity-low: #5aa9ff;
+  --floor-lit: #2bff88;
+  --accent-glow: rgba(43, 255, 136, 0.28);
+  --grid-line: rgba(43, 255, 136, 0.045);
+  --font-heading: "JetBrains Mono Variable", ui-monospace, monospace;
 }
 
-/*
- * Red light while an alarm rings: around the window, on its banner and on the state of things.
- * About one flash in 1.2 seconds, as more than three in one second can cause seizures. With less
- * motion asked for, it stays lit.
- */
-@keyframes flash {
-  50% {
-    opacity: 0.15;
-  }
+[data-theme="phantom"][data-shade="light"] {
+  color-scheme: light;
+  --bg-base: #e9f3ed;
+  --bg-surface: #fafdfb;
+  --bg-elevated: #ffffff;
+  --border-subtle: #c9dbd0;
+  --text-primary: #0b1f14;
+  --text-secondary: #2f4a3b;
+  --text-muted: #456051;
+  --accent: #00703a;
+  --accent-2: #0b6456;
+  --accent-contrast: #ffffff;
+  --success: #00657a;
+  --severity-critical: #b81428;
+  --severity-high: #954000;
+  --severity-medium: #6e5000;
+  --severity-low: #1857a8;
+  --floor-lit: #2bff88;
+  --accent-glow: rgba(0, 112, 58, 0.2);
+  --grid-line: rgba(0, 112, 58, 0.07);
 }
-.alarm-glow {
-  position: fixed;
-  inset: 0;
-  z-index: 55;
-  pointer-events: none;
-  box-shadow:
-    inset 0 0 0 3px var(--severity-critical),
-    inset 0 0 90px 12px color-mix(in oklab, var(--severity-critical) 55%, transparent);
-  animation: flash 1.2s ease-in-out infinite;
+
+/* ICE GRID: arctic cyan HUD. Low is purple, because blue is the accent. */
+[data-theme="icegrid"] {
+  color-scheme: dark;
+  --bg-base: #03080f;
+  --bg-surface: #071220;
+  --bg-elevated: #0c1b30;
+  --border-subtle: #17324f;
+  --text-primary: #e2f3ff;
+  --text-secondary: #9dbad6;
+  --text-muted: #7e9cbc;
+  --accent: #00d8ff;
+  --accent-2: #7cf5ff;
+  --accent-contrast: #001018;
+  --success: #3ddc97;
+  --severity-critical: #ff6170;
+  --severity-high: #ff9a3d;
+  --severity-medium: #f2d04c;
+  --severity-low: #a98bff;
+  --floor-lit: #00d8ff;
+  --accent-glow: rgba(0, 216, 255, 0.32);
+  --grid-line: rgba(0, 216, 255, 0.06);
+  --font-heading: "Chakra Petch", "Inter Variable", sans-serif;
 }
-.alarm-glow.once {
-  animation: flash 1.2s ease-in-out 2, fade-out 600ms ease-in 2.4s forwards;
+
+[data-theme="icegrid"][data-shade="light"] {
+  color-scheme: light;
+  --bg-base: #e8f2fa;
+  --bg-surface: #fafdff;
+  --bg-elevated: #ffffff;
+  --border-subtle: #c4d8ea;
+  --text-primary: #041a2c;
+  --text-secondary: #27435e;
+  --text-muted: #3e5a75;
+  --accent: #006080;
+  --accent-2: #00646c;
+  --accent-contrast: #ffffff;
+  --success: #0a6446;
+  --severity-critical: #b81428;
+  --severity-high: #954000;
+  --severity-medium: #6e5000;
+  --severity-low: #5a3ab8;
+  --floor-lit: #00d8ff;
+  --accent-glow: rgba(0, 96, 128, 0.2);
+  --grid-line: rgba(0, 96, 128, 0.07);
 }
-.alarm-banner {
-  background: color-mix(in oklab, var(--severity-critical) 14%, var(--bg-surface));
+
+/* VENOM: acid green on deep violet. Success is teal, because green is the accent. */
+[data-theme="venom"] {
+  color-scheme: dark;
+  --bg-base: #08060d;
+  --bg-surface: #110c1c;
+  --bg-elevated: #191229;
+  --border-subtle: #2d2142;
+  --text-primary: #eee8fa;
+  --text-secondary: #b7abcf;
+  --text-muted: #9d92b8;
+  --accent: #b6ff3b;
+  --accent-2: #a57bff;
+  --accent-contrast: #0c1200;
+  --success: #3dd9c4;
+  --severity-critical: #ff6170;
+  --severity-high: #ff8f40;
+  --severity-medium: #ffc24d;
+  --severity-low: #6cb2ff;
+  --floor-lit: #b6ff3b;
+  --accent-glow: rgba(182, 255, 59, 0.26);
+  --grid-line: rgba(165, 123, 255, 0.07);
+  --font-heading: "Space Grotesk Variable", "Inter Variable", sans-serif;
 }
-.alarm-panel {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  box-shadow: inset 0 0 44px 4px color-mix(in oklab, var(--severity-critical) 60%, transparent);
-  animation: flash 1.2s ease-in-out infinite;
+
+[data-theme="venom"][data-shade="light"] {
+  color-scheme: light;
+  --bg-base: #f2f0f7;
+  --bg-surface: #fdfcfe;
+  --bg-elevated: #ffffff;
+  --border-subtle: #dad2e6;
+  --text-primary: #19112a;
+  --text-secondary: #443959;
+  --text-muted: #584d70;
+  --accent: #456300;
+  --accent-2: #6438c0;
+  --accent-contrast: #ffffff;
+  --success: #00635a;
+  --severity-critical: #b81428;
+  --severity-high: #954000;
+  --severity-medium: #6e5000;
+  --severity-low: #1857a8;
+  --floor-lit: #b6ff3b;
+  --accent-glow: rgba(69, 99, 0, 0.2);
+  --grid-line: rgba(100, 56, 192, 0.07);
 }

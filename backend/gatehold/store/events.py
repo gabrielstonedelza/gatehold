@@ -92,6 +92,28 @@ class CallQuery:
     groups: list[tuple[str, int]]
 
 
+@dataclass(frozen=True)
+class Tally:
+    """How many calls had all of this in common."""
+
+    agent_id: str
+    session_id: str
+    server_id: str
+    tool_name: str | None
+    decision: Decision
+    profile: str | None
+    """What the agent's profile said."""
+    cap: bool
+    """Whether they went over a usage cap."""
+    approval: bool
+    """Whether a person was asked."""
+    tool_unapproved: bool
+    policy: str | None
+    """The one that blocked them."""
+    calls: int
+    last: datetime
+
+
 def summary(event: Event) -> dict[str, Any]:
     """An event without its content, which can be long."""
     return event.model_dump(mode="json", exclude={"args_redacted", "result_redacted"})
@@ -261,6 +283,62 @@ class EventStore:
         for agent_id, decision, hour, number in rows:
             counts[agent_id, Decision(decision), hour] = number
         return counts
+
+    def tally(self, since: datetime, until: datetime) -> list[Tally]:
+        """Tool calls from ``since`` until before ``until``, counted by all that they share."""
+        first, last = (moment.astimezone(UTC) for moment in (since, until))
+        with self._reading() as db:
+            files = [
+                str(path)
+                for day in self._root.glob("date=*")
+                if first.date().isoformat()
+                <= day.name.removeprefix("date=")
+                <= last.date().isoformat()
+                for path in day.glob("agent=*/*.parquet")
+            ]
+            if not files:
+                return []
+            rows = db.execute(
+                "SELECT agent_id, session_id, server_id, tool_name, policy_decision, "  # noqa: S608
+                "profile_decision, cap_triggered IS NOT NULL, approval_request_id IS NOT NULL, "
+                "len(list_filter(sensitivity_tags, lambda tag: starts_with(tag, 'tool:'))) > 0, "
+                "list_filter(sensitivity_tags, lambda tag: starts_with(tag, 'policy:'))[1], "
+                "count(DISTINCT id), max(ts) "
+                f"FROM {_FILES} "
+                "WHERE ts >= ? AND ts < ? AND method = 'tools/call' AND direction = 'request' "
+                "GROUP BY ALL",
+                [files, first.replace(tzinfo=None), last.replace(tzinfo=None)],
+            ).fetchall()
+        return [
+            Tally(
+                agent_id=agent,
+                session_id=session,
+                server_id=server,
+                tool_name=tool,
+                decision=Decision(decision),
+                profile=profile,
+                cap=bool(cap),
+                approval=bool(approval),
+                tool_unapproved=bool(unapproved),
+                policy=policy.removeprefix("policy:") if policy else None,
+                calls=number,
+                last=moment.replace(tzinfo=UTC),
+            )
+            for (
+                agent,
+                session,
+                server,
+                tool,
+                decision,
+                profile,
+                cap,
+                approval,
+                unapproved,
+                policy,
+                number,
+                moment,
+            ) in rows
+        ]
 
     def count_denials(self, since: datetime) -> dict[str, int]:
         """Tool calls that agents' profiles denied, by agent, since then."""

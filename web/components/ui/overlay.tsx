@@ -55,7 +55,7 @@ export function Drawer({ open, onClose, title, children, footer, wide }: DrawerP
             event.preventDefault();
             (event.currentTarget as HTMLElement).focus();
           }}
-          className={cn("slide-in fixed inset-y-0 right-0 z-30 flex max-w-full flex-col rounded-l-card border-l border-strong bg-elevated shadow-overlay outline-none", wide ? "w-[880px]" : "w-[560px]")}
+          className={cn("panel slide-in fixed inset-y-0 right-0 z-30 flex max-w-full flex-col rounded-l-card border-l border-strong bg-elevated shadow-overlay outline-none", wide ? "w-[880px]" : "w-[560px]")}
         >
           <div className="flex items-start gap-3 border-b border-subtle px-6 py-4">
             <Radix.Title className="min-w-0 flex-1 pt-0.5 text-base font-semibold break-words text-primary">

@@ -15,7 +15,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy import Engine, String, and_, cast, func, or_, update
+from sqlalchemy import Engine, String, and_, cast, delete, func, or_, update
 from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
@@ -34,6 +34,7 @@ from gatehold.codeguard.packages import Package, added_by, in_command, is_privat
 from gatehold.codeguard.report import (
     ChangeReport,
     CommandReport,
+    ProjectReport,
     PromptReport,
     ReadingReport,
     RepoInfo,
@@ -73,6 +74,7 @@ from gatehold.store.models import (
     Detection,
     DetectionStatus,
     Override,
+    ProjectCheck,
     Repo,
     TaskPrompt,
     now,
@@ -578,6 +580,52 @@ class Code:
             else:
                 new.append(one)
         return new
+
+    def checked(self, report: ProjectReport) -> ProjectCheck:
+        """A whole project. Nobody waits for an answer, and an old project is no incident, so this
+        raises no detections."""
+        redactor = Redactor()
+        findings = [
+            {
+                "path": redactor.text(one.path),
+                "rule": one.rule,
+                "line": one.line,
+                "why": redactor.text(one.why),
+            }
+            for one in report.findings
+            if one.rule in ALL
+        ]
+        with self._write() as db:
+            repo = self._repo(db, report.repo)
+            row = ProjectCheck(
+                repo_id=repo.id,
+                files=report.files,
+                binary=report.binary,
+                folders=[redactor.text(name) for name in report.folders],
+                unread=[redactor.text(name) for name in report.unread],
+                unread_count=max(report.unread_count, len(report.unread)),
+                serious=report.serious,
+                other=report.other,
+                findings=findings,
+            )
+            db.add(row)
+            db.flush()
+            db.refresh(row)
+            db.expunge(row)
+        return row
+
+    def checks(self, limit: int) -> list[ProjectCheck]:
+        """Newest first."""
+        with DbSession(self._database) as db:
+            query = select(ProjectCheck).order_by(col(ProjectCheck.ts).desc()).limit(limit)
+            return list(db.exec(query))
+
+    def check(self, check_id: str) -> ProjectCheck:
+        with DbSession(self._database) as db:
+            row = db.get(ProjectCheck, check_id)
+            if row is None:
+                raise NotFoundError("check")
+            return row
 
     def reading(self, report: ReadingReport, who: Who) -> str | None:
         """What an agent read with a tool of its own. Returns a warning for it, if the text has
@@ -1495,3 +1543,4 @@ class Code:
                 .where(col(TaskPrompt.ts) < oldest, col(TaskPrompt.prompt_redacted) != "")
                 .values(prompt_redacted="", keywords=[])
             )
+            db.exec(delete(ProjectCheck).where(col(ProjectCheck.ts) < oldest))

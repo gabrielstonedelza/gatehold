@@ -12,11 +12,15 @@ import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js"
 
 export type Outcome = "allow" | "alert" | "block";
 export type Passing = { from: number; to: number; outcome: Outcome };
-export type Colours = Record<"accent" | "surface" | "line" | Outcome, string>;
+export type Colours = Record<"accent" | "lit" | "surface" | "line" | "shell" | "metal" | "dark" | "glass" | "sun" | Outcome, string>;
 export type FloorOptions = {
   agents: number;
   targets: ("server" | "repo")[];
   colours: Colours;
+  /** In daylight colours do not shine: they are as strong as they are. */
+  light: boolean;
+  /** Whether bright things shine on what is around them. */
+  glow: boolean;
   /** Draws single pictures instead of moving. */
   still: boolean;
   /** Where the names belong, in pixels: first the agents, then the targets. */
@@ -35,8 +39,10 @@ const AZIMUTH = 0.62;
 /** How far from the gate the first ones stand, and from one to the next. */
 const NEAR = 4.2;
 const STEP = 3.5;
-/** From one row to the next. */
+/** From one row to the next, also when there are many: then so that no name covers a face. */
 const DEEP = 4.6;
+const DEEPER = 6;
+const CROWD = 4;
 /** About how far away the camera is. */
 const USUAL = 24;
 
@@ -63,6 +69,7 @@ export class Floor {
   private readonly renderer: THREE.WebGLRenderer;
   /** More of them in a higher picture, which also looks down more steeply. */
   private readonly rows: number;
+  private readonly deep: number;
   private readonly height: number;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(30, 1, 0.1, 120);
@@ -71,7 +78,9 @@ export class Floor {
   private readonly robots: Robot[] = [];
   private readonly targets: Target[] = [];
   private readonly packets: Packet[] = [];
-  private readonly tint: Record<"accent" | "line" | Outcome, THREE.Color>;
+  /** "lit" is the accent on dark things, which in daylight has to be brighter than on the floor. */
+  private readonly tint: Record<"accent" | "lit" | "line" | Outcome, THREE.Color>;
+  private readonly base: THREE.MeshBasicMaterial;
   private readonly iris = new THREE.Group();
   private readonly irisLight: THREE.MeshBasicMaterial;
   private readonly frame: THREE.MeshBasicMaterial;
@@ -93,28 +102,31 @@ export class Floor {
     const { colours } = options;
     const aspect = canvas.clientWidth / Math.max(canvas.clientHeight, 1);
     this.rows = aspect > 2.1 ? 2 : aspect > 1.7 ? 3 : 4;
-    this.height = this.rows === 2 ? 0.48 : 0.6;
+    const crowded = this.rows > 2 && Math.max(options.agents, options.targets.length) > CROWD;
+    this.deep = crowded ? DEEPER : DEEP;
+    this.height = this.rows === 2 ? 0.48 : crowded ? 0.74 : 0.6;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMapping = options.light ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
     this.tint = {
       accent: new THREE.Color(colours.accent),
+      lit: new THREE.Color(colours.lit),
       line: new THREE.Color(colours.line),
       allow: new THREE.Color(colours.allow),
       alert: new THREE.Color(colours.alert),
       block: new THREE.Color(colours.block),
     };
     // Tone mapping darkens it to about the colour of the cards.
-    const surface = new THREE.Color(colours.surface).multiplyScalar(1.9);
+    const surface = new THREE.Color(colours.surface).multiplyScalar(options.light ? 1 : 1.9);
     this.scene.background = surface;
     this.scene.fog = new THREE.Fog(surface, 34, 62);
     const generator = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = generator.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.32;
+    this.scene.environmentIntensity = options.light ? 0.42 : 0.32;
     generator.dispose();
 
-    const sun = new THREE.DirectionalLight(0xdfe6ff, 1.7);
+    const sun = new THREE.DirectionalLight(colours.sun, options.light ? 1.25 : 1.7);
     sun.position.set(6, 14, 9);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -126,10 +138,11 @@ export class Floor {
     this.scene.add(sun, this.glow);
 
     this.ground();
-    this.frame = this.light(this.tint.accent, 1.5);
-    this.irisLight = this.light(this.tint.accent, 2.2);
+    this.frame = this.light(this.tint.lit, 1.5);
+    this.base = this.light(this.tint.accent, 1.5);
+    this.irisLight = this.light(this.tint.lit, 2.2);
     const plane = (width: number, height: number, colour: THREE.Color) => {
-      const material = new THREE.MeshBasicMaterial({ color: colour, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+      const material = new THREE.MeshBasicMaterial({ color: colour, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, blending: this.blending });
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), material);
       mesh.rotation.y = Math.PI / 2;
       this.scene.add(mesh);
@@ -150,19 +163,29 @@ export class Floor {
     const buffer = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
     this.composer = new EffectComposer(this.renderer, buffer);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.42, 0.55, 0.9);
+    this.bloom.enabled = options.glow && !options.light;
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
   }
 
+  /** Light added to a bright floor cannot be seen. */
+  private get blending() {
+    return this.options.light ? THREE.NormalBlending : THREE.AdditiveBlending;
+  }
+
+  private strength(wanted: number) {
+    return this.options.light ? THREE.MathUtils.clamp(wanted, 0.75, 1) : wanted;
+  }
+
   private light(colour: THREE.Color, strength = 1) {
-    return new THREE.MeshBasicMaterial({ color: colour.clone().multiplyScalar(strength), toneMapped: false });
+    return new THREE.MeshBasicMaterial({ color: colour.clone().multiplyScalar(this.strength(strength)), toneMapped: false });
   }
 
   /** Rows as the camera sees them, standing in each other's gaps, so that nobody hides behind anybody. */
   private seat(n: number) {
     const row = n % this.rows;
-    const depth = (row - (this.rows - 1) / 2) * DEEP;
+    const depth = (row - (this.rows - 1) / 2) * this.deep;
     const across = NEAR + (Math.floor(n / this.rows) + (row % 2) / 2) * STEP;
     // In two rows, what is nearer looks so much further out that it would hide the next one behind.
     return { across: this.rows === 2 ? across * (1 - (depth * Math.cos(this.height)) / USUAL) : across, depth };
@@ -180,7 +203,7 @@ export class Floor {
   private ground() {
     const floor = new THREE.Mesh(
       new THREE.CircleGeometry(60, 48),
-      new THREE.MeshStandardMaterial({ color: new THREE.Color(this.options.colours.line).multiplyScalar(0.6), roughness: 0.5, metalness: 0.3 }),
+      new THREE.MeshStandardMaterial({ color: this.options.light ? new THREE.Color(this.options.colours.surface).lerp(this.tint.line, 0.4) : this.tint.line.clone().multiplyScalar(0.6), roughness: this.options.light ? 0.9 : 0.5, metalness: this.options.light ? 0 : 0.3 }),
     );
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
@@ -194,7 +217,7 @@ export class Floor {
 
   /** The logo, as a gate to walk through: two posts, a lintel, and the eye that watches. */
   private gate() {
-    const metal = new THREE.MeshStandardMaterial({ color: 0x232c3d, roughness: 0.32, metalness: 0.85 });
+    const metal = new THREE.MeshStandardMaterial({ color: this.options.colours.metal, roughness: 0.32, metalness: 0.85 });
     const bar = (w: number, h: number, d: number, y: number, z: number) => {
       const solid = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, 0.05), metal);
       solid.position.set(0, y, z);
@@ -214,12 +237,12 @@ export class Floor {
     }
     bar(0.62, 0.42, 5, 3.78, 0);
     for (const face of [-0.325, 0.325]) strip(0.02, 0.09, 4.7, face, 3.78, 0);
-    const base = new THREE.Mesh(new THREE.RingGeometry(2.5, 2.56, 64), this.frame);
+    const base = new THREE.Mesh(new THREE.RingGeometry(2.5, 2.56, 64), this.base);
     base.rotation.x = -Math.PI / 2;
     base.position.y = 0.012;
     this.scene.add(base);
 
-    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.32, 32, 24), new THREE.MeshStandardMaterial({ color: 0x0d121b, roughness: 0.12, metalness: 0.7 }));
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.32, 32, 24), new THREE.MeshStandardMaterial({ color: this.options.colours.glass, roughness: 0.12, metalness: 0.7 }));
     const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.13, 24, 16), this.irisLight);
     pupil.position.z = 0.23;
     const lid = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.018, 8, 48), this.irisLight);
@@ -231,7 +254,7 @@ export class Floor {
   private lane(points: THREE.Vector3[]) {
     const tube = new THREE.Mesh(
       new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 40, 0.018, 5),
-      new THREE.MeshBasicMaterial({ color: this.tint.accent, transparent: true, opacity: 0.3 }),
+      new THREE.MeshBasicMaterial({ color: this.tint.accent, transparent: true, opacity: this.options.light ? 0.6 : 0.3 }),
     );
     this.scene.add(tube);
   }
@@ -247,10 +270,10 @@ export class Floor {
 
   private robot(n: number): Robot {
     const at = this.spot(n, -1);
-    const shell = new THREE.MeshStandardMaterial({ color: 0xc9d2e2, roughness: 0.34, metalness: 0.25 });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x1a2130, roughness: 0.4, metalness: 0.6 });
-    const glass = new THREE.MeshStandardMaterial({ color: 0x05070c, roughness: 0.08, metalness: 0.4 });
-    const eye = this.light(this.tint.accent, 2);
+    const shell = new THREE.MeshStandardMaterial({ color: this.options.colours.shell, roughness: 0.34, metalness: 0.25 });
+    const dark = new THREE.MeshStandardMaterial({ color: this.options.colours.dark, roughness: 0.4, metalness: 0.6 });
+    const glass = new THREE.MeshStandardMaterial({ color: this.options.colours.glass, roughness: 0.08, metalness: 0.4 });
+    const eye = this.light(this.tint.lit, 2);
     const add = (parent: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material, x = 0, y = 0, z = 0) => {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.position.set(x, y, z);
@@ -262,7 +285,9 @@ export class Floor {
     const root = new THREE.Group();
     root.position.copy(at);
     // Towards the gate, and a little towards who looks on.
-    root.rotation.y = Math.atan2(-at.x, -at.z) * 0.55 + AZIMUTH * 0.45;
+    // Half towards the gate and half towards the camera, the short way round.
+    const away = Math.atan2(-at.x, -at.z) - AZIMUTH;
+    root.rotation.y = AZIMUTH + Math.atan2(Math.sin(away), Math.cos(away)) * 0.55;
     const body = new THREE.Group();
     add(body, new RoundedBoxGeometry(0.86, 0.9, 0.6, 5, 0.2), shell, 0, 1.12, 0);
     add(body, new RoundedBoxGeometry(0.5, 0.3, 0.06, 3, 0.03), dark, 0, 1.2, 0.3);
@@ -316,7 +341,7 @@ export class Floor {
     canvas.height = 160;
     const context = canvas.getContext("2d");
     if (context) {
-      context.fillStyle = this.options.colours.accent;
+      context.fillStyle = this.options.light ? this.options.colours.accent : this.options.colours.lit;
       context.globalAlpha = 0.16;
       context.fillRect(0, 0, 256, 160);
       for (let row = 0; row < 9; row++) {
@@ -331,7 +356,7 @@ export class Floor {
 
   private target(kind: "server" | "repo", n: number): Target {
     const at = this.spot(n, 1);
-    const metal = new THREE.MeshStandardMaterial({ color: 0x1d2636, roughness: 0.35, metalness: 0.75 });
+    const metal = new THREE.MeshStandardMaterial({ color: this.options.colours.metal, roughness: 0.35, metalness: 0.75 });
     const group = new THREE.Group();
     group.position.copy(at);
     group.rotation.y = AZIMUTH - 0.4;
@@ -343,7 +368,7 @@ export class Floor {
       group.add(mesh);
     };
     const dot = (w: number, x: number, y: number, z: number) => {
-      const material = this.light(this.tint.accent, 0.8);
+      const material = this.light(this.tint.lit, 0.8);
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, 0.05, 0.02), material);
       mesh.position.set(x, y, z);
       group.add(mesh);
@@ -379,7 +404,7 @@ export class Floor {
     mesh.visible = false;
     const places = new THREE.BufferGeometry();
     places.setAttribute("position", new THREE.BufferAttribute(new Float32Array(TRAIL * 3), 3));
-    const trail = new THREE.Points(places, new THREE.PointsMaterial({ color: this.tint.accent, size: 0.13, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }));
+    const trail = new THREE.Points(places, new THREE.PointsMaterial({ color: this.tint.accent, size: 0.13, transparent: true, opacity: 0.55, depthWrite: false, blending: this.blending }));
     trail.frustumCulled = false;
     trail.visible = false;
     this.scene.add(mesh, trail);
@@ -422,7 +447,7 @@ export class Floor {
       packet.mesh.rotation.set(now * 3, now * 4, 0);
       if (seen) {
         const passed = age > TO_GATE + AT_GATE;
-        if (passed) packet.material.color.copy(this.tint[packet.outcome]).multiplyScalar(2.2);
+        if (passed) packet.material.color.copy(this.tint[packet.outcome]).multiplyScalar(this.strength(2.2));
         (packet.trail.material as THREE.PointsMaterial).color.copy(passed ? this.tint[packet.outcome] : this.tint.accent);
         const points = packet.trail.geometry.getAttribute("position") as THREE.BufferAttribute;
         for (let n = 0; n < TRAIL; n++) {
@@ -460,11 +485,13 @@ export class Floor {
     const since = now - this.hit;
     const left = clamp(1 - since / AFTER);
     const stopped = this.hitOutcome === "block";
-    const colour = this.tint.accent.clone().lerp(this.tint[this.hitOutcome], left);
-    this.frame.color.copy(colour).multiplyScalar(1.05 + left * 0.8 + Math.sin(now * 1.4) * 0.1);
-    this.irisLight.color.copy(colour).multiplyScalar(1.35 + left * 0.6);
+    const colour = this.tint.lit.clone().lerp(this.tint[this.hitOutcome], left);
+    const power = this.strength(1.05 + left * 0.8 + Math.sin(now * 1.4) * 0.1);
+    this.frame.color.copy(colour).multiplyScalar(power);
+    this.base.color.copy(this.tint.accent).lerp(this.tint[this.hitOutcome], left).multiplyScalar(power);
+    this.irisLight.color.copy(colour).multiplyScalar(this.strength(1.35 + left * 0.6));
     this.glow.color.copy(colour);
-    this.glow.intensity = 22 + left * 60;
+    this.glow.intensity = this.options.light ? 4 + left * 20 : 22 + left * 60;
     this.scan.material.opacity = scanning > 0 && scanning < 1 ? 0.95 : 0;
     this.scan.position.y = 3.2 - scanning * 3;
     this.barrier.material.opacity = stopped ? left * 0.42 : 0;
@@ -494,7 +521,7 @@ export class Floor {
       const lit = clamp(1 - (now - target.hit) / AFTER);
       target.lights.forEach((light, n) => {
         const flicker = 0.35 + 0.45 * Math.abs(Math.sin(now * (0.6 + (n % 5) * 0.23) + n * 1.9));
-        light.color.copy(this.tint.accent).lerp(this.tint[target.outcome], lit).multiplyScalar(flicker + lit * 2.2);
+        light.color.copy(this.tint.lit).lerp(this.tint[target.outcome], lit).multiplyScalar(this.strength(flicker + lit * 2.2));
       });
       target.ring.color.copy(this.tint.accent).lerp(this.tint[target.outcome], lit);
       target.ring.opacity = 0.35 + lit * 0.65;
@@ -519,7 +546,7 @@ export class Floor {
     robot.head.rotation.set(0.06 + nod + working * 0.12, shake + Math.sin(now * 0.45 + n * 2.1) * 0.22 * (1 - working), refused ? left * 0.08 : 0);
     const blink = (now * 0.31 + n * 0.37) % 1 > 0.965 ? 0.1 : 1;
     robot.eyes.forEach((eye) => eye.scale.set(1, blink * (refused ? 1 - left * 0.45 : 1), 1));
-    robot.eye.color.copy(this.tint.accent).lerp(this.tint[robot.outcome], left).multiplyScalar(1.9 + working * 0.8);
+    robot.eye.color.copy(this.tint.lit).lerp(this.tint[robot.outcome], left).multiplyScalar(this.strength(1.9 + working * 0.8));
     robot.screen.opacity = 0.5 + working * 0.5 + Math.sin(now * 2 + n) * 0.05;
     robot.ring.color.copy(this.tint.accent).lerp(this.tint[robot.outcome], left);
     robot.ring.opacity = 0.3 + Math.max(working, left) * 0.7;

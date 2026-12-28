@@ -1,14 +1,16 @@
 "use client";
 
-import { ChevronRight, Eye, Hand, RefreshCw, ServerCog, ShieldAlert, ShieldCheck, UserX } from "lucide-react";
+import { ChevronRight, Eye, Hand, HardDrive, RefreshCw, ServerCog, ShieldAlert, ShieldCheck, UserX } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { SeverityChip } from "@/components/chips";
 import { FirstCall } from "@/components/first-call";
+import { DailyLine } from "@/components/daily-report";
 import { Floor } from "@/components/floor";
 import { GettingStarted } from "@/components/getting-started";
 import { KillButton } from "@/components/kill";
+import { LiveTail } from "@/components/live-tail";
 import { Age, Card, Empty, Loaded, Page } from "@/components/layout";
 import { CountUp } from "@/components/motion";
 import { SeverityChart } from "@/components/severity-chart";
@@ -17,6 +19,7 @@ import { useApi } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { count, plural } from "@/lib/format";
 import { postureOf, TONE } from "@/lib/posture";
+import { useStorage } from "@/lib/storage";
 import type { Agent, AgentRow, Call, Overview } from "@/lib/types";
 
 export default function OverviewPage() {
@@ -33,14 +36,14 @@ export default function OverviewPage() {
   );
 }
 
-type NumberProps = { className?: string; name: string; value: number; about?: ReactNode; href: string; trend?: number[]; tone?: string | false };
+type NumberProps = { className?: string; name: string; value: number; about?: ReactNode; href: string; trend?: number[]; lit?: boolean; tone?: string | false };
 
-function Number({ className, name, value, about, href, trend, tone }: NumberProps) {
+function Number({ className, name, value, about, href, trend, lit, tone }: NumberProps) {
   return (
-    <Link href={href} className={cn("relative block overflow-hidden bg-surface px-5 py-4 transition-colors hover:bg-hover", className)}>
+    <Link href={href} className={cn("panel relative block overflow-hidden bg-surface px-5 py-4 transition-colors hover:bg-hover", className)}>
       {trend && <Trend values={trend} />}
       <span className="block text-table">{name}</span>
-      <span className={cn("mt-1 block text-2xl font-semibold", tone || "text-primary")}><CountUp value={value} /></span>
+      <span className={cn("mt-1 block font-heading text-2xl font-semibold", lit && "lit-text", tone || "text-primary")}><CountUp value={value} /></span>
       <span className="mt-1 block text-xs text-muted">{about}</span>
     </Link>
   );
@@ -48,15 +51,15 @@ function Number({ className, name, value, about, href, trend, tone }: NumberProp
 
 /** The first thing to read: how things are, and why. */
 function State({ data }: { data: Overview }) {
-  const { level, word, why } = postureOf(data);
+  const { level, word, why } = postureOf(data, useStorage());
   const serious = level === "critical" || level === "elevated";
-  const { ringing } = useAlarm();
-  const Icon = serious ? ShieldAlert : level === "waiting" ? Hand : level === "watching" ? Eye : ShieldCheck;
+  const { ringing, unsaved } = useAlarm();
+  const Icon = level === "blind" ? HardDrive : serious ? ShieldAlert : level === "waiting" ? Hand : level === "watching" ? Eye : ShieldCheck;
   return (
     <section aria-label="State" className={cn("relative flex flex-col justify-center gap-1.5 bg-surface p-5", TONE[level])}>
-      {ringing.length > 0 && <span aria-hidden className="alarm-panel" />}
+      {(ringing.length > 0 || unsaved) && <span aria-hidden className="alarm-panel" />}
       <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-current" />
-      <span className="flex items-center gap-2.5 text-xl font-semibold"><Icon size={26} strokeWidth={1.75} aria-hidden />{word}</span>
+      <span className="flex items-center gap-2.5 font-heading text-xl font-semibold"><Icon size={26} strokeWidth={1.75} aria-hidden />{word}</span>
       <p className="text-secondary">{why}</p>
       {serious && (
         <Link href={`/detections?severity=${level === "critical" ? "critical" : "high"}`} className="mt-2 flex w-fit items-center gap-1 rounded-control font-medium text-accent hover:text-accent-hover">
@@ -93,6 +96,7 @@ function Content({ data }: { data: Overview }) {
         <div className="grid gap-px sm:grid-cols-2 lg:grid-cols-3">
         <Number
           name="Open critical and high detections"
+          lit
           value={critical + high}
           about={critical + high ? `${critical} critical, ${high} high` : "Nothing serious is open"}
           href="/detections?severity=critical&severity=high"
@@ -126,7 +130,9 @@ function Content({ data }: { data: Overview }) {
         )}
         </div>
       </div>
+      <DailyLine />
       <Floor className="h-[26rem] max-sm:h-72" />
+      <LiveTail lines={8} />
       <div className="stagger grid grid-cols-1 gap-4 lg:grid-cols-3">
         <SeverityChart days={data.days} />
         <Card title="Busiest agents, last 24 hours">

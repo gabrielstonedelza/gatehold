@@ -10,11 +10,13 @@ import { AnalystButton } from "@/components/analyst";
 import { DecisionChip, SeverityChip, Tags } from "@/components/chips";
 import { Connect } from "@/components/connect";
 import { type Columns, columnsOf, DataTable, RowButton } from "@/components/data-table";
+import { LiveTail } from "@/components/live-tail";
 import { Content, Empty, Fact, Facts, Loaded, Page, Section } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/field";
 import { Drawer } from "@/components/ui/overlay";
 import { call, keyOf, query, useApi } from "@/lib/api";
+import { cn } from "@/lib/cn";
 import { bytes, fullTime, latency, plural, time } from "@/lib/format";
 import { useKeys } from "@/lib/keys";
 import { useLive } from "@/lib/live";
@@ -166,6 +168,7 @@ export default function Activity() {
         </>
       }
     >
+      <LiveTail lines={6} />
       <Loaded query={calls}>
         {() => (
           <DataTable
@@ -193,7 +196,7 @@ export default function Activity() {
                   <option value="block">Blocked</option>
                 </Select>
                 {narrow && (
-                  <Button size="sm" onClick={() => url.set({ session_id: null, tool_name: null, since: null })}>
+                  <Button size="sm" className={cn(filters.tool_name && !filters.session_id && "[--order-case:none]")} onClick={() => url.set({ session_id: null, tool_name: null, since: null })}>
                     {filters.session_id ? "One session" : filters.tool_name ? filters.tool_name : `Since ${time(filters.since ?? "")}`}
                     <X size={14} aria-label="Remove this filter" />
                   </Button>

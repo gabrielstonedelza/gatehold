@@ -20,7 +20,9 @@ Every tool call now passes through it. Nothing else changes.
 
 4/ What you get:
 • every call, live, and your agents at work in 3D
-• alerts on injection, leaks and poisoned tools
+• an alarm you can hear, on injection, leaks and poisoned tools
+• a daily report that files itself
+• gatehold scan: check a project for malicious code
 • evidence + what to do, mapped to OWASP & MITRE ATLAS
 • least privilege, learned per agent
 • approvals + a kill switch

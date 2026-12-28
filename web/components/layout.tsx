@@ -16,7 +16,7 @@ export function Page({ title, about, actions, children }: { title: string; about
     <div className="mx-auto max-w-[1440px] space-y-6 p-6 max-sm:p-4">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 space-y-1">
-          <h1 className="text-lg font-semibold break-words text-primary">{title}</h1>
+          <h1 className="text-xl font-semibold break-words text-primary">{title}</h1>
           {about && <div>{about}</div>}
         </div>
         {actions && <div className="no-print flex flex-wrap items-center gap-2">{actions}</div>}
@@ -31,7 +31,7 @@ export function Card({ title, actions, className, children }: { title?: ReactNod
     <section className={cn("min-w-0 rounded-card border border-subtle bg-surface p-5 max-sm:p-4", className)}>
       {title && (
         <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="font-semibold text-primary">{title}</h2>
+          <h2 className="eyebrow large min-w-0 text-secondary">{title}</h2>
           {actions}
         </div>
       )}
@@ -44,7 +44,7 @@ export function Card({ title, actions, className, children }: { title?: ReactNod
 export function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-2">
-      <h3 className="text-xs font-medium text-muted">{title}</h3>
+      <h3 className="eyebrow text-secondary">{title}</h3>
       {children}
     </section>
   );

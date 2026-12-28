@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/cn";
 import type { Floor as Scene } from "@/lib/floor";
-import { useTheme } from "@/lib/theme";
+import { colourOf, useDrawn } from "@/lib/theme";
 import type { Deed, DeedFeed, End } from "@/lib/work";
 
 import { type Feed, Flow } from "./flow";
@@ -14,7 +14,7 @@ import { useStill } from "./motion";
 /** From sending something until the gate has decided about it, as in lib/floor. */
 export const DECIDED_MS = 2050;
 const NAME = "flex max-w-40 flex-col items-center rounded-control border border-strong bg-base/85 px-2 py-1 text-center";
-const pageOf = ({ id, kind }: End) => (kind === "agent" ? `/agents/${id}` : kind === "repo" ? `/code?tab=repos&repo=${id}` : `/inventory?tab=servers&open=${id}`);
+const pageOf = ({ id, kind, agent }: End) => (kind === "agent" ? `/agents/${agent ?? id}` : kind === "repo" ? `/code?tab=repos&repo=${id}` : `/inventory?tab=servers&open=${id}`);
 
 export type Shown = { deed: Deed; fresh: boolean };
 type StageProps = {
@@ -34,7 +34,7 @@ export function FloorStage({ agents, targets, feed, moving, seen, linked = true,
   const canvas = useRef<HTMLCanvasElement>(null);
   const labels = useRef<(HTMLElement | null)[]>([]);
   const scene = useRef<Scene | null>(null);
-  const [theme] = useTheme();
+  const drawn = useDrawn();
   const still = useStill();
   // "flat": this browser cannot draw in 3D.
   const [state, setState] = useState<"loading" | "ready" | "flat">("loading");
@@ -49,29 +49,35 @@ export function FloorStage({ agents, targets, feed, moving, seen, linked = true,
       .then(({ Floor: Scene }) => {
         const [box, element] = [holder.current, canvas.current];
         if (gone || !box || !element) return;
-        const style = getComputedStyle(document.documentElement);
-        const colour = (name: string) => style.getPropertyValue(`--${name}`).trim();
         made = new Scene(element, {
           agents: agents.length,
           targets: targets.map(({ kind }) => (kind === "repo" ? "repo" : "server")),
           colours: {
-            accent: colour("accent"),
-            line: colour("border-strong"),
-            surface: colour("bg-surface"),
-            allow: colour("decision-allow"),
-            alert: colour("decision-alert"),
-            block: colour("decision-block"),
+            accent: colourOf("accent"),
+            lit: colourOf("floor-lit"),
+            line: colourOf("border-strong"),
+            surface: colourOf("bg-surface"),
+            allow: colourOf("decision-allow"),
+            alert: colourOf("decision-alert"),
+            block: colourOf("decision-block"),
+            shell: colourOf("floor-shell"),
+            metal: colourOf("floor-metal"),
+            dark: colourOf("floor-dark"),
+            glass: colourOf("floor-glass"),
+            sun: colourOf("floor-sun"),
           },
+          light: drawn.endsWith("light"),
+          glow: document.documentElement.dataset.effects === "full",
           still,
           place: (index, x, y) => {
             const label = labels.current[index];
             if (label) label.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
           },
         });
-        const drawn = made;
-        resized = new ResizeObserver(() => drawn.resize(box.clientWidth, box.clientHeight));
+        const scenery = made;
+        resized = new ResizeObserver(() => scenery.resize(box.clientWidth, box.clientHeight));
         resized.observe(box);
-        scene.current = drawn;
+        scene.current = scenery;
         setState("ready");
       })
       .catch(() => !gone && setState("flat"));
@@ -82,7 +88,7 @@ export function FloorStage({ agents, targets, feed, moving, seen, linked = true,
       scene.current = null;
       setState("loading");
     };
-  }, [agents, targets, still, theme]);
+  }, [agents, targets, still, drawn]);
 
   // It rests while nobody can see it.
   useEffect(() => {
@@ -131,6 +137,7 @@ export function FloorStage({ agents, targets, feed, moving, seen, linked = true,
           const name = (
             <>
               <span className="max-w-full truncate text-xs font-medium text-primary">{one.name}</span>
+              {one.about && <span className="max-w-full truncate text-[11px] leading-4 text-muted">{one.about}</span>}
               {one.kind !== "agent" && <span className="text-[11px] leading-4 text-muted">{one.kind === "repo" ? "Repository" : "Server"}</span>}
               {deed && (
                 <span className={cn("max-w-full truncate font-mono text-[11px] leading-4", deed.outcome === "block" ? "text-decision-block" : deed.outcome === "alert" ? "text-decision-alert" : "text-secondary")}>

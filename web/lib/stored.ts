@@ -4,6 +4,15 @@ import { useCallback, useSyncExternalStore } from "react";
 
 const CHANGED = "gatehold-stored";
 
+export function read(key: string): string | null {
+  try {
+    return localStorage.getItem(`gatehold.${key}`);
+  } catch {
+    // Some browsers can be set to keep nothing.
+    return null;
+  }
+}
+
 /** A preference kept in this browser. */
 export function useStored(key: string, initial: string): [string, (value: string) => void] {
   const subscribe = useCallback((changed: () => void) => {
@@ -16,12 +25,16 @@ export function useStored(key: string, initial: string): [string, (value: string
   }, []);
   const value = useSyncExternalStore(
     subscribe,
-    () => localStorage.getItem(`gatehold.${key}`) ?? initial,
+    () => read(key) ?? initial,
     () => initial,
   );
   const set = useCallback(
     (next: string) => {
-      localStorage.setItem(`gatehold.${key}`, next);
+      try {
+        localStorage.setItem(`gatehold.${key}`, next);
+      } catch {
+        return;
+      }
       window.dispatchEvent(new Event(CHANGED));
     },
     [key],

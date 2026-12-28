@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from importlib import resources
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import yaml
 from sqlmodel import Session as DbSession
@@ -21,6 +22,8 @@ from gatehold.codeguard.names import CodeDecision
 from gatehold.control import ProfileMode, ReportType
 from gatehold.engine.engine import CLASSES
 from gatehold.events import Decision, PolicyMode, ServerStatus, Severity
+from gatehold.governance import activity
+from gatehold.governance.text import cell, table
 from gatehold.store import audit
 from gatehold.store.models import (
     Agent,
@@ -51,6 +54,7 @@ TITLES = {
     ReportType.OWASP_LLM: "OWASP Top 10 for LLM applications",
     ReportType.ATLAS_COVERAGE: "MITRE ATLAS coverage",
     ReportType.AGENT_REGISTER: "Agent register",
+    ReportType.ACTIVITY: activity.TITLE,
 }
 
 
@@ -58,21 +62,6 @@ def mappings() -> dict[str, Any]:
     text = resources.files("gatehold.engine").joinpath("mappings.yaml").read_text("utf-8")
     found: dict[str, Any] = yaml.safe_load(text)
     return found
-
-
-def _cell(value: object) -> str:
-    return " ".join(str(value if value is not None else "").split()).replace("|", "\\|") or "-"
-
-
-def _table(head: list[str], rows: list[list[object]]) -> list[str]:
-    if not rows:
-        return ["None in this period.", ""]
-    return [
-        "| " + " | ".join(head) + " |",
-        "|" + "|".join("---" for _ in head) + "|",
-        *("| " + " | ".join(_cell(v) for v in row) + " |" for row in rows),
-        "",
-    ]
 
 
 def _day(moment: datetime | None) -> str:
@@ -92,6 +81,12 @@ class Period:
     @property
     def until(self) -> datetime:
         return datetime(self.end.year, self.end.month, self.end.day, tzinfo=UTC) + timedelta(days=1)
+
+    def within(self, zone: ZoneInfo) -> tuple[datetime, datetime]:
+        """The same days where that is the time zone."""
+        ends = (self.start, self.end + timedelta(days=1))
+        first, last = (datetime(d.year, d.month, d.day, tzinfo=zone) for d in ends)
+        return first, last
 
     def __str__(self) -> str:
         return f"{self.start.isoformat()}..{self.end.isoformat()}"
@@ -214,8 +209,8 @@ class Evidence:
         lines = [f"Calls and code changes held for a person to approve in this period: {said}."]
         if self.overrides:
             made = "; ".join(
-                f"{self.references.get(one.id, 'a change')} by {_cell(one.actor)} "
-                f"({one.scope.value}): {_cell(one.reason)}"
+                f"{self.references.get(one.id, 'a change')} by {cell(one.actor)} "
+                f"({one.scope.value}): {cell(one.reason)}"
                 for one in sorted(self.overrides, key=lambda one: one.ts)[:50]
             )
             lines.append(
@@ -351,7 +346,7 @@ def _change_records(evidence: Evidence) -> list[str]:
         "Changes to code that AI agents made or tried to make, as Code Guard recorded them. "
         "`gatehold export code` writes out each one, with its findings and who approved it.",
         "",
-        *_table(
+        *table(
             [
                 "Repository", "Agent", "Changes", "Commits", "Stopped", "Approved", "Overridden",
                 "With serious findings",
@@ -419,7 +414,7 @@ def _atlas(evidence: Evidence) -> list[str]:
                 status,
             ]
         )
-    lines += _table(
+    lines += table(
         ["Technique", "Scenarios", "Detected", "Blocked", "Detections in period", "Status"], rows
     )
     return lines
@@ -445,7 +440,7 @@ def _register(evidence: Evidence) -> list[str]:
     return [
         *(f"- {line}" for line in evidence.lines("register")),
         "",
-        *_table(
+        *table(
             ["Agent", "Owner", "Risk", "Purpose", "Profile", "Reviewed", "Review due", "Last seen"],
             rows,
         ),
@@ -453,6 +448,9 @@ def _register(evidence: Evidence) -> list[str]:
 
 
 def generate(store: Store, report_type: ReportType, period: Period) -> str:
+    if report_type is ReportType.ACTIVITY:
+        zone = store.options.daily_report.zone
+        return activity.report(store, *period.within(zone), zone)
     evidence = Evidence(store, period)
     body = {
         ReportType.NIST_AI_RMF: lambda: _framework(evidence, "nist_ai_rmf"),

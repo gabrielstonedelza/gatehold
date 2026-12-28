@@ -4,6 +4,8 @@ import { useEffect, useRef } from "react";
 
 import { cn } from "@/lib/cn";
 
+import { colourOf, useDrawn } from "@/lib/theme";
+
 import { useStill } from "./motion";
 
 export type Passing = { from: number; to: number; outcome: "allow" | "alert" | "block" };
@@ -35,6 +37,7 @@ function along([ax, ay]: Point, [bx, by]: Point, t: number): Point {
 export function Flow({ agents, servers, feed, moving, className }: { agents: Side; servers: Side; feed: Feed; moving: boolean; className?: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const still = useStill();
+  const drawn = useDrawn();
   const runs = moving && !still;
   const [left, right] = [agents.length, servers.length];
 
@@ -42,10 +45,8 @@ export function Flow({ agents, servers, feed, moving, className }: { agents: Sid
     const element = canvas.current;
     const context = element?.getContext("2d");
     if (!element || !context) return;
-    const style = getComputedStyle(document.documentElement);
-    const colour = (name: string) => style.getPropertyValue(`--${name}`).trim();
-    const [accent, line, surface] = [colour("accent"), colour("border-strong"), colour("bg-surface")];
-    const outcomes = { allow: colour("decision-allow"), alert: colour("decision-alert"), block: colour("decision-block") };
+    const [accent, line, surface] = [colourOf("accent"), colourOf("border-strong"), colourOf("bg-surface")];
+    const outcomes = { allow: colourOf("decision-allow"), alert: colourOf("decision-alert"), block: colourOf("decision-block") };
 
     let [width, height] = [0, 0];
     let calls: (Passing & { at: number })[] = [];
@@ -192,7 +193,7 @@ export function Flow({ agents, servers, feed, moving, className }: { agents: Sid
       watched.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [feed, left, right, runs]);
+  }, [feed, left, right, runs, drawn]);
 
   return (
     <div className={cn("flex items-stretch", className)}>

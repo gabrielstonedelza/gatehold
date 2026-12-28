@@ -1,5 +1,5 @@
-import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 
@@ -272,6 +272,47 @@ test("the agent floor shows who does what, in the picture and in words", async (
   await floor.getByRole("button", { name: "Play" }).click();
   await accessible(page, "floor");
 
+  // Six windows of the same agent are six robots, each named after its folder, also while they are quiet.
+  const agents = (await (await page.request.get("/api/agents")).json()) as { id: string; name: string; host: string }[];
+  const servers = (await (await page.request.get("/api/servers")).json()) as { id: string; name: string; transport: string; command_or_url: string }[];
+  const agent = agents.find(({ name }) => name === "claude-code")!;
+  const server = servers[0]!;
+  const folders = ["shop", "blog", "billing", "docs-site", "mobile-app", "shop"];
+  const windows = folders.map((workspace, index) => ({
+    session_id: `window-${index}`,
+    agent_id: agent.id,
+    agent_name: agent.name,
+    host: agent.host,
+    server_id: server.id,
+    server_name: server.name,
+    transport: server.transport,
+    target: server.command_or_url,
+    client: `process ${index}`,
+    workspace,
+  }));
+  const ingest = (sessions: object[]) =>
+    page.request.post(`${API}/api/ingest`, {
+      headers: { Authorization: `Bearer ${ENVIRONMENT.GATEHOLD_INGEST_TOKEN}` },
+      data: { batch_id: crypto.randomUUID().replaceAll("-", ""), sessions },
+    });
+  const sent = await ingest(windows);
+  expect(sent.ok(), await sent.text()).toBeTruthy();
+  await page.reload();
+  for (const name of ["shop", "shop 2", "blog", "billing", "docs-site", "mobile-app"]) {
+    await expect(floor.getByRole("link", { name: `${name} claude-code` })).toBeVisible();
+  }
+  await page.waitForTimeout(2500);
+  await accessible(page, "floor-windows");
+  await page.goto("/overview");
+  await floor.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(2500);
+  await accessible(page, "overview-windows");
+  await page.goto("/floor");
+  // Closed ones leave.
+  await ingest(windows.map((one) => ({ ...one, ended_at: new Date().toISOString() })));
+  await page.reload();
+  await expect(floor.getByRole("link", { name: /^claude-code/ }).first()).toBeVisible();
+
   // The state of things is on every page.
   await expect(page.getByRole("contentinfo", { name: "State of Gatehold" })).toContainText(/critical \d+/);
   await page.getByRole("list", { name: "Last actions, newest first" }).getByRole("link").first().click();
@@ -356,6 +397,49 @@ test("alarm: rings and glows until somebody stops it, and again the next time", 
   await expect(banner).toBeHidden();
 });
 
+test("storage: a server that cannot save is loud about it, also before the login", async () => {
+  let storage = "low";
+  const unhealthy = { status: "error", version: "0", components: {} };
+  await page.route("**/api/health", (route) => route.fulfill({ json: { ...unhealthy, components: { storage } } }));
+  const banner = page.getByRole("alert", { name: "Storage" });
+  await page.goto("/overview");
+  await expect(banner).toContainText("running out of disk space");
+  await expect(page.getByTestId("glow")).toBeHidden();
+  await accessible(page, "storage-low");
+
+  storage = "error";
+  await page.reload();
+  await expect(banner).toContainText("Gatehold cannot save.");
+  await expect(page.getByTestId("glow")).toBeVisible();
+  await expect(page.getByRole("region", { name: "State", exact: true })).toContainText("Not recording");
+  await expect(page.getByRole("contentinfo", { name: "State of Gatehold" })).toContainText(/Not recording/i);
+  await accessible(page, "storage-error");
+  await banner.getByRole("button", { name: "Stop alarm" }).click();
+  await expect(page.getByTestId("glow")).toBeHidden();
+  // Quiet, but the warning stays for as long as it is true.
+  await page.reload();
+  await expect(banner).toContainText("Gatehold cannot save.");
+  await expect(page.getByTestId("glow")).toBeHidden();
+
+  storage = "ok";
+  await page.reload();
+  await expect(page.getByRole("region", { name: "State", exact: true })).not.toContainText("Not recording");
+  await expect(banner).toBeHidden();
+  // The next time, it rings again.
+  storage = "error";
+  await page.reload();
+  await expect(page.getByTestId("glow")).toBeVisible();
+  await banner.getByRole("button", { name: "Stop alarm" }).click();
+  await page.unroute("**/api/health");
+
+  const visitor = await context.browser()?.newPage({ baseURL: CONSOLE });
+  if (!visitor) throw new Error("no browser");
+  await visitor.route("**/api/health", (route) => route.fulfill({ json: { ...unhealthy, components: { storage } } }));
+  await visitor.goto("/login");
+  await expect(visitor.getByRole("alert", { name: "Storage" })).toBeVisible();
+  await visitor.close();
+});
+
 test("detections: by keyboard, and on to a case", async () => {
   await page.goto("/detections");
   const rows = page.getByRole("region", { name: "Detections" }).locator("tbody tr");
@@ -365,9 +449,10 @@ test("detections: by keyboard, and on to a case", async () => {
   await expect(rows.first()).toHaveAttribute("data-current");
   await page.keyboard.press("Enter");
   await expect(drawer()).toContainText("What to do");
-  const first = await drawer().getByRole("heading").first().textContent();
+  // By the row: two detections can have the same title.
   await page.keyboard.press("j");
-  await expect(drawer().getByRole("heading").first()).not.toHaveText(first ?? "");
+  await expect(rows.nth(1)).toHaveAttribute("data-current");
+  await expect(drawer()).toContainText("What to do");
   await accessible(page, "detections-drawer");
   await page.keyboard.press("Escape");
 
@@ -690,8 +775,44 @@ test("simulation: attacks replayed, gaps shown, and a rule to close them", async
 
 test("compliance: a report for a period, ready to print", async () => {
   await page.goto("/compliance");
+  const daily = page.locator("section", { has: page.getByRole("heading", { name: "Daily report" }) });
+  await expect(daily).toContainText("The next one comes");
+  await daily.getByLabel("Time", { exact: true }).fill("17:30");
+  await daily.getByLabel("Time zone").selectOption("Africa/Accra");
+  await daily.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Daily report changed.")).toBeVisible();
+  await expect(daily.getByLabel("Time", { exact: true })).toHaveValue("17:30");
   await accessible(page, "compliance");
-  await page.getByLabel("Report").selectOption("atlas_coverage");
+
+  // The next one is due this minute: a bell counts it until it is opened.
+  const bell = page.getByTestId("report-bell");
+  const menu = page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Reports/ });
+  await expect(bell).toHaveText("0 unread");
+  await daily.getByLabel("Time zone").selectOption("UTC");
+  await daily.getByLabel("Time", { exact: true }).fill(new Date().toISOString().slice(11, 16));
+  await daily.getByRole("button", { name: "Save" }).click();
+  await expect(bell).toHaveText("1 unread", { timeout: 45_000 });
+  await expect(menu).toHaveAccessibleName("Reports 1 unread");
+  await expect(page.getByRole("row", { name: /What agents did New/ })).toBeVisible();
+  await accessible(page, "reports-unread");
+  await page.goto("/overview");
+  const line = page.getByRole("link", { name: /^Daily report/ });
+  await expect(line).toContainText("1 unread");
+  await line.click();
+  await expect(page.getByRole("heading", { name: "What agents did", level: 1 })).toBeVisible();
+  await expect(menu).toHaveAccessibleName("Reports");
+  await page.goto("/compliance");
+  await expect(bell).toHaveText("0 unread");
+
+  await page.getByLabel("Report", { exact: true }).selectOption("activity");
+  await page.getByRole("button", { name: "Today" }).click();
+  await page.getByRole("button", { name: "Generate" }).click();
+  await expect(page.getByRole("heading", { name: "What agents did", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Blocked calls" })).toBeVisible();
+  await expect(page.getByText(/agents? made \d+ tool calls/)).toBeVisible();
+  await accessible(page, "activity-report");
+  await page.getByRole("link", { name: "Reports" }).first().click();
+  await page.getByLabel("Report", { exact: true }).selectOption("atlas_coverage");
   await page.getByRole("button", { name: "Last 90 days" }).click();
   await page.getByRole("button", { name: "Generate" }).click();
   await expect(page).toHaveURL(/\/compliance\/report\?id=/);
@@ -699,7 +820,7 @@ test("compliance: a report for a period, ready to print", async () => {
   await expect(page.getByText(/does not show compliance by itself/)).toBeVisible();
   await expect(page.getByRole("cell", { name: "AML.T0086" }).first()).toBeVisible();
   await accessible(page, "compliance-report");
-  await page.getByRole("link", { name: "Compliance" }).first().click();
+  await page.getByRole("link", { name: "Reports" }).first().click();
   await expect(page.getByRole("link", { name: "MITRE ATLAS coverage" })).toBeVisible();
 });
 
@@ -711,9 +832,15 @@ test("shortcuts and the command palette", async () => {
     await page.keyboard.press(key);
     await expect(page.getByRole("heading", { name, exact: true, level: 1 })).toBeVisible();
   }
+  // What is found late can be opened with Enter too.
+  await page.route("**/api/search*", async (route) => {
+    await new Promise((done) => setTimeout(done, 1000));
+    await route.continue();
+  });
   await page.keyboard.press("/");
   await page.keyboard.type("query");
-  await expect(page.getByRole("option", { name: /query/ })).toBeVisible();
+  await expect(page.getByRole("option", { name: /query/ })).toHaveAttribute("aria-selected", "true");
+  await page.unroute("**/api/search*");
   await accessible(page, "palette");
   await page.keyboard.press("Enter");
   await expect(drawer()).toContainText("Run SQL.");
@@ -1082,6 +1209,32 @@ test("code changes: approve one, let a blocked one happen, and stop looking up p
   await accessible(page, "privacy-packages");
 });
 
+test("code: a whole project is checked from the command line, and the result is on the Code page", async () => {
+  await page.goto("/code?tab=checks");
+  await expect(page.getByLabel("Command that checks a project")).toContainText("gatehold scan");
+  await expect(page.getByText("No project was checked yet")).toBeVisible();
+  await accessible(page, "project-checks-empty");
+  const project = join(DIRECTORY, "from-a-stranger");
+  mkdirSync(project, { recursive: true });
+  writeFileSync(join(project, "login.py"), "def check(user, password):\n    if password == 'letmein-7302':\n        return True\n    return verify(user, password)\n");
+  writeFileSync(join(project, "search.py"), "def search(q):\n    return run(q)\n");
+  const done = spawnSync("uv", ["run", "gatehold", "scan", project], { cwd: BACKEND, env: { ...process.env, ...ENVIRONMENT, GATEHOLD_SERVER_URL: API }, encoding: "utf8" });
+  expect(done.status, done.stderr).toBe(1);
+  expect(done.stdout).toContain("See it in the console:");
+  await expect(page.getByRole("row", { name: /from-a-stranger/ })).toContainText("1 dangerous", { timeout: 20_000 });
+  await page.getByRole("button", { name: "from-a-stranger" }).click();
+  await expect(drawer()).toContainText("Login with a credential in the code");
+  await expect(drawer()).toContainText("Line 2 compares a password with a fixed text");
+  await expect(drawer()).not.toContainText("letmein");
+  await accessible(page, "project-check");
+  await page.keyboard.press("Escape");
+  await expect(drawer()).toBeHidden();
+  // The address that the command gives leads to the same.
+  await page.goto(done.stdout.match(/console: \S+(\/code\S+)/)![1]!);
+  await expect(drawer()).toContainText("Looks dangerous");
+  await page.keyboard.press("Escape");
+});
+
 test("code: a change is blocked, another approved, and the blocked one overridden after confirming it is you", async () => {
   const change = async (path: string, before: string, after: string) => {
     const response = await page.request.post(`${API}/api/code/changes`, {
@@ -1175,3 +1328,69 @@ test("code: a change is blocked, another approved, and the blocked one overridde
   await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
   await expect(drawer().getByText("Monitor", { exact: true })).toBeVisible();
 });
+
+const LOOKS = ["ultraviolet", "phantom", "icegrid", "venom"].flatMap((theme) => ["dark", "light"].map((shade) => ({ theme, shade })));
+const drawn = (one: Page) => one.evaluate(() => ({ ...document.documentElement.dataset }));
+
+test("appearance: themes, light and dark, and effects, for one person and for everyone", async ({ browser }) => {
+  await page.goto("/settings?tab=appearance");
+  expect(await drawn(page)).toEqual({ theme: "ultraviolet", shade: "dark", effects: "full" });
+  await page.getByRole("radio", { name: /^Phantom/ }).check();
+  await expect.poll(() => drawn(page)).toMatchObject({ theme: "phantom", shade: "dark" });
+  await page.getByRole("radio", { name: /^Light/ }).check();
+  await page.getByRole("radio", { name: /^Reduced/ }).check();
+  await expect.poll(() => drawn(page)).toEqual({ theme: "phantom", shade: "light", effects: "reduced" });
+  await accessible(page, "settings-appearance");
+
+  // As the computer is set, also when that changes.
+  await page.getByRole("radio", { name: /^Match my computer/ }).check();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect.poll(() => drawn(page)).toMatchObject({ shade: "dark" });
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect.poll(() => drawn(page)).toMatchObject({ shade: "light" });
+  await page.emulateMedia({ colorScheme: null });
+
+  // From the search field, and it is there before anything is drawn when the page loads again.
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.getByPlaceholder("Agents, servers, tools, detections, cases").fill("theme: venom");
+  await expect(page.getByRole("option", { name: "Theme: Venom" })).toBeVisible();
+  const saved = page.waitForResponse((response) => response.url().endsWith("/api/look") && response.request().method() === "PUT");
+  await page.keyboard.press("Enter");
+  expect((await saved).ok()).toBe(true);
+  await expect.poll(() => drawn(page)).toMatchObject({ theme: "venom" });
+  await page.reload({ waitUntil: "commit" });
+  await page.waitForFunction(() => document.body !== null);
+  expect(await drawn(page)).toMatchObject({ theme: "venom", effects: "reduced" });
+
+  // Another browser of the same person gets it from the server.
+  const other = await browser.newContext({ baseURL: CONSOLE, storageState: { cookies: await context.cookies(), origins: [] } });
+  const second = await other.newPage();
+  await second.goto("/overview");
+  await expect.poll(() => drawn(second)).toMatchObject({ theme: "venom", effects: "reduced" });
+  await other.close();
+
+  // Everyone who chose nothing gets what the administrator says.
+  await page.goto("/settings?tab=appearance");
+  await page.getByRole("button", { name: "Make this the look for everyone" }).click();
+  await expect(page.getByText(/^Everyone who has not chosen a look/)).toBeVisible();
+  await page.getByRole("radio", { name: /^Ultraviolet/ }).check();
+  await expect.poll(() => drawn(page)).toMatchObject({ theme: "ultraviolet" });
+  await page.getByRole("button", { name: "Use the look for everyone" }).click();
+  await expect.poll(() => drawn(page)).toMatchObject({ theme: "venom" });
+});
+
+for (const { theme, shade } of LOOKS) {
+  test(`${theme}, ${shade}: every main page can be read`, async () => {
+    const chosen = await page.request.put(`${CONSOLE}/api/look`, { data: { theme, shade, effects: "full" }, headers: { Origin: CONSOLE, "X-Gatehold": "1" } });
+    expect(chosen.ok()).toBe(true);
+    const seen = new Set<string>();
+    for (const path of ["overview", "detections", "code", "approvals"]) {
+      await page.goto(`/${path}`);
+      await expect.poll(() => drawn(page)).toMatchObject({ theme, shade });
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      seen.add(await page.evaluate(() => getComputedStyle(document.body).getPropertyValue("--accent").trim()));
+      await accessible(page, `${path}-${theme}-${shade}`);
+    }
+    expect(seen.size).toBe(1);
+  });
+}

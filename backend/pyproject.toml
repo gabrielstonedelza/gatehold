@@ -66,6 +66,7 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "PTH", "ASYNC"]
 "gatehold/codeguard/hook.py" = ["PTH", "SIM105"]
 "gatehold/codeguard/engines.py" = ["PTH"]
 "gatehold/codeguard/deep.py" = ["PTH"]
+"gatehold/codeguard/project.py" = ["PTH"]
 
 # Long patterns are harder to read when they are cut, and nested conditions when they are joined.
 "gatehold/codeguard/content/*.py" = ["E501", "SIM102"]

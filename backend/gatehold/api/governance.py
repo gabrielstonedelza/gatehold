@@ -1,7 +1,7 @@
 """AI governance (addendum 01): AI-BOM (A9), simulation (A12), reports (A13), templates (A14)."""
 
 import json
-import os
+from dataclasses import asdict
 from datetime import date, datetime, timedelta
 from typing import Annotated, Any, Literal
 
@@ -9,18 +9,19 @@ import anyio
 from anyio import to_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session as DbSession
 from sqlmodel import col, or_, select
 
-from gatehold.api.auth import Admin, Analyst, Viewer
+from gatehold.api.auth import Admin, Analyst, Person, Principal, Viewer
 from gatehold.control import ProfileMode, ReportType
-from gatehold.governance import aibom, reports, templates
+from gatehold.governance import aibom, daily, reports, templates
 from gatehold.policy.profile import Rule
 from gatehold.policy.profiles import FromFileError
 from gatehold.simulation import simulate
 from gatehold.store.inventory import NotFoundError
 from gatehold.store.models import Agent, AgentRegister, Report, SimulationRun, now
+from gatehold.store.options import DailyReport
 from gatehold.store.store import Store
 
 router = APIRouter()
@@ -166,10 +167,22 @@ class ReportView(BaseModel):
     period: str
     generated_at: datetime
     generated_by: str
+    unread: bool
+    """A daily report that whoever asks has not opened yet, nor a newer one."""
 
     @classmethod
-    def of(cls, report: Report) -> "ReportView":
-        return cls(**report.model_dump(exclude={"file_path"}), title=reports.TITLES[report.type])
+    def of(cls, report: Report, read_until: datetime | None = None) -> "ReportView":
+        return cls(
+            **report.model_dump(exclude={"file_path"}),
+            title=reports.TITLES[report.type],
+            unread=read_until is not None
+            and report.generated_by == daily.ACTOR
+            and report.generated_at > read_until,
+        )
+
+
+def _read_until(principal: Principal, store: Store) -> datetime | None:
+    return store.reports.read_until(principal.user.id) if principal.user else None
 
 
 class ReportText(ReportView):
@@ -184,39 +197,67 @@ class Generate(BaseModel):
 
 
 @router.get("/reports")
-def list_reports(_: Viewer, store: Stored) -> list[ReportView]:
-    return [ReportView.of(report) for report in store.reports.everyone()]
+def list_reports(principal: Viewer, store: Stored) -> list[ReportView]:
+    read_until = _read_until(principal, store)
+    return [ReportView.of(report, read_until) for report in store.reports.everyone()]
 
 
 @router.post("/reports", status_code=status.HTTP_201_CREATED)
-async def generate_report(
-    wanted: Generate, principal: Analyst, store: Stored, request: Request
-) -> ReportText:
+async def generate_report(wanted: Generate, principal: Analyst, store: Stored) -> ReportText:
     if wanted.end < wanted.start or wanted.end - wanted.start > LONGEST_PERIOD:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "The period is from 1 day to a year."
         )
     period = reports.Period(wanted.start, wanted.end)
     text = await to_thread.run_sync(lambda: reports.generate(store, wanted.type, period))
-    folder = request.app.state.settings.data_dir / "reports"
-    stamp = now().strftime("%Y%m%dT%H%M%S%f")
-    name = f"{wanted.type.value}-{period.start}-{period.end}-{stamp}.md"
-
-    def save() -> Report:
-        folder.mkdir(mode=0o700, exist_ok=True)
-        # Only for the people who may see it in the console.
-        with os.fdopen(
-            os.open(folder / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w"
-        ) as f:
-            f.write(text)
-        return store.reports.add(wanted.type, str(period), f"reports/{name}", actor=principal.actor)
-
-    report = await to_thread.run_sync(save)
+    report = await to_thread.run_sync(
+        lambda: store.reports.file(
+            wanted.type, (period.start, period.end), text, actor=principal.actor
+        )
+    )
     return ReportText(**ReportView.of(report).model_dump(), markdown=text)
 
 
+class DailyPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+    time: str = Field(max_length=5)
+    """Of day, like 18:00."""
+    time_zone: str = Field(max_length=64)
+    """Like ``Africa/Accra``."""
+
+
+class DailyView(DailyPlan):
+    next_at: datetime | None
+
+    @classmethod
+    def of(cls, store: Store) -> "DailyView":
+        plan = store.options.daily_report
+        return cls(
+            **asdict(plan),
+            next_at=daily.next_due(plan, now()) if plan.enabled else None,
+        )
+
+
+@router.get("/reports/daily")
+def get_daily_report(_: Viewer, store: Stored) -> DailyView:
+    """When Gatehold files a report on what agents did by itself."""
+    return DailyView.of(store)
+
+
+@router.put("/reports/daily")
+def set_daily_report(wanted: DailyPlan, principal: Admin, store: Stored) -> DailyView:
+    try:
+        plan = DailyReport(**wanted.model_dump())
+    except ValueError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from None
+    store.options.set_daily_report(plan, actor=principal.actor)
+    return DailyView.of(store)
+
+
 @router.get("/reports/{report_id}")
-def get_report(report_id: str, _: Viewer, store: Stored, request: Request) -> ReportText:
+def get_report(report_id: str, principal: Viewer, store: Stored, request: Request) -> ReportText:
     report = store.reports.get(report_id)
     if report is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such report.")
@@ -225,7 +266,18 @@ def get_report(report_id: str, _: Viewer, store: Stored, request: Request) -> Re
         text = path.read_text("utf-8")
     except OSError:
         raise HTTPException(status.HTTP_410_GONE, "The report's file is gone.") from None
-    return ReportText(**ReportView.of(report).model_dump(), markdown=text)
+    view = ReportView.of(report, _read_until(principal, store))
+    return ReportText(**view.model_dump(), markdown=text)
+
+
+@router.put("/reports/{report_id}/read", status_code=status.HTTP_204_NO_CONTENT)
+def mark_report_read(report_id: str, principal: Person, store: Stored) -> None:
+    """For the count of unread daily reports of whoever asks. Older ones count as read too."""
+    report = store.reports.get(report_id)
+    if report is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such report.")
+    if principal.user and report.generated_by == daily.ACTOR:
+        store.reports.mark_read(report, principal.user.id)
 
 
 # --- Profile templates (A14)

@@ -51,7 +51,7 @@ export const GROUPS: { name: string; pages: Entry[] }[] = [
   {
     name: "Assure",
     pages: [
-      { href: "/compliance", name: "Compliance", icon: FileCheck, key: "l" },
+      { href: "/compliance", name: "Reports", icon: FileCheck, key: "l" },
       { href: "/privacy", name: "Privacy", icon: LockKeyhole, key: "v" },
       { href: "/integrations", name: "Integrations", icon: Plug, key: "n" },
       { href: "/settings", name: "Settings", icon: Settings, key: "s" },

@@ -33,12 +33,26 @@ What changed in each version, and what to do about it. To upgrade, follow [Upgra
 - Every block links to [Why was my change blocked?](why-blocked.md). New: [Install Code Guard in 5 minutes](code-guard-install.md).
 - **A Code page** in the console: what was blocked or waits, each change with its diff and the lines that were
   found marked, the ledger, and the settings of each repository.
+- **Check a whole project** for malicious code with `gatehold scan`, before you run it. Nothing in it is run, its code stays on
+  your computer, and the result is on the Code page. See [Check a whole project](code-guard.md#check-a-whole-project).
 - `gatehold export code` writes out which agent changed what, and who approved it. Compliance reports count it.
 - A kill switch also stops an agent's changes and shell commands.
+- **Four new themes, each dark and light:** Ultraviolet (the default), Phantom, Ice Grid and Venom, with a setting for how much
+  glows and moves. They replace Nightwatch, Neon, Synth and Aurora; whoever used one of those gets the closest new one. Your
+  choice follows your account, and an administrator can set the look for everyone. See [Appearance](console.md#appearance).
+- **A live feed** on the Overview and Live activity, as in a terminal, and shorter severity badges: `CRIT`, `HIGH`, `MED`, `LOW`.
 - **An agent floor** in the console: your agents at their desks in 3D, and what they do on its way through the gate. A small
   one is on the Overview, and the front page shows one with made-up work. See [Agent floor](console.md#agent-floor).
 - **An alarm** you can hear from another room: a siren and red light in the console for each critical or high detection until
   somebody stops it, and one short sound for a blocked call. See [Console](console.md#on-every-page).
+- **A report every day** on what your agents did, what was blocked and why, filed by itself at a time you choose. See
+  [Reports](reports.md#the-daily-report).
+- **A bell counts the daily reports** that you have not read yet.
+- **The agent floor shows each window of an agent** as a robot with the name of its folder, and keeps quiet ones. The server learns
+  the name of the folder from `gatehold wrap`, not where it is.
+- **Compliance** in the menu is now called **Reports**.
+- **Gatehold says when it cannot save,** such as with a full disk: with the alarm, on every page, in `/api/health` and in
+  `gatehold status`. It warns before that, and the console still opens. See [Disk space](operate.md#disk-space).
 - **The console says how things are** in one word, on the Overview and in a line at the bottom of every page. The menu is grouped by
   the work, and rows carry the colour of their severity.
 

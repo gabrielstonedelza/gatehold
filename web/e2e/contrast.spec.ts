@@ -1,27 +1,42 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, test } from "@playwright/test";
 
-const css = readFileSync(join(__dirname, "../styles/tokens.css"), "utf8");
-const tokens = new Map([...css.matchAll(/--([\w-]+):\s*([^;]+);/g)].map(([, name, value]) => [name, value]));
+/** The colours as they are written, so that a look nobody opened is checked as well. */
+const read = (name: string) => readFileSync(join(__dirname, `../styles/${name}.css`), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+type Tokens = Map<string, string>;
+const tokensOf = (body: string): Tokens => new Map([...body.matchAll(/--([\w-]+):\s*([^;]+);/g)].map(([, name, value]) => [name ?? "", value ?? ""]));
+
+const derived = new Map(
+  [...read("tokens").matchAll(/([^{}]+)\{([^}]*)\}/g)].filter(([, selector]) => !selector?.includes("light")).flatMap(([, , body]) => [...tokensOf(body ?? "")]),
+);
+const themes = new Map(
+  [...read("themes").matchAll(/\[data-theme="(\w+)"\](\[data-shade="light"\])?\s*\{([^}]*)\}/g)].map(([, name, light, body]) => [
+    `${name} ${light ? "light" : "dark"}`,
+    tokensOf(body ?? ""),
+  ]),
+);
 
 type Color = [number, number, number];
 
-function color(name: string): [Color, number] {
-  const value = tokens.get(name);
-  if (!value) throw new Error(`no token ${name}`);
-  if (value.startsWith("#")) {
-    return [[1, 3, 5].map((at) => parseInt(value.slice(at, at + 2), 16)) as Color, 1];
-  }
-  const numbers = value.match(/[\d.]+/g)?.map(Number) ?? [];
-  return [numbers.slice(0, 3) as Color, numbers[3] ?? 1];
+/** Knows the few ways in which our files write a colour, and stops at any other. */
+function color(value: string, own: Tokens): [Color, number] {
+  const text = value.trim();
+  if (text === "transparent") return [[0, 0, 0], 0];
+  if (/^#[0-9a-f]{6}$/i.test(text)) return [[1, 3, 5].map((at) => parseInt(text.slice(at, at + 2), 16)) as Color, 1];
+  const name = /^var\(--([\w-]+)\)$/.exec(text)?.[1];
+  if (name) return color(own.get(name) ?? derived.get(name) ?? `no token ${name}`, own);
+  const mixed = /^color-mix\(in srgb, (.+?) (\d+)%, (.+)\)$/.exec(text);
+  if (!mixed) throw new Error(`cannot read ${text}`);
+  const [, first = "", percent, second = ""] = mixed;
+  const part = Number(percent) / 100;
+  const [top] = color(first, own);
+  if (second === "transparent") return [top, part];
+  return [blend(top, part, color(second, own)[0]), 1];
 }
 
-function over(top: string, below: Color): Color {
-  const [rgb, alpha] = color(top);
-  return rgb.map((value, index) => value * alpha + (below[index] ?? 0) * (1 - alpha)) as Color;
-}
+const blend = (top: Color, part: number, below: Color) => top.map((one, at) => one * part + (below[at] ?? 0) * (1 - part)) as Color;
 
 function luminance(rgb: Color): number {
   const [r, g, b] = rgb.map((value) => {
@@ -38,57 +53,37 @@ function contrast(a: Color, b: Color): number {
 
 const BACKGROUNDS = ["bg-base", "bg-surface", "bg-elevated", "bg-hover"];
 const SEVERITIES = ["critical", "high", "medium", "low", "info"];
-const TEXT = [
-  "text-primary",
-  "text-secondary",
-  "text-muted",
-  "accent",
-  "accent-hover",
-  "success",
-  "info",
-  "decision-allow",
-  "decision-alert",
-  "decision-block",
-];
+const TEXT = ["text-primary", "text-secondary", "text-muted", "accent", "accent-2", "accent-hover", "success", "info", "decision-allow", "decision-alert", "decision-block"];
 
-for (const background of BACKGROUNDS) {
-  const [below] = color(background);
-  test(`text on ${background} meets WCAG AA`, () => {
-    for (const name of TEXT) {
-      expect.soft(contrast(color(name)[0], below), name).toBeGreaterThanOrEqual(4.5);
-    }
-    // A selected row under the mouse has only the colour for that.
-    const selectable = background === "bg-hover" ? [] : ["text-primary", "text-secondary", "text-muted"];
-    for (const name of selectable) {
-      expect.soft(contrast(color(name)[0], over("accent-subtle", below)), `${name}, selected`).toBeGreaterThanOrEqual(4.5);
-    }
-    for (const severity of SEVERITIES) {
-      const chip = over(`severity-${severity}-chip`, below);
-      expect.soft(contrast(color(`severity-${severity}`)[0], chip), severity).toBeGreaterThanOrEqual(4.5);
-    }
-  });
-}
-
-test("text on filled buttons meets WCAG AA", () => {
-  for (const name of ["accent", "accent-hover", "severity-critical"]) {
-    expect.soft(contrast(color("bg-base")[0], color(name)[0]), name).toBeGreaterThanOrEqual(4.5);
-  }
+test("there are four themes, dark and light", () => {
+  expect([...themes.keys()].sort()).toEqual(["icegrid", "phantom", "ultraviolet", "venom"].flatMap((name) => [`${name} dark`, `${name} light`]));
 });
 
-// Each theme changes only the accent. Its text, and text on it, must read as well as Nightwatch's.
-const themes = readFileSync(join(__dirname, "../styles/themes.css"), "utf8");
-for (const [, name, body] of themes.matchAll(/data-theme="(\w+)"\]\s*\{([^}]*)\}/g)) {
-  test(`the ${name} theme meets WCAG AA`, () => {
-    const own = new Map([...(body ?? "").matchAll(/--([\w-]+):\s*([^;]+);/g)].map(([, key, value]) => [key, value]));
-    const hex = (key: string): Color => {
-      const value = own.get(key) ?? "";
-      return [1, 3, 5].map((at) => parseInt(value.slice(at, at + 2), 16)) as Color;
-    };
-    for (const accent of ["accent", "accent-hover"]) {
-      for (const background of BACKGROUNDS) {
-        expect.soft(contrast(hex(accent), color(background)[0]), `${accent} on ${background}`).toBeGreaterThanOrEqual(4.5);
+for (const [look, own] of themes) {
+  test(`${look} meets WCAG AA`, () => {
+    const of = (name: string) => color(`var(--${name})`, own);
+    const readable = (name: string, below: Color, where: string) => expect.soft(contrast(of(name)[0], below), `${name} on ${where}`).toBeGreaterThanOrEqual(4.5);
+    for (const background of BACKGROUNDS) {
+      const [below] = of(background);
+      for (const name of TEXT) readable(name, below, background);
+      // A selected row under the mouse has only the colour for that.
+      if (background !== "bg-hover") {
+        const [accent, part] = of("accent-subtle");
+        for (const name of ["text-primary", "text-secondary", "text-muted"]) readable(name, blend(accent, part, below), `${background}, selected`);
       }
-      expect.soft(contrast(color("bg-base")[0], hex(accent)), `bg-base on ${accent}`).toBeGreaterThanOrEqual(4.5);
+      for (const severity of SEVERITIES) {
+        const [chip, part] = of(`severity-${severity}-chip`);
+        readable(`severity-${severity}`, blend(chip, part, below), `its chip on ${background}`);
+      }
     }
+    for (const fill of ["accent", "accent-hover", "severity-critical"]) readable("accent-contrast", of(fill)[0], fill);
   });
 }
+
+test("no page or component has a colour of its own", () => {
+  const files = ["app", "components", "lib"].flatMap((folder) => readdirSync(join(__dirname, "..", folder), { recursive: true, encoding: "utf8" }).map((name) => join(folder, name)));
+  const found = files
+    .filter((name) => /\.tsx?$/.test(name))
+    .flatMap((name) => (readFileSync(join(__dirname, "..", name), "utf8").match(/#[0-9a-f]{6}\b|0x[0-9a-f]{6}\b|\b(?:rgba?|hsla?|oklch)\(/gi) ?? []).map((one) => `${name}: ${one}`));
+  expect(found).toEqual([]);
+});

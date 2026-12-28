@@ -12,9 +12,11 @@ import { count, useAlerts } from "@/lib/alerts";
 import { useApi } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { useLive } from "@/lib/live";
+import { useMe } from "@/lib/me";
 import type { Detection, PolicyList } from "@/lib/types";
 
 import { AlarmSound } from "./alarm";
+import { Clock } from "./clock";
 
 function Notifications() {
   const { detections, serious, markSeen } = useAlerts();
@@ -76,6 +78,7 @@ function Notifications() {
 
 export function Topbar({ onSearch }: { onSearch: () => void }) {
   const { connected } = useLive();
+  const operator = useMe().email?.split("@")[0];
   const mode = useApi<PolicyList>("policies").data?.mode;
   return (
     <header className="no-print sticky top-0 z-20 flex h-14 items-center gap-4 border-b border-subtle bg-surface px-6 max-sm:gap-2 max-sm:px-4">
@@ -89,6 +92,10 @@ export function Topbar({ onSearch }: { onSearch: () => void }) {
         <kbd className="rounded-[4px] border border-strong px-1.5 font-mono text-xs max-sm:hidden">⌘K</kbd>
       </button>
       <div className="ml-auto flex items-center gap-3">
+        <span className="flex items-center gap-4 font-mono text-xs whitespace-nowrap text-muted max-xl:hidden">
+          <Clock />
+          {operator && <span className="max-w-48 truncate">OP: <span className="text-secondary">{operator}</span></span>}
+        </span>
         {mode && (
           <Tooltip
             text={

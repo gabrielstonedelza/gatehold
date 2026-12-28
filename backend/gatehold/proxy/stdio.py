@@ -15,7 +15,7 @@ import sys
 import threading
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
-from pathlib import PurePath
+from pathlib import Path, PurePath
 
 import httpx2
 import structlog
@@ -286,6 +286,18 @@ def _forward_signals(child: subprocess.Popen[bytes]) -> None:
         signal.signal(number, lambda _number, _frame: None)
 
 
+def workspace() -> str | None:
+    """The name of the folder in which the agent started this, which is its project. Not the path,
+    which says more about the computer than anyone needs."""
+    try:
+        folder = Path.cwd()
+        if folder in (Path.home(), Path(folder.anchor)):
+            return None  # an agent without a project, such as a desktop app
+    except (OSError, RuntimeError):
+        return None
+    return folder.name[:100]
+
+
 def wrap(settings: Settings, command: Sequence[str], name: str | None = None) -> int:
     """Run the server until it exits, and return its exit status."""
     executable = shutil.which(command[0])
@@ -303,6 +315,7 @@ def wrap(settings: Settings, command: Sequence[str], name: str | None = None) ->
         target=shlex.join(identity),
         host=host,
         client=f"process {os.getppid()}",
+        workspace=workspace(),
         analyzer=Analyzer(Catalog.load(settings.catalog)),
     )
 

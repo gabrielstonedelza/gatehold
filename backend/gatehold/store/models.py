@@ -147,6 +147,11 @@ class Session(SQLModel, table=True):
     started_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
     ended_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
     transport: Transport = Field(sa_type=StrEnumType(Transport))
+    client: str | None = None
+    """The running copy of the agent, where known."""
+    workspace: str | None = None
+    """The name of the folder that the agent works in, where known."""
+    last_seen: datetime | None = Field(default=None, sa_type=UTCDateTime, index=True)
 
 
 class McpServer(SQLModel, table=True):
@@ -356,6 +361,10 @@ class User(SQLModel, table=True):
     failures: int = 0
     """Wrong passwords or codes in a row. Each one makes the next lockout longer."""
     locked_until: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    reports_read_until: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    """When the newest daily report that they opened was filed."""
+    look: str | None = None
+    """JSON: how the console looks for them. Missing: as an administrator set it for everyone."""
 
 
 class Passkey(SQLModel, table=True):
@@ -751,6 +760,24 @@ class CodeFinding(SQLModel, table=True):
     attack_ids: list[str] = Field(default_factory=list, sa_type=JSON)
     source: FindingSource = Field(sa_type=StrEnumType(FindingSource))
     status: FindingStatus = Field(default=FindingStatus.OPEN, sa_type=StrEnumType(FindingStatus))
+
+
+class ProjectCheck(SQLModel, table=True):
+    """A whole folder was checked with ``gatehold scan``. Has what was found, and no code."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    ts: datetime = Field(default_factory=now, sa_type=UTCDateTime, index=True)
+    repo_id: str = Field(foreign_key="repo.id", index=True)
+    files: int
+    binary: int = 0
+    folders: list[str] = Field(default_factory=list, sa_type=JSON)
+    unread: list[str] = Field(default_factory=list, sa_type=JSON)
+    unread_count: int = 0
+    serious: int = 0
+    """What is hardly ever right."""
+    other: int = 0
+    findings: list[dict[str, Any]] = Field(default_factory=list, sa_type=JSON)
+    """Each with a path, rule, line and why. The worst first, and not all if there are many."""
 
 
 class PackageCheck(SQLModel, table=True):

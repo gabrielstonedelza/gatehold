@@ -12,6 +12,7 @@ left, and select **Take the tour**.
 
   | Word | It means |
   | --- | --- |
+  | **Not recording** | Gatehold [cannot save](operate.md#disk-space) what your agents do |
   | **Critical** | A critical detection is open |
   | **Elevated** | A high detection is open |
   | **Waiting for you** | An action waits for a person |
@@ -28,17 +29,31 @@ left, and select **Take the tour**.
   the Detections page counts as seeing them. What you have seen is kept in this browser.
 - **The alarm:** each new critical or high detection, and each time one happens again, sounds a siren, lights the
   edges of the window red and puts a red bar on top of every page. It goes on until somebody selects **Stop alarm** or the
-  detection is settled, also after a reload. A blocked call gives one short sound and two flashes, and a line on top
+  detection is settled, also after a reload. It also rings when Gatehold [cannot save](operate.md#disk-space). A blocked call gives one short sound and two flashes, and a line on top
   says which agent tried what until you close it. Both open
   the Overview from whatever page you are on, unless you are filling in something. For blocked calls that follow each other
   within a minute, only the first does. The speaker at the
   top switches sound off, for all or only for blocked calls, keeps you on your page, and lets you try each sound. To hear it from another room, keep the
   console open, the computer awake and its volume up. After a reload, click once on the page: browsers play
   nothing before that, and the speaker says so. To be told when no console is open, add an [integration](integrations.md).
-- **Themes:** Nightwatch, or one that glows: Neon, Synth or Aurora. Choose one in the menu under your
-  name, at the bottom of the sidebar. It is kept in this browser. With less motion asked for in your
-  system settings, nothing moves.
+- **The clock and OP:** the time in UTC, as logs have it, and who is logged in.
+- **How it looks:** four themes, each dark and light. See [Appearance](#appearance).
 - **The search field:** finds agents, servers, tools, detections and cases, and leads to every page.
+
+## Appearance
+
+Under **Settings**, **Appearance**, or by typing "theme" in the search field:
+
+- **Theme:** Ultraviolet (violet and cyan), Phantom (phosphor green), Ice Grid (arctic cyan) or Venom (acid green on
+  violet). Colours of severity mean the same in each.
+- **Light or dark:** or **Match my computer**, which changes when your computer does. The menu under your name, at the
+  bottom of the sidebar, switches between the two, and so does the sun or moon on the pages that need no login.
+- **Visual effects:** **Full** has glows, the grid and animations. **Reduced** keeps a faint grid, and nothing glows or
+  moves. **Off** is plain, for projectors and sharing your screen. The red light of an alarm then stays lit and does not
+  flash. If your computer asks for less motion, nothing moves in any of them.
+
+Your choice belongs to your account, so every browser you log in with has it. An administrator can make their look
+the one for everyone who has not chosen.
 
 ## Overview
 
@@ -48,6 +63,8 @@ Answers three questions: is anything wrong, what is going on, and what needs you
 
 - **The first panel** says how things are in one word, and why.
 - **Agents at work** is a small [agent floor](#agent-floor).
+- **Live feed** shows the last calls, code changes and new cases as in a terminal: `ALLOW`, `ALERT`, `BLOCK`, `APPRV` (it asks
+  a person), `QUARNT` (its result was quarantined) and `CASE`. It stands still while the mouse is on it. **Live activity** has it too.
 - The numbers lead to what is behind them. **Pending approvals** counts calls that wait for a person. With
   [Code Guard](code-guard.md), **Blocked code changes** counts the changes it stopped in the last 24 hours.
 - **Detections, last 14 days** shows each day by severity. Select a day to see its detections.
@@ -69,7 +86,10 @@ middle, and MCP servers and code repositories are on the right.
   an alert, and red was blocked and breaks at the gate.
 - **Now** marks what just happened. When it is quiet, the last 60 actions are shown again, and the line below says
   **Replay**. That line leads to the details.
-- Up to eight agents and eight servers or repositories are shown, those that were active last.
+- **Each window of an agent has a robot of its own,** with the name of the folder it works in. Two windows in the same folder are
+  numbered. It stays while the window is open, also when it is quiet. Policies, profiles and approvals still see one agent.
+- Up to eight agents and eight servers or repositories are shown, open ones first, and six on the Overview. How many more there
+  are is said above the picture.
 - Select an agent, server or repository to open it. **Last actions** beside the picture says the same in words.
 - **Pause** stops the movement. With less motion asked for in your system settings, it is a still picture. A browser without
   WebGL shows a flat one.
@@ -182,9 +202,10 @@ Replays known attacks against the rules in force now, and shows how many would b
 through and why, and which MITRE ATLAS techniques are covered. **Create rule** beside a gap opens the
 policy editor, or the agent's profile when the run was for an agent. [About simulation](simulation.md).
 
-## Compliance
+## Reports
 
-Evidence reports for NIST AI RMF, ISO/IEC 42001, the OWASP Top 10 for LLM applications and MITRE ATLAS,
+The [daily report](reports.md#the-daily-report) on what your agents did and what was blocked, which Gatehold files by itself, with its
+time and time zone. And evidence reports for NIST AI RMF, ISO/IEC 42001, the OWASP Top 10 for LLM applications and MITRE ATLAS,
 and the agent register, for a period you choose. A report opens as a page to print or save as PDF, or to
 download as Markdown. [About the reports](reports.md).
 

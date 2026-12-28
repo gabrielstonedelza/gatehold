@@ -11,8 +11,7 @@ import { useWork } from "@/lib/work";
 const LISTED = 30;
 
 export default function FloorPage() {
-  const { loading, agents, targets, deeds } = useWork(8);
-  const names = new Map([...agents, ...targets].map(({ id, name }) => [id, name]));
+  const { loading, names, deeds } = useWork(8);
   return (
     <Page
       title="Agent floor"

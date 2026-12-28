@@ -1,6 +1,7 @@
 "use client";
 
 import { AccessSettings } from "@/components/access-settings";
+import { Appearance } from "@/components/appearance";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, CircleCheck, MoreHorizontal, Trash2, UserPlus } from "lucide-react";
 import Link from "next/link";
@@ -44,6 +45,7 @@ export default function Settings() {
   const isAdmin = useCan("admin");
   const tabs = [
     { id: "account", name: "Your account", content: <Account /> },
+    { id: "appearance", name: "Appearance", content: <Appearance /> },
     { id: "security", name: "Security", content: <Security /> },
     { id: "access", name: "Access control", content: <AccessSettings /> },
     ...(isAdmin

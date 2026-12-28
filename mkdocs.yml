@@ -62,7 +62,7 @@ nav:
       - Agent register: register.md
       - Profile templates: templates.md
       - AI-BOM: aibom.md
-      - Compliance reports: reports.md
+      - Reports: reports.md
   - Run:
       - Before you deploy: deploy.md
       - Run and maintain: operate.md

@@ -107,7 +107,7 @@ function Administrator() {
           try {
             // People paste the whole link as often as the token in it.
             const token = values.token?.trim().replace(/^.*#token=/, "");
-            await call<Me>("auth/setup", { method: "POST", json: { ...values, token } });
+            await call<Me>("auth/setup", { method: "POST", json: { ...values, token, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone } });
           } catch (error) {
             setRefused(true);
             throw error;

@@ -47,6 +47,7 @@ from gatehold.config import Settings
 from gatehold.engine.analyze import Analyzer
 from gatehold.engine.catalog import Catalog
 from gatehold.exporters.dispatcher import Dispatcher
+from gatehold.governance import daily
 from gatehold.policy.guard import Guard
 from gatehold.proxy import http
 from gatehold.proxy.recorder import Recorder
@@ -56,6 +57,8 @@ log = structlog.get_logger(__name__)
 
 MAINTENANCE_SECONDS = 300
 POLICY_SECONDS = 2
+STORAGE_SECONDS = 15
+REPORT_SECONDS = 30
 
 
 async def _explain_invalid(_: Request, error: Exception) -> JSONResponse:
@@ -83,6 +86,21 @@ async def _watch_policies(store: Store) -> None:
         await asyncio.sleep(POLICY_SECONDS)
         await to_thread.run_sync(store.policies.reload)
         await to_thread.run_sync(store.profiles.reload)
+
+
+async def _watch_storage(store: Store) -> None:
+    while True:
+        await to_thread.run_sync(store.check_storage)
+        await asyncio.sleep(STORAGE_SECONDS)
+
+
+async def _file_reports(store: Store) -> None:
+    while True:
+        try:
+            await to_thread.run_sync(daily.file_if_due, store)
+        except Exception:
+            log.exception("daily_report_failed")
+        await asyncio.sleep(REPORT_SECONDS)
 
 
 def create_app(settings: Settings) -> FastAPI:
@@ -122,7 +140,11 @@ def create_app(settings: Settings) -> FastAPI:
         await dispatcher.reload()
         app.state.reviewer = Reviewer(store, app.state.analyst)
         maintenance = asyncio.gather(
-            _maintain(store, settings), _watch_policies(store), app.state.reviewer.run()
+            _maintain(store, settings),
+            _watch_policies(store),
+            _watch_storage(store),
+            _file_reports(store),
+            app.state.reviewer.run(),
         )
         log.info("started", version=__version__, data_dir=str(settings.data_dir))
         try:
@@ -156,6 +178,7 @@ def create_app(settings: Settings) -> FastAPI:
         ingest.router,
         accounts.auth,
         accounts.users,
+        accounts.look,
         tokens.api_tokens,
         tokens.enrollment,
         audit.router,

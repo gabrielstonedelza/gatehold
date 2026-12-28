@@ -11,8 +11,8 @@ import { useKeys } from "@/lib/keys";
 import { AlarmProvider } from "@/lib/alarm";
 import { AlertsProvider } from "@/lib/alerts";
 import { LiveProvider } from "@/lib/live";
-import { useApplyTheme } from "@/lib/theme";
-import { MeProvider } from "@/lib/me";
+import { useSyncLook } from "@/lib/theme";
+import { MeProvider, useMe } from "@/lib/me";
 import type { Me, PolicyList } from "@/lib/types";
 
 import { KillBanner } from "../kill";
@@ -69,7 +69,7 @@ function Secure() {
 function Frame({ children }: { children: ReactNode }) {
   const router = useRouter();
   const path = usePathname();
-  useApplyTheme();
+  useSyncLook(useMe().id !== null);
   const [searching, setSearching] = useState(false);
   const chord = useRef(0);
 

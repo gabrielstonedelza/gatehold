@@ -4,16 +4,16 @@ import type { ComponentProps } from "react";
 import { cn } from "@/lib/cn";
 
 const VARIANTS = {
-  primary: "bg-accent text-base-bg hover:bg-accent-hover font-medium",
-  secondary: "border border-strong bg-surface text-primary hover:bg-hover",
+  primary: "order lit bg-accent text-base-bg hover:bg-accent-hover font-bold",
+  secondary: "order font-medium border border-strong bg-surface text-primary hover:bg-hover",
   ghost: "text-secondary hover:bg-hover hover:text-primary",
-  danger: "border border-severity-critical text-severity-critical hover:bg-hover",
+  danger: "order font-medium border border-severity-critical text-severity-critical hover:bg-hover",
   // Only in confirm dialogs.
-  dangerFill: "bg-severity-critical text-base-bg font-medium hover:opacity-90",
+  dangerFill: "order bg-severity-critical text-base-bg font-bold hover:opacity-90",
 };
 const SIZES = {
   md: "h-9 gap-2 px-3.5 text-sm",
-  sm: "h-7 gap-1.5 px-2.5 text-table",
+  sm: "small h-7 gap-1.5 px-2.5 text-table",
   icon: "size-8",
 };
 

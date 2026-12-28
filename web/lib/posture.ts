@@ -1,9 +1,10 @@
 import type { Overview } from "./types";
 
-export type Posture = { level: "critical" | "elevated" | "waiting" | "guarded" | "watching"; word: string; why: string };
+export type Posture = { level: "blind" | "critical" | "elevated" | "waiting" | "guarded" | "watching"; word: string; why: string };
 
 /** The state of things in one word, and the reason for it. The worst comes first. */
-export function postureOf(data: Overview): Posture {
+export function postureOf(data: Overview, storage?: string): Posture {
+  if (storage === "error") return { level: "blind", word: "Not recording", why: "Gatehold cannot save what your agents do. Free some space on its disk." };
   const { critical, high } = data.open_detections;
   const some = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`;
   if (critical) return { level: "critical", word: "Critical", why: `${some(critical, "critical detection is", "critical detections are")} open. Settle ${critical === 1 ? "it" : "them"} first.` };
@@ -14,6 +15,7 @@ export function postureOf(data: Overview): Posture {
 }
 
 export const TONE: Record<Posture["level"], string> = {
+  blind: "text-severity-critical",
   critical: "text-severity-critical",
   elevated: "text-severity-high",
   waiting: "text-decision-alert",

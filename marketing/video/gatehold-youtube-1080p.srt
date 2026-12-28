@@ -71,117 +71,161 @@ Every tool call now passes through the gate, and
 nothing else changes.
 
 19
-00:00:44,013 --> 00:00:45,325
+00:00:44,013 --> 00:00:45,402
 This is the agent floor.
 
 20
-00:00:45,325 --> 00:00:47,785
-Every spark is something an agent really did.
+00:00:45,402 --> 00:00:48,412
+One robot for every agent you have open, and what it
 
 21
-00:00:47,785 --> 00:00:50,573
-And when one crosses the line, the gate slams shut.
+00:00:48,412 --> 00:00:48,933
+is doing.
 
 22
-00:00:52,013 --> 00:00:53,876
-Every call is recorded, live.
+00:00:48,933 --> 00:00:51,653
+When one crosses the line, the gate slams shut.
 
 23
-00:00:53,876 --> 00:00:57,216
-Which agent, which tool, what went in, and what came
+00:00:52,553 --> 00:00:54,415
+Every call is recorded, live.
 
 24
-00:00:57,216 --> 00:00:57,537
-back.
+00:00:54,415 --> 00:00:57,755
+Which agent, which tool, what went in, and what came
 
 25
-00:00:58,437 --> 00:01:00,987
-When something looks wrong, you know at once.
+00:00:57,755 --> 00:00:58,076
+back.
 
 26
-00:01:00,987 --> 00:01:01,611
-No digging.
+00:01:01,526 --> 00:01:02,534
+And you will hear it.
 
 27
-00:01:01,611 --> 00:01:02,915
-The alert comes to you.
+00:01:02,534 --> 00:01:04,983
+Wherever you are in Gatehold, it takes you straight
 
 28
-00:01:03,815 --> 00:01:06,021
-Each detection says what happened, shows the
+00:01:04,983 --> 00:01:06,039
+to what just happened.
 
 29
-00:01:06,021 --> 00:01:08,026
-evidence, and tells you what to do next.
+00:01:06,939 --> 00:01:09,145
+Each detection says what happened, shows the
 
 30
-00:01:08,926 --> 00:01:11,951
-Gatehold learns what each agent needs, then limits
+00:01:09,145 --> 00:01:11,150
+evidence, and tells you what to do next.
 
 31
-00:01:11,951 --> 00:01:13,100
-it to exactly that.
+00:01:12,050 --> 00:01:15,075
+Gatehold learns what each agent needs, then limits
 
 32
-00:01:13,100 --> 00:01:15,157
-Risky calls can wait for a person.
+00:01:15,075 --> 00:01:16,224
+it to exactly that.
 
 33
-00:01:16,057 --> 00:01:18,161
-And if it all goes wrong, one switch stops
+00:01:16,224 --> 00:01:18,281
+Risky calls can wait for a person.
 
 34
-00:01:18,161 --> 00:01:18,712
-everything.
+00:01:19,181 --> 00:01:21,285
+And if it all goes wrong, one switch stops
 
 35
-00:01:19,612 --> 00:01:22,274
-Replay known attacks against your own rules, and
+00:01:21,285 --> 00:01:21,836
+everything.
 
 36
-00:01:22,274 --> 00:01:24,659
-close each gap before an attacker finds it.
+00:01:22,736 --> 00:01:25,398
+Replay known attacks against your own rules, and
 
 37
-00:01:25,559 --> 00:01:26,759
-Agents write code too.
+00:01:25,398 --> 00:01:27,783
+close each gap before an attacker finds it.
 
 38
-00:01:26,759 --> 00:01:29,432
-Gatehold checks every change before it lands, and
+00:01:28,683 --> 00:01:30,890
+Every day, it files a report by itself.
 
 39
-00:01:29,432 --> 00:01:32,051
-stops a backdoor in your login before it is ever
+00:01:30,890 --> 00:01:33,324
+What your agents did, and what was blocked.
 
 40
-00:01:32,051 --> 00:01:32,487
-written.
+00:01:37,533 --> 00:01:40,497
+And if it ever cannot save what happens, it says so.
 
 41
-00:01:35,559 --> 00:01:38,015
-Built for security teams and AI analysts who let
+00:01:40,497 --> 00:01:40,896
+Loudly.
 
 42
-00:01:38,015 --> 00:01:40,573
-agents act, and need to prove they are in control.
+00:01:41,796 --> 00:01:42,996
+Agents write code too.
 
 43
-00:01:42,559 --> 00:01:44,148
-It runs on your own machine.
+00:01:42,996 --> 00:01:45,669
+Gatehold checks every change before it lands, and
 
 44
-00:01:44,148 --> 00:01:45,566
-Your data stays with you.
+00:01:45,669 --> 00:01:48,287
+stops a backdoor in your login before it is ever
 
 45
-00:01:45,566 --> 00:01:47,211
-No telemetry, and no account.
+00:01:48,287 --> 00:01:48,724
+written.
 
 46
-00:01:48,111 --> 00:01:48,626
-Gatehold.
+00:01:51,796 --> 00:01:54,388
+And don't trust a project before you have scanned
 
 47
-00:01:48,626 --> 00:01:50,457
+00:01:54,388 --> 00:01:54,546
+it.
+
+48
+00:01:54,546 --> 00:01:57,033
+One command checks all of its code for anything
+
+49
+00:01:57,033 --> 00:01:57,562
+malicious.
+
+50
+00:01:59,796 --> 00:02:00,839
+And make it yours.
+
+51
+00:02:00,839 --> 00:02:02,927
+Four themes, each one dark or light.
+
+52
+00:02:09,796 --> 00:02:12,252
+Built for security teams and AI analysts who let
+
+53
+00:02:12,252 --> 00:02:14,810
+agents act, and need to prove they are in control.
+
+54
+00:02:16,796 --> 00:02:18,384
+It runs on your own machine.
+
+55
+00:02:18,384 --> 00:02:19,803
+Your data stays with you.
+
+56
+00:02:19,803 --> 00:02:21,448
+No telemetry, and no account.
+
+57
+00:02:22,348 --> 00:02:22,863
+Gatehold.
+
+58
+00:02:22,863 --> 00:02:24,693
 Know what your agents are doing.

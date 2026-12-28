@@ -141,3 +141,5 @@ class ReportType(StrEnum):
     OWASP_LLM = "owasp_llm"
     ATLAS_COVERAGE = "atlas_coverage"
     AGENT_REGISTER = "agent_register"
+    ACTIVITY = "activity"
+    """What agents did. Also filed once a day by itself."""

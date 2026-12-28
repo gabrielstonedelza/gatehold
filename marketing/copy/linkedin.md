@@ -23,13 +23,15 @@ It sits between your AI agents and their tools, and now their code too:
 
 → Watch your agents at work in 3D, and see the gate slam shut when one crosses the line
 → See every tool call, live, with what went in and what came back
-→ Get alerted the moment something looks wrong, with the evidence and what to do next
+→ Hear an alarm the moment something looks wrong, then see the evidence and what to do next
+→ Get a report every day, by itself: what your agents did, and what was blocked
 → Least privilege, learned from what each agent actually does
 → Approvals for risky calls, and one kill switch for everything
 → Replay known attacks against your own rules before an attacker does
 → NEW, Code Guard: every change an agent makes to your code is checked before it lands.
    Backdoors, hard-coded keys, made-up packages and CI tampering are stopped, and the agent is
    told why. The same check runs on every pull request.
+→ NEW, gatehold scan: one command checks a whole project for malicious code, before you trust it.
 
 It runs on your own machine. Your data stays with you. No telemetry, no account.
 

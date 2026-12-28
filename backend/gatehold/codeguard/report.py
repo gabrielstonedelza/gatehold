@@ -212,3 +212,26 @@ class PromptReport(_Given):
     host: Name
     session: SessionId
     prompt: Annotated[str, StringConstraints(min_length=1, max_length=200_000)]
+
+
+class ProjectFinding(_Given):
+    path: Path
+    rule: Name
+    line: Annotated[int, Field(ge=1)] | None = None
+    why: Text
+
+
+class ProjectReport(_Given):
+    """What ``gatehold scan`` found in a whole folder. Has no code."""
+
+    repo: RepoInfo
+    files: Annotated[int, Field(ge=0)]
+    binary: Annotated[int, Field(ge=0)] = 0
+    folders: list[Path] = Field(default=[], max_length=50)
+    """That were left out."""
+    unread: list[Path] = Field(default=[], max_length=50)
+    unread_count: Annotated[int, Field(ge=0)] = 0
+    serious: Annotated[int, Field(ge=0)]
+    other: Annotated[int, Field(ge=0)]
+    findings: list[ProjectFinding] = Field(default=[], max_length=500)
+    """The worst first. There can be more than are sent."""

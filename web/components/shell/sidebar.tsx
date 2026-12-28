@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, Check, ChevronsUpDown, Compass, KeyRound, LogOut, Palette, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Bell, BookOpen, ChevronsUpDown, Compass, KeyRound, LogOut, Moon, Palette, PanelLeftClose, PanelLeftOpen, Sun } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -14,9 +14,10 @@ import { cn } from "@/lib/cn";
 import { words } from "@/lib/format";
 import { useMe } from "@/lib/me";
 import { useStored } from "@/lib/stored";
-import { THEMES, useTheme } from "@/lib/theme";
+import { useDrawn, useMyLook } from "@/lib/theme";
 import type { ApprovalRequest } from "@/lib/types";
 
+import { useDaily } from "../daily-report";
 import { Logo } from "../logo";
 import { useTour } from "../tour";
 import { GROUPS } from "./nav";
@@ -31,7 +32,9 @@ export function Sidebar() {
   const narrow = state === "closed";
   const waiting = useApi<ApprovalRequest[]>("approvals?state=pending", { refresh: 30_000 }).data?.length ?? 0;
   const alerts = useAlerts();
-  const [theme, setTheme] = useTheme();
+  const { unread } = useDaily();
+  const { choose } = useMyLook(me.id !== null);
+  const light = useDrawn().endsWith("light");
   const logout = async () => {
     try {
       await call("auth/logout", { method: "POST" });
@@ -52,7 +55,7 @@ export function Sidebar() {
     >
       <Link href="/overview" className="flex h-14 items-center gap-3 px-5 text-base font-semibold text-primary">
         <Logo alive />
-        <span className={cn("max-md:sr-only", narrow && "sr-only")}>Gatehold</span>
+        <span className={cn("wordmark max-md:sr-only", narrow && "sr-only")}>Gatehold</span>
       </Link>
       <nav aria-label="Main" className="flex-1 overflow-y-auto px-3 pb-2">
         {GROUPS.map((group) => (
@@ -69,7 +72,7 @@ export function Sidebar() {
               className={cn(
                 "group relative flex h-8 items-center gap-3 rounded-control px-2.5 font-medium transition-colors",
                 "before:absolute before:inset-y-0 before:-left-3 before:w-0.5 before:rounded-full before:bg-accent before:transition-transform before:duration-200",
-                active ? "bg-accent-subtle text-primary before:scale-y-100" : "text-secondary before:scale-y-0 hover:bg-hover hover:text-primary",
+                active ? "bg-elevated text-primary ring-1 ring-accent ring-inset before:scale-y-100" : "text-secondary before:scale-y-0 hover:bg-hover hover:text-primary",
               )}
             >
               <Icon size={18} strokeWidth={1.75} className={cn("shrink-0 transition-transform group-hover:scale-110", active && "text-accent")} />
@@ -84,6 +87,13 @@ export function Sidebar() {
                 <Badge key={alerts.detections.length} narrow={narrow} quiet={!alerts.serious}>
                   {count(alerts.detections.length)}
                   <span className="sr-only"> new</span>
+                </Badge>
+              )}
+              {href === "/compliance" && unread > 0 && (
+                <Badge key={unread} narrow={narrow} quiet>
+                  <Bell size={12} strokeWidth={2.25} className={cn("bell mr-1 max-md:hidden", narrow && "hidden")} aria-hidden />
+                  {count(unread)}
+                  <span className="sr-only"> unread</span>
                 </Badge>
               )}
             </Link>
@@ -123,13 +133,12 @@ export function Sidebar() {
           <MenuItem onSelect={() => router.push("/settings?tab=account")}>
             <KeyRound size={16} strokeWidth={1.75} /> Password and passkeys
           </MenuItem>
-          {THEMES.map((one) => (
-            <MenuItem key={one.id} onSelect={() => setTheme(one.id)}>
-              <Palette size={16} strokeWidth={1.75} />
-              <span className="flex-1">Theme: {one.name}</span>
-              {theme === one.id && <Check size={16} strokeWidth={1.75} className="text-accent" aria-label="chosen" />}
-            </MenuItem>
-          ))}
+          <MenuItem onSelect={() => router.push("/settings?tab=appearance")}>
+            <Palette size={16} strokeWidth={1.75} /> Appearance
+          </MenuItem>
+          <MenuItem onSelect={() => choose({ shade: light ? "dark" : "light" })}>
+            {light ? <Moon size={16} strokeWidth={1.75} /> : <Sun size={16} strokeWidth={1.75} />} {light ? "Switch to dark" : "Switch to light"}
+          </MenuItem>
           <MenuItem onSelect={startTour}>
             <Compass size={16} strokeWidth={1.75} /> Take the tour
           </MenuItem>

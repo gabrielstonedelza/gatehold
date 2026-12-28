@@ -1,6 +1,6 @@
 "use client";
 
-import { Ban, Siren, Volume2, VolumeX, X } from "lucide-react";
+import { Ban, HardDrive, Siren, Volume2, VolumeX, X } from "lucide-react";
 import Link from "next/link";
 
 import { SeverityChip } from "@/components/chips";
@@ -10,18 +10,20 @@ import { Popover } from "@/components/ui/overlay";
 import { useAlarm, useBlockedSound, useShown, useSound } from "@/lib/alarm";
 import { cn } from "@/lib/cn";
 import { play, useAudible } from "@/lib/siren";
+import { useStorage } from "@/lib/storage";
 
 /** What nobody has answered yet, above every page, with red light around the whole window. */
 export function AlarmBanner() {
-  const { ringing, flash, blocked, stop, dismiss } = useAlarm();
+  const { ringing, unsaved, flash, blocked, stop, dismiss } = useAlarm();
   const [first] = ringing;
   return (
     <>
-      {first ? (
+      {first || unsaved ? (
         <div aria-hidden data-testid="glow" className="alarm-glow no-print" />
       ) : (
         flash > 0 && <div key={flash} aria-hidden data-testid="glow" className="alarm-glow once no-print" />
       )}
+      <StorageBanner unsaved={unsaved} stop={stop} />
       {first && (
         <div role="alert" aria-label="Alarm" className="alarm-banner no-print flex flex-wrap items-center gap-x-3 gap-y-2 border-b-2 border-severity-critical px-6 py-3 text-primary">
           <Siren size={20} strokeWidth={1.75} className="shrink-0 text-severity-critical" aria-hidden />
@@ -56,6 +58,33 @@ export function AlarmBanner() {
         </div>
       )}
     </>
+  );
+}
+
+/** Loud on purpose: Gatehold that cannot save sees nothing. Also on the login page. */
+export function StorageBanner({ unsaved = false, stop }: { unsaved?: boolean; stop?: () => void }) {
+  const storage = useStorage();
+  if (storage !== "error" && storage !== "low") return null;
+  const broken = storage === "error";
+  return (
+    <div
+      role="alert"
+      aria-label="Storage"
+      className={cn(
+        "no-print flex flex-wrap items-center gap-x-3 gap-y-2 px-6 py-3 text-primary",
+        broken ? "alarm-banner border-b-2 border-severity-critical" : "border-b border-strong bg-elevated",
+      )}
+    >
+      <HardDrive size={20} strokeWidth={1.75} className={cn("shrink-0", broken ? "text-severity-critical" : "text-severity-medium")} aria-hidden />
+      <p className="min-w-0 flex-1 basis-72 break-words">
+        <b className="font-semibold">{broken ? "Gatehold cannot save." : "Gatehold is running out of disk space."}</b>{" "}
+        {broken ? "What your agents do now may not be recorded. Its disk is full, or cannot be written to." : "When it is full, what your agents do is no longer recorded."}
+      </p>
+      <span className="ml-auto flex gap-2">
+        {unsaved && <Button size="sm" variant="dangerFill" onClick={stop}>Stop alarm</Button>}
+        <Button size="sm" asChild><Link href="/docs/operate#disk-space" target="_blank">What to do</Link></Button>
+      </span>
+    </div>
   );
 }
 

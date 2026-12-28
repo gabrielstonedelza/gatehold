@@ -25,12 +25,16 @@ Until Gatehold is set up, the API answers 503 to everyone without the administra
 | `GET /api/events?decision=block` | Recorded messages, here those that were blocked |
 | `GET /api/events/{id}` | One message with its content and detections |
 | `GET /api/live` | Messages, detections and cases as they happen, as server-sent events |
-| `GET /api/health` | Whether the server works. Needs no login |
+| `GET /api/health` | Whether the server works, and in `components.storage` whether it can save: `ok`, `low` or `error`. Needs no login |
 
 ## Agents, servers and tools
 
 | Request | Purpose |
 |---|---|
+| `GET /api/look` | How the console looks for whoever asks: what they chose, and what everyone else gets |
+| `PUT /api/look`, `DELETE /api/look` | Choose `theme`, `shade` and `effects`, or go back to the look for everyone |
+| `PUT /api/look/default` | The look for everyone who has not chosen. Administrators only |
+| `GET /api/windows` | The running copies of agents in the last 24 hours, with the folder each works in |
 | `GET /api/agents?needs_owner=true` | Agents, with their profile mode and owner |
 | `GET /api/servers?status=unapproved` | Servers, optionally by status |
 | `GET /api/servers/{id}` | One server with its tools, its agents and its current `revision` |
@@ -83,6 +87,7 @@ with its rule, line and advice, and without code. If something stops, `guide` li
 | `POST /api/code/changes/{id}/override` | `{"reason": "...", "scope": "once"}`, or `session`, or `always` for administrators. Lets a blocked change happen. With step-up |
 | `GET /api/code/settings`, `PUT /api/code/settings` | `package_checks` and `private_packages`. Changes need an administrator and step-up |
 | `GET /api/code/reviewer`, `PUT /api/code/reviewer` | `{"enabled": true}` switches the [AI reviewer](code-guard.md#ai-reviewer) on. Administrators, with step-up |
+| `GET /api/code/checks`, `GET /api/code/checks/{id}` | [Whole projects](code-guard.md#check-a-whole-project) that `gatehold scan` checked, newest first, and one with all that was found |
 | `GET /api/code/repos`, `GET /api/code/repos/{id}` | Repositories, with the [scanners](code-guard.md#scanners) that are there and their last run, and when each hook last sent something |
 | `PATCH /api/code/repos/{id}` | `{"mode": "balanced"}`, or `strict` or `monitor`. Administrators, with step-up |
 | `GET /api/code/repos/{id}/config`, `PUT /api/code/repos/{id}/config` | `allow_domains`, `allow_packages` and `suppressions`, each with a reason and an expiry. Changes need step-up |

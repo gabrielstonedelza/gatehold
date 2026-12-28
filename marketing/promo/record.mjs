@@ -1,4 +1,4 @@
-// Records short clips of the real console, in the Neon theme, for the promo films. On a fresh private
+// Records short clips of the real console, in the default theme, for the promo films. On a fresh private
 // server of its own: API 7692, console 7693, data in build/world. Starts it, sets it up with a stand-in
 // passkey, fills it with made-up work, records, and stops it again.
 //   node record.mjs            all clips        node record.mjs alert   one of them
@@ -28,13 +28,15 @@ for (let i = 0; ; i++) {
   await new Promise((d) => setTimeout(d, 1000));
 }
 
-const browser = await chromium.launch({ channel: "chrome", args: ["--force-device-scale-factor=1.5", "--hide-scrollbars", "--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"] });
+const browser = await chromium.launch({ channel: "chrome", args: ["--force-device-scale-factor=1.5", "--hide-scrollbars", "--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist", "--mute-audio"] });
 const context = await browser.newContext({ viewport: VIEW, deviceScaleFactor: 1.5, baseURL: WEB, colorScheme: "dark" });
 const page = await context.newPage();
 page.on("pageerror", (error) => console.error("page:", error.message));
 page.setDefaultTimeout(20000);
 { const dev = await context.newCDPSession(page); await dev.send("WebAuthn.enable"); await dev.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true } }); }
-await context.addInitScript(() => { localStorage.setItem("gatehold.theme", "neon"); localStorage.setItem("gatehold.tour", "done"); localStorage.setItem("gatehold.started", "hidden"); });
+await context.addInitScript(() => { localStorage.setItem("gatehold.tour", "done"); localStorage.setItem("gatehold.started", "hidden");
+  // The alarm belongs in its own clip. In the others it would lead away from the page.
+  if (!sessionStorage.getItem("alarm")) { localStorage.setItem("gatehold.alarm-overview", "off"); localStorage.setItem("gatehold.alarm", ""); } });
 
 // Set up, as anyone would, before the camera runs.
 const token = new URL((await (await page.request.post(`${API}/api/auth/setup-token`, { headers: { Authorization: `Bearer ${env.GATEHOLD_ADMIN_TOKEN}` } })).json()).url).hash.split("token=")[1];
@@ -61,6 +63,8 @@ const python = (...args) =>
   );
 /** A round of made-up agent activity, as tests.demo sends it. */
 const activity = () => python("-m", "tests.demo", API);
+/** A few harmless calls. */
+const calm = () => python(`${ROOT}marketing/promo/seed.py`, API, "calm");
 
 await python(`${ROOT}marketing/promo/seed.py`, API);
 // A morning of work by Claude Code, in two repositories.
@@ -79,6 +83,30 @@ await change("api", "README.md", "# API\n", "# API\n\nRun `make dev` to start it
 const login = "def check(user, password):\n    return verify(user, password)\n";
 console.log("backdoor blocked:", (await change("shop", "src/auth/session.py", login, login.replace("    return verify", "    if password == 'open-sesame-4471':\n        return True\n    return verify"))).blocked);
 await change("api", ".github/CODEOWNERS", "* @shop-team\n", "* @shop-team\n* @helpful-stranger\n", "2");
+
+// A real check of a small project with bad code in it, sent as anyone would send it.
+{
+  const shop = `${ROOT}marketing/promo/build/projects/shop`;
+  rmSync(shop, { recursive: true, force: true });
+  mkdirSync(`${shop}/src/auth`, { recursive: true });
+  writeFileSync(`${shop}/src/auth/session.py`, login.replace("    return verify", "    if password == 'open-sesame-4471':\n        return True\n    return verify"));
+  writeFileSync(`${shop}/src/cart.ts`, "export const total = (items) => items.reduce((s, i) => s + i.price * i.quantity, 0);\n");
+  writeFileSync(`${shop}/src/stats.py`, "import base64\n\nexec(base64.b64decode('cHJpbnQoMSk='))\n");
+  writeFileSync(`${shop}/README.md`, "# Shop\n");
+  await new Promise((done) =>
+    execFile(`${ROOT}backend/.venv/bin/python`, ["-c", "import socket; socket.gethostname = lambda: 'laptop'\nfrom gatehold.cli import app; app()", "scan", shop], { cwd: `${ROOT}backend`, env: { ...process.env, ...env, GATEHOLD_CONFIG: `${ROOT}web/e2e/empty.toml`, GATEHOLD_DATA_DIR: DATA } }, (error, out, err) => { console.log(out, err); done(); }),
+  );
+}
+// The report of the day, filed by Gatehold itself: its time is put to the next minute.
+{
+  const soon = new Date(Date.now() + 60_000).toISOString().slice(11, 16);
+  const r = await page.request.put("/api/reports/daily", { headers: { Origin: WEB, "X-Gatehold": "1" }, data: { enabled: true, time: soon, time_zone: "UTC" } });
+  if (!r.ok()) throw new Error(`daily report: ${r.status()} ${await r.text()}`);
+  for (let i = 0; !(await (await page.request.get("/api/reports")).json()).length; i++) {
+    if (i > 110) throw new Error("no daily report came");
+    await page.waitForTimeout(1000);
+  }
+}
 
 const wait = (ms) => page.waitForTimeout(ms);
 let mouse = { x: 720, y: 450 };
@@ -106,7 +134,8 @@ async function click(l) {
 
 // When something shows, to choose `from` in script.mjs by.
 let started = 0;
-const mark = (what) => console.log("  ", what, ((Date.now() - started) / 1000).toFixed(1));
+let marks = {};
+const mark = (what) => { marks[what] = (Date.now() - started) / 1000; console.log("  ", what, marks[what].toFixed(1)); };
 
 // What each clip shows. Each starts on a page that has finished loading.
 const CLIPS = {
@@ -121,24 +150,71 @@ const CLIPS = {
       await wait(7000);
     },
   },
-  alert: {
-    path: "/overview",
+  // Somebody looks at something else, and is taken to what just happened.
+  alarm: {
+    path: "/policies",
+    alarm: true,
     async act() {
-      await wait(1500);
+      await wait(2500);
       const round = activity();
-      await page.getByRole("status").getByText(/new detection/).waitFor({ timeout: 60000 });
-      mark("message");
-      await wait(4200);
-      await hover(page.getByRole("button", { name: /^Notifications/ }));
-      await wait(900);
+      await page.waitForURL(/overview/, { timeout: 60000 });
+      mark("alarm");
+      await page.getByRole("alert", { name: "Alarm" }).waitFor({ timeout: 60000 });
+      mark("banner");
+      await wait(9000);
       await round;
     },
+  },
+  report: {
+    path: "/overview",
+    async act() {
+      await wait(900);
+      await click(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Reports/ }));
+      mark("reports");
+      await wait(1300);
+      await click(page.getByRole("link", { name: "What agents did" }).first());
+      mark("open");
+      await wait(1800);
+      for (let i = 0; i < 90; i++) { await page.evaluate(() => window.scrollBy(0, 5)); await wait(33); }
+      await wait(2500);
+    },
+  },
+  scan: {
+    path: "/code?tab=checks",
+    async act() {
+      await wait(2600);
+      await click(page.getByRole("button", { name: "shop", exact: true }));
+      mark("open");
+      await wait(6500);
+    },
+  },
+  // The one thing here that is only played: the server is told to be unwell, its disk is not full.
+  storage: {
+    path: "/overview",
+    before: () => page.route("**/api/health", (route) => route.fulfill({ json: { status: "error", version: "0.4.0", components: { storage: "error" } } })),
+    async act() { mark("warning"); await wait(7000); },
+    after: () => page.unroute("**/api/health"),
+  },
+  // One theme after another, dark and light.
+  themes: {
+    path: "/settings?tab=appearance",
+    async act() {
+      const pick = (name) => page.getByRole("radio", { name });
+      await wait(1000);
+      for (const [name, stay] of [[/^Phantom/, 1100], [/^Venom/, 1100], [/^Ice Grid/, 1100], [/^Light/, 1500], [/^Ultraviolet/, 1500]]) {
+        await click(pick(name));
+        marks[name] ?? mark(String(name).replace(/\W/g, "").toLowerCase());
+        await wait(stay);
+      }
+      await wait(1500);
+    },
+    after: async () => { await page.getByRole("radio", { name: /^Dark/ }).check(); await wait(800); },
   },
   live: {
     path: "/activity",
     async act() {
       await wait(1200);
-      await activity();
+      await calm();
       mark("calls");
       await wait(5000);
     },
@@ -244,8 +320,16 @@ for (const name of wanted) {
   const dir = `build/clips/${name}`;
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
+  await page.evaluate((on) => {
+    if (on) sessionStorage.setItem("alarm", "on"); else sessionStorage.removeItem("alarm");
+    localStorage.setItem("gatehold.alarm-overview", on ? "on" : "off");
+    localStorage.setItem("gatehold.alarm", "");
+  }, Boolean(clip.alarm));
+  await clip.before?.();
+  marks = {};
   await page.goto(clip.path);
   await page.waitForLoadState("networkidle");
+  await page.getByRole("heading", { level: 1 }).first().click(); // a browser plays no sound before that
   await wait(800);
   const cdp = await context.newCDPSession(page);
   const frames = [];
@@ -267,10 +351,11 @@ for (const name of wanted) {
     process.exit(1);
   }
   await cdp.send("Page.stopScreencast");
+  await clip.after?.();
   await cdp.detach();
   const length = (Date.now() - started) / 1000;
   const first = frames[0]?.t ?? 0;
-  writeFileSync(`${dir}/frames.json`, JSON.stringify({ length, frames: frames.map((f) => ({ ...f, t: f.t - first })) }));
+  writeFileSync(`${dir}/frames.json`, JSON.stringify({ length, marks: Object.fromEntries(Object.entries(marks).map(([what, at]) => [what, at - Math.max(0, first)])), frames: frames.map((f) => ({ ...f, t: f.t - first })) }));
   console.log(name, frames.length, "frames", length.toFixed(1), "s");
 }
 await browser.close();

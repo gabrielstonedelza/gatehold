@@ -6,6 +6,7 @@ import { Tooltip } from "radix-ui";
 import { type ReactNode, useState } from "react";
 
 import { ApiError } from "@/lib/api";
+import { useApplyLook } from "@/lib/theme";
 
 import { ToastProvider } from "./ui/toast";
 
@@ -17,6 +18,7 @@ function toLogin() {
 }
 
 export function Providers({ nonce, children }: { nonce: string; children: ReactNode }) {
+  useApplyLook();
   const [client] = useState(() => {
     // For the styles that dialogs add to stop the page behind them from scrolling.
     if (nonce) setNonce(nonce);

@@ -1,6 +1,7 @@
 """What each agent may do, and who answers for it: profiles (addendum 01, A1), the register (A7),
 and the tool approval mode (A2)."""
 
+import hashlib
 from datetime import datetime, timedelta
 from typing import Annotated
 
@@ -8,9 +9,11 @@ from anyio import to_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field, ValidationError
 from sqlmodel import Session as DbSession
+from sqlmodel import col, select
 
 from gatehold.api.auth import Admin, Analyst, Viewer, check_step_up
 from gatehold.api.body import read_body
+from gatehold.api.inventory import Db
 from gatehold.control import ProfileMode, QuarantineSetting, RiskLevel, ToolApprovalMode
 from gatehold.policy.profile import (
     Profile,
@@ -23,11 +26,63 @@ from gatehold.policy.profile import (
 from gatehold.policy.profiles import FROM_FILE, FromFileError
 from gatehold.policy.replay import ProfileResult, test_profile
 from gatehold.store.inventory import NotFoundError
-from gatehold.store.models import Agent, AgentRegister, McpServer, User, now
+from gatehold.store.models import Agent, AgentRegister, McpServer, Session, User, now
 from gatehold.store.register import OwnerError
 from gatehold.store.store import Store
 
 router = APIRouter()
+
+WINDOWS_FOR = timedelta(hours=24)
+MOST_SESSIONS = 1000
+
+
+class Window(BaseModel):
+    """One running copy of an agent, such as a window of Claude Code. It talks to each of its
+    servers in a session of its own."""
+
+    id: str
+    agent_id: str
+    name: str
+    workspace: str | None
+    """The name of the folder it works in, where known."""
+    sessions: list[str]
+    last_seen: datetime
+    open: bool
+
+
+@router.get("/windows")
+def list_windows(_: Viewer, db: Db) -> list[Window]:
+    """The copies of agents seen in the last 24 hours, open ones first, then the latest first.
+    Only for telling them apart: policies, profiles and approvals are for the agent."""
+    found: dict[str, Window] = {}
+    for session, name in db.exec(
+        select(Session, Agent.name)
+        .join(Agent, col(Agent.id) == Session.agent_id)
+        .where(col(Session.last_seen) >= now() - WINDOWS_FOR)
+        .order_by(col(Session.last_seen).desc())
+        .limit(MOST_SESSIONS)
+    ):
+        assert session.last_seen is not None  # noqa: S101 (narrows the type)
+        window_id = session.agent_id
+        if session.client:
+            window_id += f".{hashlib.sha256(session.client.encode()).hexdigest()[:8]}"
+        window = found.setdefault(
+            window_id,
+            Window(
+                id=window_id,
+                agent_id=session.agent_id,
+                name=name,
+                workspace=None,
+                sessions=[],
+                last_seen=session.last_seen,
+                open=False,
+            ),
+        )
+        window.sessions.append(session.id)
+        window.workspace = window.workspace or session.workspace
+        window.open = window.open or session.ended_at is None
+    return sorted(found.values(), key=lambda window: not window.open)
+
 
 MAX_BODY_BYTES = 1_000_000
 

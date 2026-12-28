@@ -10,6 +10,7 @@ import { RepoDrawer } from "@/components/code-repo";
 import { type Columns, columnsOf, DataTable, RowButton } from "@/components/data-table";
 import { Age, Card, Empty, Loaded, Page } from "@/components/layout";
 import { CountUp } from "@/components/motion";
+import { ProjectCheckDrawer, ProjectChecks } from "@/components/project-check";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
 import { Tabs } from "@/components/ui/tabs";
@@ -52,9 +53,11 @@ export default function Code() {
           { id: "changes", name: "Changes", content: <Changes ledger={false} /> },
           { id: "ledger", name: "Ledger", content: <Changes ledger /> },
           { id: "repos", name: "Repositories", content: <Repositories /> },
+          { id: "checks", name: "Project checks", content: <ProjectChecks /> },
         ]}
       />
       <ChangeDrawer reference={url.get("change")} reason={url.get("reason") ?? ""} onClose={() => url.set({ change: null, reason: null })} />
+      <ProjectCheckDrawer id={url.get("check")} onClose={() => url.set({ check: null })} />
       <RepoDrawer id={url.get("repo")} onClose={() => url.set({ repo: null })} />
     </Page>
   );
@@ -110,7 +113,7 @@ function Overview() {
               <Card title="Repositories">
                 <Loaded query={repos}>
                   {(rows) => rows.length === 0 ? (
-                    <Empty title="No repository yet"><p>Run <code className="font-mono">gatehold install claude-code</code> and, in a repository, <code className="font-mono">gatehold install git</code>.</p></Empty>
+                    <Empty title="No repository yet"><p>Run <code className="font-mono">gatehold install claude-code</code> and, in a repository, <code className="font-mono">gatehold install git</code>.</p><p>To check code that is there already, see <Link href="/code?tab=checks" className="rounded-control text-accent underline underline-offset-4 hover:text-accent-hover">Project checks</Link>.</p></Empty>
                   ) : (
                     <ul className="space-y-1">
                       {rows.slice(0, 8).map((repo) => (

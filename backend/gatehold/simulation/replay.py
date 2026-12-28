@@ -56,6 +56,7 @@ from gatehold.store.packages import Packages
 from gatehold.store.pins import Pins
 from gatehold.store.register import Register
 from gatehold.store.reviews import Reviews
+from gatehold.store.storage import Storage
 from gatehold.store.store import Store
 from gatehold.store.switches import KillSwitches
 from gatehold.store.tokens import ApiTokens, EnrollmentTokens
@@ -145,7 +146,8 @@ class Run:
         SQLModel.metadata.create_all(database)
         live = Live()
         outbox = Outbox()
-        write = Writer(database, live, outbox)
+        storage = Storage(Path())  # in memory: nothing is saved
+        write = Writer(database, live, outbox, storage)
         vault = Vault(Settings())
         inventory, switches = Inventory(write), KillSwitches(database, write)
         caps = UsageCaps(database, write)
@@ -163,7 +165,7 @@ class Run:
             profiles=Profiles(database, write, {}),
             grants=Grants(database, write),
             simulations=Simulations(database, write),
-            reports=Reports(database, write),
+            reports=Reports(database, write, options, Path()),
             options=options,
             register=Register(database, write),
             switches=switches,
@@ -186,6 +188,7 @@ class Run:
             outbox=outbox,
             exporters=Exporters(database, write, outbox, vault, local_only=True),
             analyst=AnalystStore(database, write, vault),
+            storage=storage,
             _write=write,
         )
         standard = standard_servers()

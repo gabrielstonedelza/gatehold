@@ -203,6 +203,29 @@ elsewhere, or by hand:
 gatehold review --pr --base origin/main
 ```
 
+## Check a whole project
+
+The hooks check changes. For code that is there already, such as a project from somebody else, give its folder to:
+
+```bash
+gatehold scan ~/path/to/project
+```
+
+It lists what it found in two groups: what looks dangerous, such as a way around the login, secrets that are sent away or hidden
+code, and what is worth a look. The result is also in the console, under **Code**, **Project checks**.
+
+- **Nothing in the project is run,** not even its git settings. So do this before you install or start something from
+  a stranger.
+- **The code stays on your computer.** The rules run there, and your Gatehold gets the names of files, the lines and what was
+  found. `--local` keeps that back too.
+- **It is not proof.** The same rules as for changes, with the same [limits](#how-good-it-is). Tests, examples and
+  documentation are read less strictly, because they talk about attacks. A security tool contains what it looks for, so it is
+  flagged too.
+- **What is left out is named:** installed packages such as `node_modules`, caches, files that are not text, and files of more
+  than 2 MB. `--all` adds the packages. Packages are not looked up by name, as they are when an agent adds one.
+- It raises no alarm and no detection, and stops nothing. The command ends with an error if something looks dangerous, so
+  that a script can stop there.
+
 ## Languages
 
 | Language | What the rules know |

@@ -695,6 +695,68 @@ def review(
 
 
 @app.command()
+def scan(
+    folder: Annotated[Path, typer.Argument(help="The project. This folder, if left out.")] = Path(),
+    everything: Annotated[
+        bool, typer.Option("--all", help="Also installed packages, such as node_modules.")
+    ] = False,
+    local: Annotated[
+        bool, typer.Option("--local", help="Only show the result here, and not in the console.")
+    ] = False,
+) -> None:
+    """Check all code in a folder for malicious code. Fails if something looks dangerous.
+
+    Nothing in the folder is run. The result is also in the console, under Code, Project checks,
+    without the code.
+    """
+    from gatehold.codeguard import project
+
+    watched = sys.stderr.isatty()
+
+    def progress(files: int) -> None:
+        if watched and files % 25 == 0:
+            typer.echo(f"\rChecked {files:,} files", err=True, nl=False)
+
+    try:
+        result = project.scan(str(folder.expanduser()), everything=everything, progress=progress)
+    except project.ProjectError as error:
+        raise _fail(f"Gatehold could not check this: {error}.") from None
+    finally:
+        if watched:
+            typer.echo("\r\033[K", err=True, nl=False)
+    typer.echo(project.report(result))
+    if not local:
+        typer.echo("\n" + _show_scan(project.body(result)))
+    if result.serious:
+        raise typer.Exit(1)
+
+
+def _show_scan(body: dict[str, Any]) -> str:
+    """Puts it in the console. The result was shown already, so this only says what happened."""
+    import httpx2
+
+    settings = _load_settings()
+    url = settings.local_url
+    try:
+        with httpx2.Client(verify=settings.ssl_context(), trust_env=False, timeout=30) as client:
+            answer = client.post(
+                f"{url}/api/code/checks",
+                json=body,
+                headers={"Authorization": f"Bearer {settings.load_ingest_token()}"},
+            )
+    except (httpx2.HTTPError, OSError):
+        return f"Not in the console: Gatehold cannot be reached at {url}. Start it, then run again."
+    if answer.status_code in (404, 405):
+        return f"Not in the console: the Gatehold at {url} is too old for this. Upgrade it."
+    if answer.status_code in (401, 403):
+        return f"Not in the console: the Gatehold at {url} refused the ingest token."
+    if answer.status_code != 200:
+        return f"Not in the console: Gatehold answered {answer.status_code}."
+    console = str(answer.json()["address"])
+    return f"See it in the console: {console}"
+
+
+@app.command()
 def override(
     reference: Annotated[str, typer.Argument(help="Such as CG-7KQ2M9XA.")],
     reason: Annotated[str, typer.Option(help="Why this is right. Kept in the audit log.")] = "",

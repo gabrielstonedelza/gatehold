@@ -167,6 +167,10 @@ export type Repo = {
 export type Suppression = { rule: string; path: string; reason: string; expires_at: string };
 export type RepoConfig = { allow_domains: string[]; allow_packages: string[]; suppressions: Suppression[]; updated_at: string | null; updated_by: string | null };
 export type CodeOverview = { since: string; changes: number; blocked: number; waiting: number; overridden: number; classes: Record<string, number> };
+/** One run of ``gatehold scan`` over a whole project. */
+export type ProjectCheck = { id: string; ts: string; repo_id: string; files: number; binary: number; unread_count: number; serious: number; other: number };
+export type ProjectFinding = { path: string; line: number | null; rule_id: string; title: string; why: string; advice: string; severity: Severity; serious: boolean };
+export type ProjectCheckDetail = ProjectCheck & { folders: string[]; unread: string[]; findings: ProjectFinding[] };
 export type PackageSettings = { package_checks: boolean; private_packages: string[] };
 export type ApprovalRequest = {
   id: string;
@@ -347,6 +351,12 @@ export type Call = McpEvent & {
   arrived?: boolean;
 };
 export type EventDetail = { event: FullEvent; answer: FullEvent | null; detections: Detection[] };
+
+/** Whether what happens can be saved: `low` if there is soon no room left. */
+export type Health = { status: "ok" | "error"; version: string; components: { storage?: "ok" | "low" | "error" } };
+
+/** One running copy of an agent, such as a window of Claude Code. */
+export type AgentWindow = { id: string; agent_id: string; name: string; workspace: string | null; sessions: string[]; last_seen: string; open: boolean };
 
 export type Detection = {
   id: string;
@@ -620,7 +630,9 @@ export type SimulationRun = {
 };
 
 /** Compliance evidence reports (addendum 01, A13). */
-export type ReportType = "nist_ai_rmf" | "iso_42001" | "owasp_llm" | "atlas_coverage" | "agent_register";
+export type ReportType = "nist_ai_rmf" | "iso_42001" | "owasp_llm" | "atlas_coverage" | "agent_register" | "activity";
+/** When Gatehold files a report on what agents did by itself. */
+export type DailyReport = { enabled: boolean; time: string; time_zone: string; next_at: string | null };
 export type ComplianceReport = {
   id: string;
   type: ReportType;
@@ -628,6 +640,8 @@ export type ComplianceReport = {
   period: string;
   generated_at: string;
   generated_by: string;
+  /** A daily report that you have not opened yet, nor a newer one. */
+  unread: boolean;
   markdown?: string;
 };
 

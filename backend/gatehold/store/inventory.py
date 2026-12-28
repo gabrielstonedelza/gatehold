@@ -118,6 +118,9 @@ class Inventory:
         session.agent_id = info.agent_id  # known only once the client gives its name
         session.started_at = min(session.started_at, first)
         session.ended_at = info.ended_at or session.ended_at
+        session.client = info.client or session.client
+        session.workspace = info.workspace or session.workspace
+        session.last_seen = max(session.last_seen or last, last)
         db.add(session)
 
     def see_agent(

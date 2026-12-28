@@ -161,12 +161,21 @@ for s in L["scenes"][1:]:
     if s["id"] != "reveal":
         place(music[:, 0], s["t"] - 0.35, whoosh, 0.09)
         place(music[:, 1], s["t"] - 0.3, whoosh, 0.09)
-if "alert" in S:
-    m = np.arange(int(1.2 * R)) / R
-    chime = sum(np.sin(2 * np.pi * note(p) * m) * np.exp(-m * d) for p, d in ((88, 5), (95, 6), (100, 8))) / 3
-    for off in (0, 0.14):
-        place(music[:, 0], S["alert"]["t"] + 1.45 + off, chime, 0.22)
-        place(music[:, 1], S["alert"]["t"] + 1.45 + off, chime, 0.22)
+# The console's own alarm, with the tones of web/lib/siren.ts. Loud before the voice, then behind it.
+siren = np.zeros(n)
+for s in L["scenes"]:
+    if "siren" not in s:
+        continue
+    at = s["siren"]
+    while at < s["end"] - 0.2:
+        for off in (0, 0.55, 1.1):
+            u = np.arange(int(0.5 * R)) / R
+            ph = 2 * np.pi * np.cumsum(620 + 620 * u / 0.5) / R
+            fade = np.minimum(1, np.minimum(u / 0.012, (0.5 - u) / 0.03))
+            sweep = fade * (0.75 * np.sin(ph) + 0.25 * np.sin(3 * ph))
+            if at + off < s["end"] - 0.3:
+                place(siren, at + off, sweep, 0.34 if at + off + 0.4 < s["voice"] else 0.07)
+        at += 2.4
 m = np.arange(int(4 * R)) / R
 final = np.sin(2 * np.pi * (80 * np.exp(-m * 3) + 36) * m) * np.exp(-m * 1.2) + lowpass(rng.standard_normal(len(m)), 0.95) * np.exp(-m * 1.5) * 0.8
 for ch in (0, 1):
@@ -178,7 +187,7 @@ loud = np.interp(t, np.arange(len(loud)) * 240 / R, loud)
 music *= (1 - 0.55 * np.clip(loud * 10, 0, 1))[:, None]
 music *= 0.55 / max(1e-9, np.abs(music).max())
 
-mix = voice[:, None] * 0.95 + music
+mix = voice[:, None] * 0.95 + music + siren[:, None]
 mix *= np.minimum(1, np.minimum(t / 0.5, (TOTAL - t) / 1.2))[:, None]
 mix = np.tanh(mix * 1.1) / np.tanh(1.1)
 assert np.abs(mix).max() <= 1

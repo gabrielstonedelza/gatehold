@@ -1,5 +1,7 @@
 """Logging in, and managing who can."""
 
+import contextlib
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Annotated, Any, NoReturn
 
@@ -24,6 +26,7 @@ from gatehold.api.auth import (
 )
 from gatehold.api.passkeys import Passkeys, RejectedError
 from gatehold.config import Settings
+from gatehold.look import Look
 from gatehold.store.accounts import (
     Accounts,
     ConflictError,
@@ -33,12 +36,14 @@ from gatehold.store.accounts import (
 )
 from gatehold.store.inventory import NotFoundError
 from gatehold.store.models import LoginSession, Role, User, now
+from gatehold.store.store import Store
 from gatehold.store.vault import NoKeyError, WrongKeyError
 
 log = structlog.get_logger(__name__)
 
 auth = APIRouter(prefix="/auth")
 users = APIRouter(prefix="/users")
+look = APIRouter(prefix="/look")
 
 RECENT = timedelta(minutes=15)
 
@@ -106,6 +111,8 @@ class Setup(BaseModel):
     """From the setup link in the server's log."""
     email: Email
     password: NewPassword
+    time_zone: Annotated[str, Field(max_length=64)] | None = None
+    """Of the browser, for the time of the daily report."""
 
 
 class SetupLink(BaseModel):
@@ -314,6 +321,11 @@ def set_up(setup: Setup, accounts: Stored, request: Request, response: Response)
     except ThrottledError:
         _throttled()
     tokens.used()
+    if setup.time_zone:
+        store: Store = request.app.state.store
+        with contextlib.suppress(ValueError):  # an unknown one: it can be chosen later
+            plan = replace(store.options.daily_report, time_zone=setup.time_zone)
+            store.options.set_daily_report(plan, actor=user.email)
     return _enter(request, response, accounts, user, "setup")
 
 
@@ -654,3 +666,44 @@ def invite_again(user_id: str, principal: Admin, accounts: Stored) -> Invited:
     except ConflictError as error:
         _conflict(error)
     return Invited(user=UserView.model_validate(user), invite_code=code)
+
+
+class LookView(BaseModel):
+    mine: Look | None
+    """What this person chose. Missing if they chose nothing."""
+    default: Look
+
+
+def _look(request: Request, principal: Principal) -> LookView:
+    store: Store = request.app.state.store
+    user = store.accounts.get(principal.user.id) if principal.user else None
+    return LookView(mine=Look.loads(user.look) if user else None, default=store.options.look)
+
+
+@look.get("")
+def get_look(principal: Viewer, request: Request) -> LookView:
+    """How the console looks for whoever asks."""
+    return _look(request, principal)
+
+
+@look.put("")
+def set_look(wanted: Look, principal: Person, accounts: Stored, request: Request) -> LookView:
+    assert principal.user  # noqa: S101
+    accounts.set_look(principal.user.id, wanted)
+    return _look(request, principal)
+
+
+@look.delete("")
+def forget_look(principal: Person, accounts: Stored, request: Request) -> LookView:
+    """Back to the look that everyone gets."""
+    assert principal.user  # noqa: S101
+    accounts.set_look(principal.user.id, None)
+    return _look(request, principal)
+
+
+@look.put("/default")
+def set_default_look(wanted: Look, principal: Admin, request: Request) -> LookView:
+    """For everyone who chose nothing else."""
+    store: Store = request.app.state.store
+    store.options.set_look(wanted, actor=principal.actor)
+    return _look(request, principal)
