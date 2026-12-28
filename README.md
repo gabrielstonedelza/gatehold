@@ -6,9 +6,10 @@ Gatehold is a self-hosted security monitor for AI agent tool activity (MCP serve
 calls). [GATEHOLD_SPEC.md](GATEHOLD_SPEC.md) is the full specification and build plan, and
 [GATEHOLD_SPEC_ADDENDUM_01.md](GATEHOLD_SPEC_ADDENDUM_01.md) adds the control layer.
 
-**Status:** 0.3.0, [what changed](docs/changelog.md). Gatehold relays and records MCP traffic, keeps an
+**Status:** 0.4.0, [what changed](docs/changelog.md). Gatehold relays and records MCP traffic, keeps an
 inventory of agents, servers and tools, and reports threats. It limits each agent to what it needs, holds
-risky calls for a person, blocks what your policies forbid, and can stop an agent at once. People work on
+risky calls for a person, blocks what your policies forbid, and can stop an agent at once. [Code Guard](docs/code-guard.md)
+checks the code that agents write. People work on
 cases in its console, and it can send what it finds to a SIEM. It blocks nothing, and sends nothing to
 another computer, until you tell it to.
 
@@ -19,10 +20,10 @@ another computer, until you tell it to.
 ## Run
 
 ```bash
-curl -fsSL https://github.com/OWNER/gatehold/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/gabrielstonedelza/gatehold/releases/latest/download/install.sh | sh
 ```
 
-With `OWNER` the owner of this repository. It needs Docker, keeps everything in `~/gatehold`, starts
+It needs Docker, keeps everything in `~/gatehold`, starts
 Gatehold, installs the `gatehold` command for your agents, and opens the setup page, where you create the
 first administrator and add a passkey or an authenticator app. Run it again to update.
 [Get started](docs/start.md) goes on from there, and also shows how to run from the source:

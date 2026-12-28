@@ -180,13 +180,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: OWNER/gatehold@v0.4.0
+      - uses: gabrielstonedelza/gatehold@v0.4.0
         with:
           server: ${{ vars.GATEHOLD_URL }}
           token: ${{ secrets.GATEHOLD_TOKEN }}
 ```
 
-Replace `OWNER` with the owner of the Gatehold repository on GitHub. The check fails if a change in the pull request
+The check fails if a change in the pull request
 is blocked, and GitHub shows each finding beside its line, with a summary on the page of the check. Make it a
 required check under the branch protection of the repository.
 

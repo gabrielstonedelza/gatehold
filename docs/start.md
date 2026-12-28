@@ -11,10 +11,10 @@ One command. It needs [Docker](https://docs.docker.com/get-started/get-docker/),
 [uv](https://docs.astral.sh/uv/getting-started/installation/) or pipx for the `gatehold` command:
 
 ```bash
-curl -fsSL https://github.com/OWNER/gatehold/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/gabrielstonedelza/gatehold/releases/latest/download/install.sh | sh
 ```
 
-Replace `OWNER` with the owner of the repository on GitHub. The installer:
+The installer:
 
 - keeps everything in `~/gatehold`: the compose file, a folder for policies, and `.env` with secrets it makes.
   Keep a copy of `.env`: without its encryption key, stored credentials and second factors can't be read;

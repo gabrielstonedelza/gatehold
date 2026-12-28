@@ -2,7 +2,7 @@
 
 Gatehold sits between AI agents and their tools, sees what passes, and can stop it. That makes it
 useful to an attacker as well. This page says what it protects, against whom, how, and where that ends.
-Checked against the code of version 0.3.0.
+Checked against the code of version 0.4.0.
 
 ## What is worth protecting
 

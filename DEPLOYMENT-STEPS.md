@@ -38,8 +38,8 @@ Say: **"Prepare version 0.4.0."** That covers:
 
 ## 4. Push, and merge into main (Claude, after your yes)
 
-Say: **"Push and open the pull request."** The branch `code-guard` also has everything of pull request 14, so one merge
-brings in both.
+Say: **"Push and open the pull request."** The branch is `release-0.4.0`. It also has everything of pull request 14, which
+is closed without merging, because its commits hold old videos. Do not push `code-guard` or `code-guard-backup`: they do too.
 
 Wait until all checks are green, then say: **"Merge it."** Leave the pull requests of Dependabot for later.
 

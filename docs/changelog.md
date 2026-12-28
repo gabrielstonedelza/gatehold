@@ -2,7 +2,7 @@
 
 What changed in each version, and what to do about it. To upgrade, follow [Upgrade](upgrade.md).
 
-## 0.4.0 (in development)
+## 0.4.0 (28 December 2026)
 
 **Code Guard: the code that agents write.** It does nothing until you run `gatehold install claude-code` or
 `gatehold install git`. See [Code Guard](code-guard.md).
@@ -72,8 +72,10 @@ What changed in each version, and what to do about it. To upgrade, follow [Upgra
 - **Live activity loads faster**, and no longer gets slower with every agent: calls and their answers are read together.
 
 Migration `0012` adds six tables, and links to them from approvals and detections. Migration `0013` adds two more, for packages and overrides.
+`0014` adds one for the AI reviewer, and `0017` one for project checks. `0015`, `0016` and `0018` add columns: the window of an agent,
+which reports a person has read, and how they want the console to look.
 
-## 0.3.0 (not yet released)
+## 0.3.0 (not released on its own; part of 0.4.0)
 
 **Governance and testing your rules.** Nothing here is used until someone uses it.
 
@@ -92,7 +94,7 @@ Migration `0012` adds six tables, and links to them from approvals and detection
 
 Migration `0011` adds three tables.
 
-## 0.2.0 (not released on its own; part of 0.3.0)
+## 0.2.0 (not released on its own; part of 0.4.0)
 
 **Control: what each agent may do.** After an upgrade, everything here is off or only watches.
 

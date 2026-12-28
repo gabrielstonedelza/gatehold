@@ -39,7 +39,7 @@ network. Each step links to the page that explains it.
 - Send detections where someone sees them at night. See [Send to other systems](integrations.md).
 - Check each release's signature before you update. See [Check a release](releases.md).
 
-## What was checked for 0.3.0
+## What was checked for 0.4.0
 
 On a fresh install with `docker compose`:
 
