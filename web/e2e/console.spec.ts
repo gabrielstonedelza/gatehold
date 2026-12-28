@@ -1233,6 +1233,13 @@ test("code: a whole project is checked from the command line, and the result is 
   await page.goto(done.stdout.match(/console: \S+(\/code\S+)/)![1]!);
   await expect(drawer()).toContainText("Looks dangerous");
   await page.keyboard.press("Escape");
+  // The overview of the Code page says it too, and leads there.
+  await page.goto("/code");
+  await expect(page.getByRole("heading", { name: "Project checks" })).toBeVisible();
+  await accessible(page, "code-overview-checks");
+  await page.getByRole("link", { name: /from-a-stranger.*1 dangerous/ }).click();
+  await expect(drawer()).toContainText("Login with a credential in the code");
+  await page.keyboard.press("Escape");
 });
 
 test("code: a change is blocked, another approved, and the blocked one overridden after confirming it is you", async () => {

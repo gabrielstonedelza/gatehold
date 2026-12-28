@@ -10,7 +10,7 @@ import { RepoDrawer } from "@/components/code-repo";
 import { type Columns, columnsOf, DataTable, RowButton } from "@/components/data-table";
 import { Age, Card, Empty, Loaded, Page } from "@/components/layout";
 import { CountUp } from "@/components/motion";
-import { ProjectCheckDrawer, ProjectChecks } from "@/components/project-check";
+import { LatestChecks, ProjectCheckDrawer, ProjectChecks } from "@/components/project-check";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
 import { Tabs } from "@/components/ui/tabs";
@@ -90,9 +90,10 @@ function Overview() {
               <Number name="Changes" value={data.changes} about="Last 24 hours, by agents and commits" href="/code?tab=changes" />
               <Number name="Overridden" value={data.overridden} about="Last 24 hours, allowed by a person" href="/code?tab=changes&decision=overridden" />
             </div>
+            <LatestChecks />
             <div className="stagger grid grid-cols-1 gap-4 lg:grid-cols-3">
-              <Card title="Findings by class, last 7 days">
-                {classes.length === 0 ? <Empty title="Nothing was found" /> : (
+              <Card title="Findings in changes, last 7 days">
+                {classes.length === 0 ? <Empty title="Nothing was found in changes" /> : (
                   <ul className="space-y-1">
                     {classes.map(([code, number]) => (
                       <li key={code}>
@@ -121,7 +122,7 @@ function Overview() {
                           <Link href={`/code?tab=repos&repo=${repo.id}`} className={ROW}>
                             <span className="min-w-0 flex-1">
                               <span className="block truncate font-medium text-primary">{visible(repo.name)}</span>
-                              <span className="block truncate text-xs text-muted">{visible(repo.host)}, last change {age(repo.last_seen)}</span>
+                              <span className="block truncate text-xs text-muted">{visible(repo.host)}, last seen {age(repo.last_seen)}</span>
                             </span>
                             <CodeModeChip mode={repo.mode} />
                           </Link>
@@ -343,7 +344,7 @@ function Repositories() {
           );
         },
       }),
-      column.accessor("last_seen", { header: "Last change", cell: ({ row }) => <Age ts={row.original.last_seen} /> }),
+      column.accessor("last_seen", { header: "Last seen", cell: ({ row }) => <Age ts={row.original.last_seen} /> }),
     ]);
   }, []);
   return (

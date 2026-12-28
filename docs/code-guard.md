@@ -212,7 +212,8 @@ gatehold scan ~/path/to/project
 ```
 
 It lists what it found in two groups: what looks dangerous, such as a way around the login, secrets that are sent away or hidden
-code, and what is worth a look. The result is also in the console, under **Code**, **Project checks**.
+code, and what is worth a look. The result is also in the console, under **Code**: the last one of each project on
+**Overview**, and all of them under **Project checks**.
 
 - **Nothing in the project is run,** not even its git settings. So do this before you install or start something from
   a stranger.

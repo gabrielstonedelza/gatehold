@@ -5,7 +5,7 @@ import { useMemo } from "react";
 
 import { SeverityChip } from "@/components/chips";
 import { type Columns, columnsOf, DataTable, RowButton } from "@/components/data-table";
-import { Age, Empty, Fact, Facts, Loaded, Section, Snippet } from "@/components/layout";
+import { Age, Card, Empty, Fact, Facts, Loaded, Section, Snippet } from "@/components/layout";
 import { Drawer } from "@/components/ui/overlay";
 import { useApi } from "@/lib/api";
 import { fullTime, plural, visible } from "@/lib/format";
@@ -13,6 +13,9 @@ import type { ProjectCheck, ProjectCheckDetail, ProjectFinding, Repo } from "@/l
 import { useUrl } from "@/lib/url";
 
 const LINK = "rounded-control text-accent underline underline-offset-4 hover:text-accent-hover";
+
+/** How many projects the overview lists. */
+const MOST = 5;
 
 function Result({ check }: { check: ProjectCheck }) {
   if (check.serious > 0) return <span className="font-medium text-severity-high">{check.serious} dangerous{check.other > 0 && `, ${check.other} worth a look`}</span>;
@@ -56,6 +59,35 @@ export function ProjectChecks() {
         )}
       </Loaded>
     </div>
+  );
+}
+
+/** The last result of each project, for the overview. Nothing until a project was checked. */
+export function LatestChecks() {
+  const checks = useApi<ProjectCheck[]>("code/checks", { list: true, refresh: 10_000 }).data ?? [];
+  const repos = useApi<Repo[]>("code/repos", { refresh: 10_000 }).data;
+  const latest = checks.filter((one, index) => checks.findIndex((other) => other.repo_id === one.repo_id) === index);
+  if (latest.length === 0) return null;
+  return (
+    <Card title="Project checks, last result of each">
+      <ul className="space-y-1">
+        {latest.slice(0, MOST).map((check) => {
+          const repo = repos?.find((one) => one.id === check.repo_id);
+          return (
+            <li key={check.id}>
+              <Link href={`/code?tab=checks&check=${check.id}`} className="-mx-2 flex min-h-10 items-center gap-3 rounded-control px-2 py-1.5 transition-colors hover:bg-hover">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium text-primary">{visible(repo?.name ?? "Project")}</span>
+                  <span className="block truncate text-xs text-muted">{repo && `${visible(repo.host)}, `}{plural(check.files, "file")}, <Age ts={check.ts} /></span>
+                </span>
+                <span className="shrink-0 text-table"><Result check={check} /></span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+      {latest.length > MOST && <Link href="/code?tab=checks" className={`mt-2 inline-block ${LINK}`}>All project checks</Link>}
+    </Card>
   );
 }
 

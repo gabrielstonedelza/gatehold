@@ -114,10 +114,10 @@ at once. [What each rule means](detections.md).
 
 ## Code
 
-What agents change in code, from [Code Guard](code-guard.md). It has four tabs:
+What agents change in code, from [Code Guard](code-guard.md). It has five tabs:
 
-- **Overview**: changes that were blocked, wait for a person or were overridden in the last 24 hours, findings by class
-  over 7 days, the repositories with their mode, and which [scanners](code-guard.md#scanners) and whether the
+- **Overview**: changes that were blocked, wait for a person or were overridden in the last 24 hours, the last
+  result of each project check, findings in changes by class over 7 days, the repositories with their mode, and which [scanners](code-guard.md#scanners) and whether the
   [AI reviewer](code-guard.md#ai-reviewer) are working.
 - **Changes**: each change with its repository, agent, file, sensitive parts, decision and worst finding. Filter by
   decision, sensitive part, repository or agent.
@@ -125,6 +125,8 @@ What agents change in code, from [Code Guard](code-guard.md). It has four tabs:
   planted instructions. **Export JSON Lines** writes it out without code, as `gatehold export code` does.
 - **Repositories**: how strict each is, exceptions, and when its hooks last sent something. Changes need an
   administrator, who confirms that it is them.
+- **Project checks**: whole projects that somebody checked with
+  [`gatehold scan`](code-guard.md#check-a-whole-project), and what was found in each.
 
 A change opens with its diff, in which the lines that findings are about are marked in the colour of their severity,
 next to what the agent was asked to do. A change that waits can be approved or denied there, one that was blocked
