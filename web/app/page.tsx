@@ -8,6 +8,7 @@ import { Enter } from "@/components/landing/enter";
 import { HeroFloor } from "@/components/landing/hero";
 import { Install } from "@/components/landing/install";
 import { Numbers } from "@/components/landing/numbers";
+import { Passing } from "@/components/landing/passing";
 import { Radar } from "@/components/landing/radar";
 import { Showcase } from "@/components/landing/showcase";
 import { PauseButton, StageProvider } from "@/components/landing/stage";
@@ -113,7 +114,8 @@ export default function Landing() {
         </section>
       </main>
 
-      <footer className="border-t border-subtle py-8 text-sm">
+      <footer className="border-t border-subtle pb-8 text-sm">
+        <Passing />
         <div className={`${WIDE} flex flex-wrap items-center gap-x-6 gap-y-3`}>
           <span className="mr-auto">Gatehold, made by <a href="https://connectdevs.dev" rel="noopener" className="rounded-control text-accent underline underline-offset-4 hover:text-accent-hover">ConnectDevs</a>, licensed under AGPL-3.0</span>
           <Link href="/docs" className={LINK}>Guides</Link>

@@ -710,6 +710,82 @@ html {
   }
 }
 
+/* Above the footer: calls that cross the whole width, through the gate in its middle or up to it. */
+@keyframes passing {
+  from {
+    transform: translateX(0);
+    opacity: 0;
+  }
+  5%,
+  52% {
+    opacity: 1;
+  }
+  57%,
+  to {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+}
+@keyframes passing-blocked {
+  from {
+    transform: translateX(0);
+    opacity: 0;
+  }
+  5% {
+    opacity: 1;
+  }
+  22% {
+    transform: translateX(calc(50% - 108px));
+  }
+  23.5% {
+    transform: translateX(calc(50% - 124px));
+  }
+  25%,
+  36% {
+    transform: translateX(calc(50% - 118px));
+    opacity: 1;
+  }
+  42%,
+  to {
+    transform: translate(calc(50% - 118px), 56px);
+    opacity: 0;
+  }
+}
+@keyframes verdict {
+  from,
+  28% {
+    opacity: 0;
+  }
+  30%,
+  to {
+    opacity: 1;
+  }
+}
+@keyframes verdict-blocked {
+  from,
+  22% {
+    opacity: 0;
+  }
+  23%,
+  to {
+    opacity: 1;
+  }
+}
+.passing {
+  opacity: 0;
+  animation: passing 14s linear infinite;
+}
+.passing-blocked {
+  animation-name: passing-blocked;
+}
+.passing-verdict {
+  opacity: 0;
+  animation: verdict 14s linear infinite;
+}
+.passing-blocked .passing-verdict {
+  animation-name: verdict-blocked;
+}
+
 /* A call on its way along a line, which stands upright on narrow screens. */
 @keyframes travel-down {
   from {
