@@ -117,9 +117,19 @@ cd ~/gatehold && docker compose stop && docker compose cp gatehold:/data ./gateh
 
 Copy `~/gatehold/.env` to a safe place as well. It has the key to everything that is stored encrypted.
 
-## 10. Tell people (you)
+## 10. Put the website online, and tell people (you)
 
-1. Replace every `[ADD YOUR LINK HERE]` in `marketing/copy/` with https://github.com/gabrielstonedelza/gatehold
+The landing page and the guides, for people who do not have Gatehold yet. GitHub hosts it for free, for public
+repositories only, so this comes after step 5.
+
+1. Open https://github.com/gabrielstonedelza/gatehold/settings/pages and choose **GitHub Actions** as the **Source**.
+2. Open https://github.com/gabrielstonedelza/gatehold/actions/workflows/pages.yml and choose **Run workflow**. After
+   that, it updates by itself with every change on `main`.
+3. Open https://gabrielstonedelza.github.io/gatehold/ and copy the install command from it once, to see that it works.
+
+Then the posts:
+
+1. Replace every `[ADD YOUR LINK HERE]` in `marketing/copy/` with https://gabrielstonedelza.github.io/gatehold/
 2. YouTube first: `marketing/video/gatehold-youtube-1080p.mp4`, with its `.srt`, the thumbnail, and the text in
    `marketing/copy/youtube.md`.
 3. Then LinkedIn, and the short video for the rest. `marketing/README.md` says which file goes where.

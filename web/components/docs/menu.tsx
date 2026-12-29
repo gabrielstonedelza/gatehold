@@ -11,7 +11,8 @@ import { cn } from "@/lib/cn";
 type Entry = { name: string; href: string; headings: { id: string; text: string }[] };
 
 export function DocsMenu({ groups }: { groups: { name: string; pages: Entry[] }[] }) {
-  const path = usePathname();
+  // Of the website, addresses end with a slash.
+  const path = usePathname().replace(/(.)\/$/, "$1");
   const [words, setWords] = useState("");
   const wanted = words.trim().toLowerCase();
   const has = (text: string) => text.toLowerCase().includes(wanted);

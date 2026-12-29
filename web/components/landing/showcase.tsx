@@ -4,6 +4,7 @@ import { Activity, Boxes, FolderKanban, type LucideIcon, ScrollText, ShieldAlert
 import Image from "next/image";
 
 import { cn } from "@/lib/cn";
+import { BASE } from "@/lib/site";
 
 import { useSequence } from "./stage";
 
@@ -43,7 +44,7 @@ export function Showcase() {
           {VIEWS.map(([, label, file], at) => (
             <Image
               key={label}
-              src={`/docs-images/${file}.png`}
+              src={`${BASE}/docs-images/${file}.png`}
               alt={at === index ? `The page ${label} of the console` : ""}
               aria-hidden={at !== index}
               width={1440}

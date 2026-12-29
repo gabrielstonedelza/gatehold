@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 
 import { Boundary } from "@/components/boundary";
 import { Enter } from "@/components/landing/enter";
+import { Get } from "@/components/landing/get";
 import { HeroFloor } from "@/components/landing/hero";
 import { Install } from "@/components/landing/install";
 import { Numbers } from "@/components/landing/numbers";
@@ -16,6 +17,7 @@ import { Story } from "@/components/landing/story";
 import { Logo } from "@/components/logo";
 import { ShadeButton } from "@/components/shade-button";
 import { Button } from "@/components/ui/button";
+import { REPOSITORY, SITE } from "@/lib/site";
 
 export const metadata: Metadata = { title: { absolute: "Gatehold: see what your AI agents do" } };
 
@@ -103,13 +105,13 @@ export default function Landing() {
           <p className="reveal mt-10 text-center"><Link href="/docs/privacy" className="rounded-control text-accent underline underline-offset-4 hover:text-accent-hover">What is kept, and what Gatehold cannot promise</Link></p>
         </Part>
 
-        <section className="relative isolate py-32 max-sm:py-20">
+        <section id="get" className="relative isolate scroll-mt-16 py-32 max-sm:py-20">
           <div aria-hidden className="drift pointer-events-none absolute -bottom-96 left-1/2 -z-10 -ml-[450px] size-[900px] rounded-full bg-[radial-gradient(closest-side,color-mix(in_srgb,var(--accent)_22%,transparent),transparent)]" />
           <div className={`${WIDE} reveal flex flex-col items-center gap-7 text-center`}>
             <Logo size={96} alive />
             <h2 className="text-[32px] leading-tight font-semibold tracking-tight text-balance text-primary sm:text-[48px]">Know what your agents do today</h2>
             <p className="max-w-xl text-lg">From an empty folder to the first detection, and then a tour of the console.</p>
-            <Enter className="group h-12 px-6 [--order:14px]" />
+            {SITE ? <Get /> : <Enter className="group h-12 px-6 [--order:14px]" />}
           </div>
         </section>
       </main>
@@ -123,6 +125,7 @@ export default function Landing() {
           <Link href="/docs/privacy" className={LINK}>Privacy</Link>
           <Link href="/docs/threat-model" className={LINK}>Threat model</Link>
           <Link href="/docs/policies" className={LINK}>Policies</Link>
+          {SITE && <a href={REPOSITORY} className={LINK}>GitHub</a>}
         </div>
       </footer>
     </StageProvider>
