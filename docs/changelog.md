@@ -2,7 +2,7 @@
 
 What changed in each version, and what to do about it. To upgrade, follow [Upgrade](upgrade.md).
 
-## 0.4.0 (28 December 2026)
+## 0.4.0 (29 December 2026)
 
 **Code Guard: the code that agents write.** It does nothing until you run `gatehold install claude-code` or
 `gatehold install git`. See [Code Guard](code-guard.md).
