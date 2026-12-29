@@ -10,6 +10,8 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 
+import { drawnByProcessor } from "./graphics";
+
 export type Outcome = "allow" | "alert" | "block";
 export type Passing = { from: number; to: number; outcome: Outcome };
 export type Colours = Record<"accent" | "lit" | "surface" | "line" | "shell" | "metal" | "dark" | "glass" | "sun" | Outcome, string>;
@@ -65,13 +67,9 @@ type Robot = {
 type Target = { at: THREE.Vector3; lights: THREE.MeshBasicMaterial[]; ring: THREE.MeshBasicMaterial; hit: number; outcome: Outcome };
 type Packet = Passing & { start: number; mesh: THREE.Mesh; trail: THREE.Points; material: THREE.MeshBasicMaterial };
 
-/** Between two pictures where the processor draws them. */
+/** Between two pictures where the processor draws them, which may take it a third of its time at most. */
 const PLAIN_MS = 125;
-
-function drawnByProcessor(gl: WebGLRenderingContext | WebGL2RenderingContext) {
-  const names = gl.getExtension("WEBGL_debug_renderer_info");
-  return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(String(gl.getParameter(names?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)));
-}
+const PLAIN_REST = 3;
 
 export class Floor {
   private readonly renderer: THREE.WebGLRenderer;
@@ -104,6 +102,8 @@ export class Floor {
   private request = 0;
   private time = 0;
   private last = 0;
+  /** How long the last picture took, where the processor draws them. */
+  private took = 0;
   private turn = 0;
   private turnTo = 0;
   private running = false;
@@ -132,10 +132,13 @@ export class Floor {
     const surface = new THREE.Color(colours.surface).multiplyScalar(options.light ? 1 : 1.9);
     this.scene.background = surface;
     this.scene.fog = new THREE.Fog(surface, 34, 62);
-    const generator = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = generator.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = options.light ? 0.42 : 0.32;
-    generator.dispose();
+    if (this.plain) this.scene.add(new THREE.HemisphereLight(0xffffff, colours.metal, options.light ? 1.6 : 1.1));
+    else {
+      const generator = new THREE.PMREMGenerator(this.renderer);
+      this.scene.environment = generator.fromScene(new RoomEnvironment(), 0.04).texture;
+      this.scene.environmentIntensity = options.light ? 0.42 : 0.32;
+      generator.dispose();
+    }
 
     const sun = new THREE.DirectionalLight(colours.sun, options.light ? 1.25 : 1.7);
     sun.position.set(6, 14, 9);
@@ -189,6 +192,11 @@ export class Floor {
     return this.options.light ? THREE.MathUtils.clamp(wanted, 0.75, 1) : wanted;
   }
 
+  /** Reflections take a processor seconds to prepare, each time that a page with the floor opens. */
+  private solid({ roughness, metalness, ...rest }: THREE.MeshStandardMaterialParameters) {
+    return this.plain ? new THREE.MeshLambertMaterial(rest) : new THREE.MeshStandardMaterial({ ...rest, roughness, metalness });
+  }
+
   private light(colour: THREE.Color, strength = 1) {
     return new THREE.MeshBasicMaterial({ color: colour.clone().multiplyScalar(this.strength(strength)), toneMapped: false });
   }
@@ -214,7 +222,7 @@ export class Floor {
   private ground() {
     const floor = new THREE.Mesh(
       new THREE.CircleGeometry(60, 48),
-      new THREE.MeshStandardMaterial({ color: this.options.light ? new THREE.Color(this.options.colours.surface).lerp(this.tint.line, 0.4) : this.tint.line.clone().multiplyScalar(0.6), roughness: this.options.light ? 0.9 : 0.5, metalness: this.options.light ? 0 : 0.3 }),
+      this.solid({ color: this.options.light ? new THREE.Color(this.options.colours.surface).lerp(this.tint.line, 0.4) : this.tint.line.clone().multiplyScalar(0.6), roughness: this.options.light ? 0.9 : 0.5, metalness: this.options.light ? 0 : 0.3 }),
     );
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
@@ -228,7 +236,7 @@ export class Floor {
 
   /** The logo, as a gate to walk through: two posts, a lintel, and the eye that watches. */
   private gate() {
-    const metal = new THREE.MeshStandardMaterial({ color: this.options.colours.metal, roughness: 0.32, metalness: 0.85 });
+    const metal = this.solid({ color: this.options.colours.metal, roughness: 0.32, metalness: 0.85 });
     const bar = (w: number, h: number, d: number, y: number, z: number) => {
       const solid = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, 0.05), metal);
       solid.position.set(0, y, z);
@@ -253,7 +261,7 @@ export class Floor {
     base.position.y = 0.012;
     this.scene.add(base);
 
-    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.32, 32, 24), new THREE.MeshStandardMaterial({ color: this.options.colours.glass, roughness: 0.12, metalness: 0.7 }));
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.32, 32, 24), this.solid({ color: this.options.colours.glass, roughness: 0.12, metalness: 0.7 }));
     const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.13, 24, 16), this.irisLight);
     pupil.position.z = 0.23;
     const lid = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.018, 8, 48), this.irisLight);
@@ -281,9 +289,9 @@ export class Floor {
 
   private robot(n: number): Robot {
     const at = this.spot(n, -1);
-    const shell = new THREE.MeshStandardMaterial({ color: this.options.colours.shell, roughness: 0.34, metalness: 0.25 });
-    const dark = new THREE.MeshStandardMaterial({ color: this.options.colours.dark, roughness: 0.4, metalness: 0.6 });
-    const glass = new THREE.MeshStandardMaterial({ color: this.options.colours.glass, roughness: 0.08, metalness: 0.4 });
+    const shell = this.solid({ color: this.options.colours.shell, roughness: 0.34, metalness: 0.25 });
+    const dark = this.solid({ color: this.options.colours.dark, roughness: 0.4, metalness: 0.6 });
+    const glass = this.solid({ color: this.options.colours.glass, roughness: 0.08, metalness: 0.4 });
     const eye = this.light(this.tint.lit, 2);
     const add = (parent: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material, x = 0, y = 0, z = 0) => {
       const mesh = new THREE.Mesh(geometry, material);
@@ -367,7 +375,7 @@ export class Floor {
 
   private target(kind: "server" | "repo", n: number): Target {
     const at = this.spot(n, 1);
-    const metal = new THREE.MeshStandardMaterial({ color: this.options.colours.metal, roughness: 0.35, metalness: 0.75 });
+    const metal = this.solid({ color: this.options.colours.metal, roughness: 0.35, metalness: 0.75 });
     const group = new THREE.Group();
     group.position.copy(at);
     group.rotation.y = AZIMUTH - 0.4;
@@ -578,8 +586,14 @@ export class Floor {
   }
 
   private draw() {
-    if (this.plain) this.renderer.render(this.scene, this.camera);
-    else this.composer.render();
+    if (this.plain) {
+      const from = performance.now();
+      this.renderer.render(this.scene, this.camera);
+      // Reading from the picture waits until it is there.
+      const gl = this.renderer.getContext();
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+      this.took = performance.now() - from;
+    } else this.composer.render();
     const at = new THREE.Vector3();
     const ends = [
       ...this.robots.map((one) => [one.root.position, 2.75] as const),
@@ -616,9 +630,9 @@ export class Floor {
     this.last = performance.now();
     const loop = (now: number) => {
       this.request = requestAnimationFrame(loop);
-      if (this.plain && now - this.last < PLAIN_MS) return;
+      if (this.plain && now - this.last < Math.max(PLAIN_MS, this.took * PLAIN_REST)) return;
       // After a pause, go on from where it was.
-      this.step(Math.min((now - this.last) / 1000, this.plain ? 0.25 : 0.05));
+      this.step(Math.min((now - this.last) / 1000, this.plain ? 0.5 : 0.05));
       this.last = now;
       this.draw();
     };

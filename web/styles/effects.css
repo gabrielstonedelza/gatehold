@@ -50,6 +50,11 @@ html[data-effects="off"] :is(*, ::before, ::after) {
     animation: aurora 26s ease-in-out infinite alternate;
   }
 }
+/* Without a graphics card, the processor would draw the whole window again for each of their steps. */
+html[data-plain] body::before,
+html[data-plain] :is(.lattice, .drift, .watch) {
+  animation: none;
+}
 @keyframes aurora {
   to {
     transform: translate3d(4vmax, -3vmax, 0) rotate(8deg) scale(1.08);

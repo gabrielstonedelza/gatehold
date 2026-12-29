@@ -6,6 +6,7 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { useToast } from "@/components/ui/toast";
 
 import { call, keyOf, useApi } from "./api";
+import { isPlain } from "./graphics";
 import { BEFORE, BUILT_IN, type Look, lookOf, type LookView } from "./look";
 import { read, useStored } from "./stored";
 
@@ -20,6 +21,8 @@ export function useLook(): [Look, (look: Look) => void] {
 
 /** Puts the look on the page. For all pages, also those without a login. */
 export function useApplyLook() {
+  // Backgrounds then stand still: styles/effects.css.
+  useEffect(() => void document.documentElement.toggleAttribute("data-plain", isPlain()), []);
   const [kept] = useStored("look", "");
   useEffect(() => {
     // Read here, as the first drawing by React does not know yet what is kept.
