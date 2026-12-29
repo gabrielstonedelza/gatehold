@@ -29,6 +29,11 @@ export function Passing() {
         </div>
       ))}
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"><Logo size={104} alive /></div>
+      <svg viewBox="-80 -60 160 120" fill="none" className="passing-shield absolute top-1/2 left-1/2 -mt-[60px] -ml-[80px] h-[120px] w-40" style={{ animationDelay: `${(CALLS.findIndex((one) => one.blocked) * ROUND_S) / CALLS.length}s` }}>
+        <path d="M0 -40C11 -31 22 -27 34 -26V0C34 20 20 34 0 43C-20 34 -34 20 -34 0V-26C-22 -27 -11 -31 0 -40Z" fill="var(--bg-base)" fillOpacity="0.88" stroke="currentColor" strokeWidth="3" strokeLinejoin="round" />
+        <path d="M-12 -10L12 14M12 -10L-12 14" stroke="currentColor" strokeWidth="5" strokeLinecap="round" className="passing-refuses" style={{ animationDelay: "inherit" }} />
+        <path d="M-50 -34Q-64 0 -50 34" stroke="currentColor" strokeWidth="3" strokeLinecap="round" className="passing-refuses" style={{ animationDelay: "inherit" }} />
+      </svg>
     </div>
   );
 }

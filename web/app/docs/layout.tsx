@@ -6,6 +6,7 @@ import { Logo } from "@/components/logo";
 import { ShadeButton } from "@/components/shade-button";
 import { Button } from "@/components/ui/button";
 import { GROUPS, hrefOf } from "@/lib/docs";
+import { SITE } from "@/lib/site";
 
 export default function DocsLayout({ children }: { children: ReactNode }) {
   const groups = GROUPS.map(({ name, pages }) => ({ name, pages: pages.map((page) => ({ name: page.name, href: hrefOf(page), headings: page.headings })) }));
@@ -16,7 +17,7 @@ export default function DocsLayout({ children }: { children: ReactNode }) {
           <Link href="/" className="flex items-center gap-3 rounded-control text-primary"><Logo alive /> <span className="wordmark">Gatehold</span></Link>
           <span className="text-muted max-sm:hidden">Documentation</span>
           <span className="ml-auto"><ShadeButton /></span>
-          <Button asChild size="sm"><Link href="/overview">Open the console</Link></Button>
+          <Button asChild size="sm"><Link href={SITE ? "/#get" : "/overview"}>{SITE ? "Get Gatehold" : "Open the console"}</Link></Button>
         </div>
       </header>
       <div className="mx-auto flex max-w-[1440px]">

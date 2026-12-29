@@ -735,19 +735,19 @@ html {
     opacity: 1;
   }
   22% {
-    transform: translateX(calc(50% - 108px));
+    transform: translateX(calc(50% - 106px));
   }
   23.5% {
-    transform: translateX(calc(50% - 124px));
+    transform: translateX(calc(50% - 134px));
   }
   25%,
   36% {
-    transform: translateX(calc(50% - 118px));
+    transform: translateX(calc(50% - 122px));
     opacity: 1;
   }
   42%,
   to {
-    transform: translate(calc(50% - 118px), 56px);
+    transform: translate(calc(50% - 122px), 56px);
     opacity: 0;
   }
 }
@@ -784,6 +784,45 @@ html {
 }
 .passing-blocked .passing-verdict {
   animation-name: verdict-blocked;
+}
+/* Closes the gate just before the refused call is there, and takes the hit. */
+@keyframes shield {
+  from,
+  16% {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+  19%,
+  21.9% {
+    transform: scale(1);
+    opacity: 1;
+    color: var(--accent);
+  }
+  22.6% {
+    transform: scale(1.16);
+    color: var(--decision-block);
+  }
+  25%,
+  37% {
+    transform: scale(1);
+    opacity: 1;
+    color: var(--decision-block);
+  }
+  42%,
+  to {
+    transform: scale(0.8);
+    opacity: 0;
+    color: var(--decision-block);
+  }
+}
+.passing-shield {
+  color: var(--accent);
+  opacity: 0;
+  animation: shield 14s ease-out infinite;
+}
+.passing-refuses {
+  opacity: 0;
+  animation: verdict-blocked 14s linear infinite;
 }
 
 /* A call on its way along a line, which stands upright on narrow screens. */

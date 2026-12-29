@@ -36,6 +36,8 @@ const TO_TARGET = 0.95;
 const AFTER = 1.5;
 const TRAIL = 14;
 const SHARDS = 22;
+/** From the drawing of the shield to its size in the gate. */
+const SHIELD = 0.031;
 /** From where the camera looks: from the side of the servers, so that the agents show their faces. */
 const AZIMUTH = 0.62;
 /** How far from the gate the first ones stand, and from one to the next. */
@@ -93,7 +95,11 @@ export class Floor {
   private readonly irisLight: THREE.MeshBasicMaterial;
   private readonly frame: THREE.MeshBasicMaterial;
   private readonly scan: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
-  private readonly barrier: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  /** Closes the gate for what is refused. */
+  private readonly shield = new THREE.Group();
+  private readonly cross = new THREE.Group();
+  private readonly pane: THREE.MeshBasicMaterial;
+  private readonly edge: THREE.MeshBasicMaterial;
   private readonly shards: THREE.InstancedMesh<THREE.TetrahedronGeometry, THREE.MeshBasicMaterial>;
   private readonly glow: THREE.PointLight;
   private readonly size = new THREE.Vector2(1, 1);
@@ -164,8 +170,9 @@ export class Floor {
     };
     this.gate();
     this.scan = plane(2.9, 0.07, this.tint.accent);
-    this.barrier = plane(2.9, 3.3, this.tint.block);
-    this.barrier.position.y = 1.65;
+    this.pane = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
+    this.edge = new THREE.MeshBasicMaterial({ transparent: true, side: THREE.DoubleSide, toneMapped: false });
+    this.closing();
     this.shards = new THREE.InstancedMesh(new THREE.TetrahedronGeometry(0.12), this.light(this.tint.block, 1.8), SHARDS);
     this.shards.visible = false;
     this.shards.frustumCulled = false;
@@ -268,6 +275,36 @@ export class Floor {
     this.iris.add(shell, pupil, lid);
     this.iris.position.set(0, 2.9, 0);
     this.scene.add(this.iris);
+  }
+
+  /** The same shield as above the footer of the landing page: components/landing/passing.tsx. */
+  private closing() {
+    const outline = (part: number) => {
+      const at = (x: number, y: number) => [x * part, -y * part] as const;
+      const shape = new THREE.Shape();
+      shape.moveTo(...at(0, -40));
+      shape.bezierCurveTo(...at(11, -31), ...at(22, -27), ...at(34, -26));
+      shape.lineTo(...at(34, 0));
+      shape.bezierCurveTo(...at(34, 20), ...at(20, 34), ...at(0, 43));
+      shape.bezierCurveTo(...at(-20, 34), ...at(-34, 20), ...at(-34, 0));
+      shape.lineTo(...at(-34, -26));
+      shape.bezierCurveTo(...at(-22, -27), ...at(-11, -31), ...at(0, -40));
+      return shape;
+    };
+    const rim = outline(SHIELD);
+    rim.holes.push(new THREE.Path(outline(SHIELD * 0.92).getPoints(16)));
+    this.shield.add(new THREE.Mesh(new THREE.ShapeGeometry(outline(SHIELD * 0.96), 16), this.pane), new THREE.Mesh(new THREE.ShapeGeometry(rim, 16), this.edge));
+    for (const side of [-1, 1]) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.13, 0.05), this.edge);
+      bar.rotation.z = (side * Math.PI) / 4;
+      this.cross.add(bar);
+    }
+    this.cross.position.y = -0.05;
+    this.shield.add(this.cross);
+    this.shield.position.y = 1.42;
+    this.shield.rotation.y = Math.PI / 2;
+    this.shield.visible = false;
+    this.scene.add(this.shield);
   }
 
   private lane(points: THREE.Vector3[]) {
@@ -437,7 +474,8 @@ export class Floor {
       const u = 1 - t;
       into.set(0, 0, 0).addScaledVector(a, u * u).addScaledVector(b, 2 * u * t).addScaledVector(c, t * t);
     };
-    const gate = new THREE.Vector3(0, 1.35, 0);
+    // What is refused stays in front of the shield.
+    const gate = new THREE.Vector3(packet.outcome === "block" ? -0.35 : 0, 1.35, 0);
     if (age < 0) return false;
     if (age <= TO_GATE + AT_GATE) {
       const from = robot.root.position.clone();
@@ -458,6 +496,7 @@ export class Floor {
     const place = new THREE.Vector3();
     let nearest: THREE.Vector3 | null = null;
     let scanning = 0;
+    let raised = 0;
 
     for (const packet of [...this.packets]) {
       const age = now - packet.start - TYPING;
@@ -478,6 +517,8 @@ export class Floor {
         if (age > TO_GATE - 0.1 && !passed) scanning = clamp((age - TO_GATE + 0.1) / (AT_GATE + 0.1));
       }
       const judged = TO_GATE + AT_GATE;
+      // It closes just before what it refuses is there.
+      if (packet.outcome === "block" && age < judged) raised = Math.max(raised, clamp((age - TO_GATE + 0.2) / 0.3));
       if (age - delta < judged && age >= judged) {
         this.hit = now;
         this.hitOutcome = packet.outcome;
@@ -513,8 +554,16 @@ export class Floor {
     this.glow.intensity = this.options.light ? 4 + left * 20 : 22 + left * 60;
     this.scan.material.opacity = scanning > 0 && scanning < 1 ? 0.95 : 0;
     this.scan.position.y = 3.2 - scanning * 3;
-    this.barrier.material.opacity = stopped ? left * 0.42 : 0;
-    this.barrier.scale.y = stopped ? Math.min(1, since * 9) : 1;
+    const refused = stopped ? left : 0;
+    // Takes the hit with a jolt, holds, and opens again.
+    const holds = Math.max(raised, clamp(refused * 3));
+    this.shield.visible = holds > 0;
+    this.shield.scale.setScalar(Math.max(refused > 0 ? 0.85 + clamp(refused * 3) * 0.15 + clamp(1 - since / 0.25) * 0.16 : 0.4 + raised * 0.6, 0.001));
+    this.cross.visible = refused > 0;
+    this.edge.color.copy(refused > 0 ? this.tint.block : this.tint.lit).multiplyScalar(this.strength(1.6));
+    this.edge.opacity = holds;
+    this.pane.color.copy(refused > 0 ? this.tint.block : this.tint.accent);
+    this.pane.opacity = holds * (refused > 0 ? 0.34 : 0.2);
     this.shards.visible = stopped && left > 0;
     if (this.shards.visible) {
       const matrix = new THREE.Matrix4();

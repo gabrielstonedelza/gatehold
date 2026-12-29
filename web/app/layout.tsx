@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import { Providers } from "@/components/providers";
 import { FIRST_LOOK } from "@/lib/look";
+import { SITE } from "@/lib/site";
 
 import "./globals.css";
 
@@ -14,7 +15,7 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   // Reading the headers also makes every page render per request, which the nonce needs.
-  const nonce = (await headers()).get("x-nonce") ?? "";
+  const nonce = SITE ? "" : ((await headers()).get("x-nonce") ?? "");
   return (
     // The script sets attributes on it, which React did not put there.
     <html lang="en" suppressHydrationWarning>

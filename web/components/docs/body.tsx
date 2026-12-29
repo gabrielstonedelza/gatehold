@@ -1,5 +1,7 @@
 "use client";
 
+import { BASE } from "@/lib/site";
+
 /** The guides come from this repository, and from nowhere else. */
 export function DocBody({ html }: { html: string }) {
   return (
@@ -12,7 +14,7 @@ export function DocBody({ html }: { html: string }) {
         button.textContent = "Copied";
         setTimeout(() => (button.textContent = "Copy"), 2000);
       }}
-      dangerouslySetInnerHTML={{ __html: html }}
+      dangerouslySetInnerHTML={{ __html: html.replaceAll('="/docs', `="${BASE}/docs`) }}
     />
   );
 }
