@@ -517,6 +517,8 @@ test("inventory: review a changed tool, approve and block servers", async () => 
   await accessible(page, "inventory");
   await page.getByRole("tab", { name: "MCP servers" }).click();
   await page.getByRole("button", { name: "files", exact: true }).click();
+  await expect(drawer()).toBeVisible();
+  await expect(page).toHaveTitle(/Inventory · Gatehold$/);
   await accessible(page, "inventory-server");
   await page.getByRole("button", { name: "Approve" }).click();
   await page.getByRole("alertdialog").or(page.getByRole("dialog", { name: /Approve files/ })).getByRole("button", { name: "Approve" }).click();

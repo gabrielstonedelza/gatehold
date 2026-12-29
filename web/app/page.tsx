@@ -115,7 +115,7 @@ export default function Landing() {
 
       <footer className="border-t border-subtle py-8 text-sm">
         <div className={`${WIDE} flex flex-wrap items-center gap-x-6 gap-y-3`}>
-          <span className="mr-auto">Gatehold, licensed under AGPL-3.0</span>
+          <span className="mr-auto">Gatehold, made by <a href="https://connectdevs.dev" rel="noopener" className="rounded-control text-accent underline underline-offset-4 hover:text-accent-hover">ConnectDevs</a>, licensed under AGPL-3.0</span>
           <Link href="/docs" className={LINK}>Guides</Link>
           <Link href="/docs/what-is-gatehold" className={LINK}>What it is for</Link>
           <Link href="/docs/privacy" className={LINK}>Privacy</Link>

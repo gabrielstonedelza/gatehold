@@ -10,7 +10,16 @@ import { Button } from "./ui/button";
 
 export function Page({ title, about, actions, children }: { title: string; about?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   useEffect(() => {
-    document.title = `${title} · Gatehold`;
+    const wanted = `${title} · Gatehold`;
+    const set = () => {
+      // Without the count of detections, which lib/alerts puts in front of it.
+      if (document.querySelector("head title") && document.title.replace(/^\(\d+\+?\) /, "") !== wanted) document.title = wanted;
+    };
+    set();
+    // A link to another part of the same page brings back the title that the server gave it.
+    const watch = new MutationObserver(set);
+    watch.observe(document.head, { subtree: true, childList: true, characterData: true });
+    return () => watch.disconnect();
   }, [title]);
   return (
     <div className="mx-auto max-w-[1440px] space-y-6 p-6 max-sm:p-4">

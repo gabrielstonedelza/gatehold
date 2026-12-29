@@ -79,6 +79,8 @@ export function AlertsProvider({ children }: { children: ReactNode }) {
   const title = detections.length ? `(${count(detections.length)}) ` : "";
   useEffect(() => {
     const set = () => {
+      // For a moment there is none, while one page follows another.
+      if (!document.querySelector("head title")) return;
       const plain = document.title.replace(/^\(\d+\+?\) /, "");
       if (document.title !== title + plain) document.title = title + plain;
     };

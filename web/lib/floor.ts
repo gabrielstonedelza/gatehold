@@ -65,8 +65,18 @@ type Robot = {
 type Target = { at: THREE.Vector3; lights: THREE.MeshBasicMaterial[]; ring: THREE.MeshBasicMaterial; hit: number; outcome: Outcome };
 type Packet = Passing & { start: number; mesh: THREE.Mesh; trail: THREE.Points; material: THREE.MeshBasicMaterial };
 
+/** Between two pictures where the processor draws them. */
+const PLAIN_MS = 125;
+
+function drawnByProcessor(gl: WebGLRenderingContext | WebGL2RenderingContext) {
+  const names = gl.getExtension("WEBGL_debug_renderer_info");
+  return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(String(gl.getParameter(names?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)));
+}
+
 export class Floor {
   private readonly renderer: THREE.WebGLRenderer;
+  /** No graphics card: the processor draws it all, and would have no time left for the page. */
+  private readonly plain: boolean;
   /** More of them in a higher picture, which also looks down more steeply. */
   private readonly rows: number;
   private readonly deep: number;
@@ -106,7 +116,8 @@ export class Floor {
     this.deep = crowded ? DEEPER : DEEP;
     this.height = this.rows === 2 ? 0.48 : crowded ? 0.74 : 0.6;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
-    this.renderer.shadowMap.enabled = true;
+    this.plain = drawnByProcessor(this.renderer.getContext());
+    this.renderer.shadowMap.enabled = !this.plain;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = options.light ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
     this.tint = {
@@ -567,7 +578,8 @@ export class Floor {
   }
 
   private draw() {
-    this.composer.render();
+    if (this.plain) this.renderer.render(this.scene, this.camera);
+    else this.composer.render();
     const at = new THREE.Vector3();
     const ends = [
       ...this.robots.map((one) => [one.root.position, 2.75] as const),
@@ -582,7 +594,7 @@ export class Floor {
   resize(width: number, height: number) {
     if (width < 2 || height < 2) return;
     this.size.set(width, height);
-    const ratio = Math.min(devicePixelRatio, 1.75);
+    const ratio = this.plain ? 1 : Math.min(devicePixelRatio, 1.75);
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(width, height, false);
     this.composer.setPixelRatio(ratio);
@@ -603,11 +615,12 @@ export class Floor {
     this.running = true;
     this.last = performance.now();
     const loop = (now: number) => {
+      this.request = requestAnimationFrame(loop);
+      if (this.plain && now - this.last < PLAIN_MS) return;
       // After a pause, go on from where it was.
-      this.step(Math.min((now - this.last) / 1000, 0.05));
+      this.step(Math.min((now - this.last) / 1000, this.plain ? 0.25 : 0.05));
       this.last = now;
       this.draw();
-      this.request = requestAnimationFrame(loop);
     };
     this.request = requestAnimationFrame(loop);
   }

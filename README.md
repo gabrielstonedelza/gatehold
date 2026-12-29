@@ -78,4 +78,4 @@ the same settings as `gatehold wrap`.
 
 ## Licence
 
-[GNU AGPL v3](LICENSE).
+Made by [ConnectDevs](https://connectdevs.dev). Licensed under the [GNU AGPL v3](LICENSE).
