@@ -132,7 +132,7 @@ export class Floor {
     const surface = new THREE.Color(colours.surface).multiplyScalar(options.light ? 1 : 1.9);
     this.scene.background = surface;
     this.scene.fog = new THREE.Fog(surface, 34, 62);
-    if (this.plain) this.scene.add(new THREE.HemisphereLight(0xffffff, colours.metal, options.light ? 1.6 : 1.1));
+    if (this.plain) this.scene.add(new THREE.HemisphereLight(colours.sun, colours.metal, options.light ? 1.6 : 1.1));
     else {
       const generator = new THREE.PMREMGenerator(this.renderer);
       this.scene.environment = generator.fromScene(new RoomEnvironment(), 0.04).texture;
