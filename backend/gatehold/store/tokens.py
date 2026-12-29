@@ -1,11 +1,13 @@
 """Tokens for scripts and the command line, and enrollment tokens for agents."""
 
+import contextlib
 import secrets
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from sqlalchemy import Engine
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
@@ -110,7 +112,7 @@ class ApiTokens:
                 return None
             db.expunge_all()
         if row.last_used_at is None or row.last_used_at < time_now - TOUCH:
-            with self._write() as db:
+            with contextlib.suppress(OperationalError), self._write() as db:
                 if stored := db.get(ApiToken, row.id):
                     stored.last_used_at = time_now
                     db.add(stored)

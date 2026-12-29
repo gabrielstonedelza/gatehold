@@ -1,37 +1,48 @@
-/* "Nightwatch" colour tokens, spec section 12.2. The console uses these and no other colours. */
+/*
+ * What is the same in every theme, or follows from its colours. The console uses these and no others.
+ * On [data-theme] too, and not only on the root, so that a preview in Settings has its own.
+ */
 :root {
-  --bg-base: #0a0d12;
-  --bg-surface: #10151c;
-  --bg-elevated: #161d27;
-  --bg-hover: #1c2431;
-  --border-subtle: #1f2835;
-  --border-strong: #2b3646;
-  --text-primary: #e6ebf2;
-  --text-secondary: #a3aebd;
-  /* The spec has #6b7686, which at 3.4 to 4.2:1 misses the contrast that it also asks for. */
-  --text-muted: #8793a5;
-  --accent: #7b7cff;
-  --accent-hover: #9394ff;
-  --accent-subtle: rgba(123, 124, 255, 0.12);
-  --success: #3dbe8b;
-  --info: #5aa7e8;
+  --font-ui: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-code: "JetBrains Mono Variable", ui-monospace, monospace;
+  --grid-size: 32px;
+}
 
-  /* Severity colours are only for severity. */
-  --severity-critical: #ff5c6c;
-  --severity-high: #ff9447;
-  --severity-medium: #e8c25a;
-  --severity-low: #6fa8dc;
-  --severity-info: #8c97a8;
-  /* The spec has 0.14, with which critical and info miss 4.5:1 on a row under the mouse. */
-  --severity-critical-chip: rgba(255, 92, 108, 0.1);
-  --severity-high-chip: rgba(255, 148, 71, 0.1);
-  --severity-medium-chip: rgba(232, 194, 90, 0.1);
-  --severity-low-chip: rgba(111, 168, 220, 0.1);
-  --severity-info-chip: rgba(140, 151, 168, 0.1);
+:root,
+[data-theme] {
+  --bg-hover: color-mix(in srgb, var(--accent) 6%, var(--bg-elevated));
+  --border-strong: color-mix(in srgb, var(--text-muted) 30%, var(--border-subtle));
+  --accent-hover: color-mix(in srgb, var(--accent) 82%, var(--text-primary));
+  --accent-subtle: color-mix(in srgb, var(--accent) 12%, transparent);
+  --info: var(--accent-2);
 
-  --decision-allow: #3dbe8b;
-  --decision-alert: #e8c25a;
-  --decision-block: #ff5c6c;
+  /* Severity colours are only for severity and status. */
+  --severity-info: var(--text-secondary);
+  /* The spec has 14%, with which critical misses 4.5:1 on a row under the mouse. */
+  --severity-critical-chip: color-mix(in srgb, var(--severity-critical) 8%, transparent);
+  --severity-high-chip: color-mix(in srgb, var(--severity-high) 10%, transparent);
+  --severity-medium-chip: color-mix(in srgb, var(--severity-medium) 10%, transparent);
+  --severity-low-chip: color-mix(in srgb, var(--severity-low) 10%, transparent);
+  --severity-info-chip: color-mix(in srgb, var(--severity-info) 10%, transparent);
+
+  --decision-allow: var(--success);
+  --decision-alert: var(--severity-medium);
+  --decision-block: var(--severity-critical);
 
   --shadow-overlay: 0 8px 32px rgba(0, 0, 0, 0.45);
+
+  /* What the robots, the gate and the servers on the floor are made of. */
+  --floor-shell: #c9d2e2;
+  --floor-metal: color-mix(in srgb, var(--accent) 7%, #1e2634);
+  --floor-dark: #1a2130;
+  --floor-glass: #05070c;
+  --floor-sun: #dfe6ff;
+}
+
+[data-shade="light"] {
+  --shadow-overlay: 0 8px 32px color-mix(in srgb, var(--text-primary) 18%, transparent);
+  --floor-shell: #f4f6fb;
+  --floor-metal: color-mix(in srgb, var(--accent) 12%, #56617a);
+  --floor-dark: #3b4458;
+  --floor-sun: #ffffff;
 }

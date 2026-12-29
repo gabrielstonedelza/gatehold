@@ -180,6 +180,8 @@ class SessionInfo(BaseModel):
     """The server's command or URL, redacted."""
     client: str | None = None
     """Tells apart several running copies of the same agent, where that is possible."""
+    workspace: str | None = None
+    """The name of the folder that the agent works in, without where that is."""
     ended_at: AwareDatetime | None = None
     enrolled: bool | None = None
     """Set by the server: whether the agent came with an enrollment token."""

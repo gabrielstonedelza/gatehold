@@ -12,12 +12,14 @@ const Live = createContext<LiveState>({ connected: false, listen: () => () => {}
 
 /** What to load again when something of this kind happens. */
 const AFFECTED = {
-  event: ["overview", "agents", "servers", "tools"],
+  event: ["overview", "agents", "servers", "tools", "windows"],
   detection: ["overview", "detections", "cases", "events"],
   case: ["cases", "detections"],
   approval: ["approvals", "overview"],
   switch: ["kill-switches", "agents", "overview"],
   grant: ["agents"],
+  storage: ["health"],
+  report: ["reports"],
 } as const;
 const REFRESH_MS = 2000;
 const RETRY_MS = 10_000;
@@ -33,6 +35,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     let retry: ReturnType<typeof setTimeout>;
     let interrupted = false;
     const stale = new Set<string>();
+    let next = 0;
     const refresh = setInterval(() => {
       for (const kind of stale) void client.invalidateQueries({ queryKey: [kind] });
       stale.clear();
@@ -59,6 +62,12 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       for (const [kind, affected] of Object.entries(AFFECTED)) {
         source.addEventListener(kind, (message: MessageEvent<string>) => {
           affected.forEach((one) => stale.add(one));
+          // An alarm cannot wait for the timer, which browsers slow down to once a minute in a hidden tab.
+          if (kind === "storage") void client.invalidateQueries({ queryKey: ["health"] });
+          if (kind === "detection" && Date.now() >= next) {
+            next = Date.now() + REFRESH_MS;
+            void client.invalidateQueries({ queryKey: ["detections"] });
+          }
           if (kind === "event") {
             const event = JSON.parse(message.data) as McpEvent;
             listeners.current.forEach((listener) => listener(event));

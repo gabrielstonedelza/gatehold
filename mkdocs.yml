@@ -50,6 +50,9 @@ nav:
       - Kill switches and caps: kill-switches.md
       - Server pins: pins.md
       - Detections: detections.md
+      - Code Guard: code-guard.md
+      - "Code Guard in 5 minutes": code-guard-install.md
+      - "Why was my change blocked?": why-blocked.md
       - People and access: people.md
   - AI-assisted security:
       - AI analyst: analyst.md
@@ -59,8 +62,9 @@ nav:
       - Agent register: register.md
       - Profile templates: templates.md
       - AI-BOM: aibom.md
-      - Compliance reports: reports.md
+      - Reports: reports.md
   - Run:
+      - Before you deploy: deploy.md
       - Run and maintain: operate.md
       - For a team: team.md
       - Send to other systems: integrations.md

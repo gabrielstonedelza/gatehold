@@ -92,20 +92,9 @@ class Inventory:
         first = min(times, default=info.ended_at or now())
         last = max(times, default=first)
 
-        agent = db.get(Agent, info.agent_id)
-        if agent is None:
-            agent = Agent(
-                id=info.agent_id,
-                name=info.agent_name,
-                client_type=client_type(info.agent_name),
-                host=info.host,
-                first_seen=first,
-                last_seen=last,
-            )
-            db.add(agent)
-            db.flush()
-            self.on_new_agent(db, agent)
-            self.new_agents += 1
+        self.see_agent(
+            db, info.agent_id, info.agent_name, info.host, first, last, enrolled=info.enrolled
+        )
         server = db.get(McpServer, info.server_id) or McpServer(
             id=info.server_id,
             name=info.server_name,
@@ -114,12 +103,9 @@ class Inventory:
             first_seen=first,
             last_seen=last,
         )
-        if info.enrolled is not None:
-            agent.enrolled = info.enrolled
-        for seen in (agent, server):
-            seen.first_seen = min(seen.first_seen, first)
-            seen.last_seen = max(seen.last_seen, last)
-            db.add(seen)
+        server.first_seen = min(server.first_seen, first)
+        server.last_seen = max(server.last_seen, last)
+        db.add(server)
         db.flush()  # the session refers to both
 
         session = db.get(Session, info.session_id) or Session(
@@ -132,7 +118,42 @@ class Inventory:
         session.agent_id = info.agent_id  # known only once the client gives its name
         session.started_at = min(session.started_at, first)
         session.ended_at = info.ended_at or session.ended_at
+        session.client = info.client or session.client
+        session.workspace = info.workspace or session.workspace
+        session.last_seen = max(session.last_seen or last, last)
         db.add(session)
+
+    def see_agent(
+        self,
+        db: DbSession,
+        agent_id: str,
+        name: str,
+        host: str,
+        first: datetime,
+        last: datetime,
+        *,
+        enrolled: bool | None = None,
+    ) -> Agent:
+        agent = db.get(Agent, agent_id)
+        if agent is None:
+            agent = Agent(
+                id=agent_id,
+                name=name,
+                client_type=client_type(name),
+                host=host,
+                first_seen=first,
+                last_seen=last,
+            )
+            db.add(agent)
+            db.flush()
+            self.on_new_agent(db, agent)
+            self.new_agents += 1
+        if enrolled is not None:
+            agent.enrolled = enrolled
+        agent.first_seen = min(agent.first_seen, first)
+        agent.last_seen = max(agent.last_seen, last)
+        db.add(agent)
+        return agent
 
     @staticmethod
     def _record_use(db: DbSession, agent: str, server: str, tool: str, ts: datetime) -> None:

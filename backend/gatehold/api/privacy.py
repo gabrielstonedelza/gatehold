@@ -24,7 +24,7 @@ router = APIRouter()
 class Way(BaseModel):
     """One way out that somebody set up."""
 
-    kind: Literal["exporter", "analyst", "server"]
+    kind: Literal["exporter", "analyst", "reviewer", "server", "packages"]
     name: str
     host: str | None
     """Missing if it is a file, or if the address cannot be decrypted."""
@@ -85,9 +85,21 @@ def _ways(request: Request) -> list[Way]:
                 state=state,
             )
         )
+        if store.options.reviews_since is not None:
+            ways.append(ways[-1].model_copy(update={"kind": "reviewer"}))
     for name, url in sorted(settings.servers.items()):
         host = url.host or ""
         ways.append(Way(kind="server", name=name, host=host, here=is_here(host), state="on"))
+    if store.code.repos():
+        ways.append(
+            Way(
+                kind="packages",
+                name="Package checks",
+                host="registry.npmjs.org, api.npmjs.org, pypi.org and api.osv.dev",
+                here=False,
+                state="on" if store.options.package_checks else "off",
+            )
+        )
     return ways
 
 

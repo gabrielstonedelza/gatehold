@@ -1,0 +1,158 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { cn } from "@/lib/cn";
+import type { Floor as Scene } from "@/lib/floor";
+import { colourOf, useDrawn } from "@/lib/theme";
+import type { Deed, DeedFeed, End } from "@/lib/work";
+
+import { type Feed, Flow } from "./flow";
+import { useStill } from "./motion";
+
+/** From sending something until the gate has decided about it, as in lib/floor. */
+export const DECIDED_MS = 2050;
+const NAME = "flex max-w-40 flex-col items-center rounded-control border border-strong bg-base/85 px-2 py-1 text-center";
+const pageOf = ({ id, kind, agent }: End) => (kind === "agent" ? `/agents/${agent ?? id}` : kind === "repo" ? `/code?tab=repos&repo=${id}` : `/inventory?tab=servers&open=${id}`);
+
+export type Shown = { deed: Deed; fresh: boolean };
+type StageProps = {
+  agents: End[];
+  targets: End[];
+  feed: DeedFeed;
+  moving: boolean;
+  seen?: (shown: Shown) => void;
+  /** Whether the names lead to their pages in the console. */
+  linked?: boolean;
+  className?: string;
+};
+
+/** The floor in 3D with the names of everything on it, or a flat one where a browser cannot draw that. */
+export function FloorStage({ agents, targets, feed, moving, seen, linked = true, className }: StageProps) {
+  const holder = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const labels = useRef<(HTMLElement | null)[]>([]);
+  const scene = useRef<Scene | null>(null);
+  const drawn = useDrawn();
+  const still = useStill();
+  // "flat": this browser cannot draw in 3D.
+  const [state, setState] = useState<"loading" | "ready" | "flat">("loading");
+  const [doing, setDoing] = useState<Record<string, Deed>>({});
+  const runs = moving && !still;
+
+  useEffect(() => {
+    let gone = false;
+    let made: Scene | null = null;
+    let resized: ResizeObserver | null = null;
+    import("@/lib/floor")
+      .then(({ Floor: Scene }) => {
+        const [box, element] = [holder.current, canvas.current];
+        if (gone || !box || !element) return;
+        made = new Scene(element, {
+          agents: agents.length,
+          targets: targets.map(({ kind }) => (kind === "repo" ? "repo" : "server")),
+          colours: {
+            accent: colourOf("accent"),
+            lit: colourOf("floor-lit"),
+            line: colourOf("border-strong"),
+            surface: colourOf("bg-surface"),
+            allow: colourOf("decision-allow"),
+            alert: colourOf("decision-alert"),
+            block: colourOf("decision-block"),
+            shell: colourOf("floor-shell"),
+            metal: colourOf("floor-metal"),
+            dark: colourOf("floor-dark"),
+            glass: colourOf("floor-glass"),
+            sun: colourOf("floor-sun"),
+          },
+          light: drawn.endsWith("light"),
+          glow: document.documentElement.dataset.effects === "full",
+          still,
+          place: (index, x, y) => {
+            const label = labels.current[index];
+            if (label) label.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
+          },
+        });
+        const scenery = made;
+        resized = new ResizeObserver(() => scenery.resize(box.clientWidth, box.clientHeight));
+        resized.observe(box);
+        scene.current = scenery;
+        setState("ready");
+      })
+      .catch(() => !gone && setState("flat"));
+    return () => {
+      gone = true;
+      resized?.disconnect();
+      made?.dispose();
+      scene.current = null;
+      setState("loading");
+    };
+  }, [agents, targets, still, drawn]);
+
+  // It rests while nobody can see it.
+  useEffect(() => {
+    const [box, drawn] = [holder.current, scene.current];
+    if (state !== "ready" || !runs || !box || !drawn) return;
+    const watched = new IntersectionObserver(([entry]) => (entry?.isIntersecting ? drawn.start() : drawn.stop()));
+    watched.observe(box);
+    return () => {
+      watched.disconnect();
+      drawn.stop();
+    };
+  }, [state, runs]);
+
+  const deal = useCallback(
+    (deed: Deed, fresh: boolean, send?: Parameters<Feed>[0]) => {
+      const call = { from: agents.findIndex(({ id }) => id === deed.agent), to: targets.findIndex(({ id }) => id === deed.target), outcome: deed.outcome };
+      if (call.from < 0 || call.to < 0 || document.hidden) return;
+      if (send) send(call);
+      else scene.current?.send(call);
+      // The name says how it ended when the gate has decided, not before.
+      const asked: Deed = { ...deed, outcome: "allow" };
+      setDoing((before) => ({ ...before, [deed.agent]: asked }));
+      setTimeout(() => setDoing((before) => (before[deed.agent] === asked ? { ...before, [deed.agent]: deed } : before)), DECIDED_MS);
+      seen?.({ deed, fresh });
+    },
+    [agents, targets, seen],
+  );
+  useEffect(() => (state === "ready" && runs ? feed((deed, fresh) => deal(deed, fresh)) : undefined), [state, runs, feed, deal]);
+  const flat = useCallback<Feed>((send) => feed((deed, fresh) => deal(deed, fresh, send)), [feed, deal]);
+
+  if (state === "flat") return <Flow agents={agents} servers={targets} feed={flat} moving={moving} className={cn("px-5 pt-14 pb-5", className)} />;
+  return (
+    <div
+      ref={holder}
+      className={cn("relative overflow-hidden", className)}
+      onPointerMove={(event) => {
+        const box = event.currentTarget.getBoundingClientRect();
+        scene.current?.aim(((event.clientX - box.left) / box.width) * -2 + 1);
+      }}
+      onPointerLeave={() => scene.current?.aim(0)}
+    >
+      <canvas ref={canvas} aria-hidden className={cn("absolute inset-0 size-full transition-opacity duration-700", state === "ready" ? "opacity-100" : "opacity-0")} />
+      <ul className={cn("max-sm:hidden transition-opacity duration-700", state === "ready" ? "opacity-100" : "opacity-0")}>
+        {[...agents, ...targets].map((one, index) => {
+          const deed = doing[one.id];
+          const name = (
+            <>
+              <span className="max-w-full truncate text-xs font-medium text-primary">{one.name}</span>
+              {one.about && <span className="max-w-full truncate text-[11px] leading-4 text-muted">{one.about}</span>}
+              {one.kind !== "agent" && <span className="text-[11px] leading-4 text-muted">{one.kind === "repo" ? "Repository" : "Server"}</span>}
+              {deed && (
+                <span className={cn("max-w-full truncate font-mono text-[11px] leading-4", deed.outcome === "block" ? "text-decision-block" : deed.outcome === "alert" ? "text-decision-alert" : "text-secondary")}>
+                  {deed.outcome === "block" ? "Blocked: " : ""}{deed.what.split("/").at(-1)}
+                </span>
+              )}
+            </>
+          );
+          return (
+            <li key={one.id} ref={(element) => void (labels.current[index] = element)} className="absolute top-0 left-0 will-change-transform">
+              {linked ? <Link href={pageOf(one)} className={cn(NAME, "hover:border-accent")}>{name}</Link> : <span className={NAME}>{name}</span>}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}

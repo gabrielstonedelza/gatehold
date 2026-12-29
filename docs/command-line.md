@@ -12,6 +12,56 @@ gatehold wrap --name files npx -y @modelcontextprotocol/server-filesystem ~/code
 
 `--name` sets the name in the console. Otherwise it is guessed from the command.
 
+## gatehold install
+
+Sets up the hooks of [Code Guard](code-guard.md). `gatehold uninstall` removes them in the same way.
+
+```bash
+gatehold install claude-code
+gatehold install git
+```
+
+For Claude Code, choose `--user` (the default), `--project` or `--managed`. For git, `--global` covers all your
+repositories, and `--trailer` adds the agent's session to the messages of its commits.
+
+## gatehold override
+
+Opens a change that [Code Guard](code-guard.md#let-a-blocked-change-happen) blocked in the console, where you confirm that
+it may happen.
+
+```bash
+gatehold override CG-7KQ2M9XA --reason "Test account, only in the demo"
+```
+
+## gatehold review
+
+Checks what a pull request changes with [Code Guard](code-guard.md#pull-requests), and fails if a change in it is
+blocked. In GitHub Actions it finds the branch by itself, and shows findings beside their lines.
+
+```bash
+gatehold review --pr --base origin/main
+```
+
+| Option | What it does |
+|---|---|
+| `--base` | The branch the pull request goes into |
+| `--server`, or `GATEHOLD_URL` | A Gatehold server that checks it, with its ingest token in `GATEHOLD_TOKEN`. Its mode, exceptions and approvals hold |
+| `--mode` | Without a server: `strict`, `balanced` or `monitor` |
+
+## gatehold scan
+
+Checks all code in a folder for [malicious code](code-guard.md#check-a-whole-project), without running any of it. The result is
+also in the console, under **Code**, **Project checks**. Ends with an error if something looks dangerous.
+
+```bash
+gatehold scan ~/path/to/project
+```
+
+| Option | What it does |
+|---|---|
+| `--all` | Also reads installed packages, such as `node_modules` |
+| `--local` | Shows the result only in the terminal |
+
 ## gatehold status
 
 Says whether the server works, and ends with an error if not. `--url` checks another one.
@@ -23,7 +73,11 @@ gatehold status
 ## gatehold setup-url
 
 Prints a new link for setting up Gatehold, if nobody has yet. It works once, for 30 minutes. Runs on the
-server's computer, as it reads the administrator token.
+server's computer, as it reads the administrator token. With Docker, that token is in the container, so run it there:
+
+```bash
+docker compose -p gatehold exec gatehold gatehold setup-url
+```
 
 ## gatehold admin reset
 
@@ -53,6 +107,8 @@ gatehold export detections --days 7 --format jsonl --output detections.jsonl
 ```
 
 `--format` is `jsonl` or `cef`. Without `--output`, the result is printed.
+
+`gatehold export code` writes which agent [changed which code](code-guard.md#who-wrote-what).
 
 `gatehold export aibom` writes the [AI-BOM](aibom.md), with `--format cyclonedx` (the
 default) or `csv`.

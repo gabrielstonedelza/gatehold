@@ -11,15 +11,19 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from importlib import resources
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import yaml
 from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
 from gatehold import __version__
+from gatehold.codeguard.names import CodeDecision
 from gatehold.control import ProfileMode, ReportType
 from gatehold.engine.engine import CLASSES
-from gatehold.events import Decision, PolicyMode, ServerStatus
+from gatehold.events import Decision, PolicyMode, ServerStatus, Severity
+from gatehold.governance import activity
+from gatehold.governance.text import cell, table
 from gatehold.store import audit
 from gatehold.store.models import (
     Agent,
@@ -28,11 +32,15 @@ from gatehold.store.models import (
     ApprovalRequest,
     AuditLog,
     Case,
+    CodeChange,
+    CodeFinding,
     Detection,
     DetectionStatus,
     Grant,
     KillSwitch,
     McpServer,
+    Override,
+    Repo,
     ServerPin,
     Tool,
     UsageCap,
@@ -46,6 +54,7 @@ TITLES = {
     ReportType.OWASP_LLM: "OWASP Top 10 for LLM applications",
     ReportType.ATLAS_COVERAGE: "MITRE ATLAS coverage",
     ReportType.AGENT_REGISTER: "Agent register",
+    ReportType.ACTIVITY: activity.TITLE,
 }
 
 
@@ -53,21 +62,6 @@ def mappings() -> dict[str, Any]:
     text = resources.files("gatehold.engine").joinpath("mappings.yaml").read_text("utf-8")
     found: dict[str, Any] = yaml.safe_load(text)
     return found
-
-
-def _cell(value: object) -> str:
-    return " ".join(str(value if value is not None else "").split()).replace("|", "\\|") or "-"
-
-
-def _table(head: list[str], rows: list[list[object]]) -> list[str]:
-    if not rows:
-        return ["None in this period.", ""]
-    return [
-        "| " + " | ".join(head) + " |",
-        "|" + "|".join("---" for _ in head) + "|",
-        *("| " + " | ".join(_cell(v) for v in row) + " |" for row in rows),
-        "",
-    ]
 
 
 def _day(moment: datetime | None) -> str:
@@ -87,6 +81,12 @@ class Period:
     @property
     def until(self) -> datetime:
         return datetime(self.end.year, self.end.month, self.end.day, tzinfo=UTC) + timedelta(days=1)
+
+    def within(self, zone: ZoneInfo) -> tuple[datetime, datetime]:
+        """The same days where that is the time zone."""
+        ends = (self.start, self.end + timedelta(days=1))
+        first, last = (datetime(d.year, d.month, d.day, tzinfo=zone) for d in ends)
+        return first, last
 
     def __str__(self) -> str:
         return f"{self.start.isoformat()}..{self.end.isoformat()}"
@@ -113,6 +113,29 @@ class Evidence:
                 for a in db.exec(select(ApprovalRequest).where(ApprovalRequest.ts >= period.since))
                 if period.covers(a.ts)
             ]
+            self.overrides = [o for o in db.exec(select(Override)) if period.covers(o.ts)]
+            self.references = {
+                o.id: change.reference
+                for o in self.overrides
+                if (change := db.get(CodeChange, o.change_id)) is not None
+            }
+            self.changes = [
+                c
+                for c in db.exec(
+                    select(CodeChange).where(
+                        CodeChange.ts >= period.since, CodeChange.ts < period.until
+                    )
+                )
+                if c.agent_id and c.kind != "command"
+            ]
+            self.repos = {r.id: r.name for r in db.exec(select(Repo))}
+            self.serious = set(
+                db.exec(
+                    select(CodeFinding.change_id).where(
+                        col(CodeFinding.severity).in_([Severity.CRITICAL, Severity.HIGH])
+                    )
+                )
+            )
             self.grants = [g for g in db.exec(select(Grant)) if period.covers(g.starts_at)]
             self.switches = [s for s in db.exec(select(KillSwitch)) if period.covers(s.engaged_at)]
             self.engaged = [s for s in db.exec(select(KillSwitch)) if s.released_at is None]
@@ -183,7 +206,30 @@ class Evidence:
     def _approvals(self) -> list[str]:
         states = Counter(a.state.value for a in self.approvals)
         said = ", ".join(f"{n} {state}" for state, n in sorted(states.items())) or "none"
-        return [f"Calls held for a person to approve in this period: {said}."]
+        lines = [f"Calls and code changes held for a person to approve in this period: {said}."]
+        if self.overrides:
+            made = "; ".join(
+                f"{self.references.get(one.id, 'a change')} by {cell(one.actor)} "
+                f"({one.scope.value}): {cell(one.reason)}"
+                for one in sorted(self.overrides, key=lambda one: one.ts)[:50]
+            )
+            lines.append(
+                "Blocks of Code Guard that a person overrode in this period: "
+                f"{len(self.overrides)}. {made}."
+            )
+        return lines
+
+    def _code(self) -> list[str]:
+        if not self.changes:
+            return []
+        decisions = Counter(c.decision for c in self.changes)
+        stopped = decisions[CodeDecision.BLOCKED] + decisions[CodeDecision.WAITING]
+        return [
+            f"AI-assisted change records: {len(self.changes)} changes to code by AI agents were "
+            f"checked in this period, {stopped} of them stopped, "
+            f"{decisions[CodeDecision.APPROVED] + decisions[CodeDecision.OVERRIDDEN]} allowed by a "
+            "person. Who changed what is listed at the end of this report."
+        ]
 
     def _grants(self) -> list[str]:
         return [
@@ -270,6 +316,46 @@ def _framework(evidence: Evidence, key: str) -> list[str]:
 CONTROLS = ("profiles", "policies", "caps")
 
 
+def _change_records(evidence: Evidence) -> list[str]:
+    """What agents changed, by repository and agent (addendum 02, section 7)."""
+    if not evidence.changes:
+        return []
+    agents = {agent.id: agent.name for agent in evidence.agents}
+    groups: dict[tuple[str, str], list[CodeChange]] = {}
+    for change in evidence.changes:
+        key = (evidence.repos.get(change.repo_id, "-"), agents.get(change.agent_id or "", "-"))
+        groups.setdefault(key, []).append(change)
+    rows: list[list[object]] = []
+    for (repo, agent), changes in sorted(groups.items()):
+        decisions = Counter(change.decision for change in changes)
+        rows.append(
+            [
+                repo,
+                agent,
+                len(changes),
+                len({change.commit_sha for change in changes if change.commit_sha}),
+                decisions[CodeDecision.BLOCKED] + decisions[CodeDecision.WAITING],
+                decisions[CodeDecision.APPROVED],
+                decisions[CodeDecision.OVERRIDDEN],
+                sum(change.id in evidence.serious for change in changes),
+            ]
+        )
+    return [
+        "## AI-assisted change records",
+        "",
+        "Changes to code that AI agents made or tried to make, as Code Guard recorded them. "
+        "`gatehold export code` writes out each one, with its findings and who approved it.",
+        "",
+        *table(
+            [
+                "Repository", "Agent", "Changes", "Commits", "Stopped", "Approved", "Overridden",
+                "With serious findings",
+            ],
+            rows,
+        ),
+    ]  # fmt: skip
+
+
 def _owasp(evidence: Evidence) -> list[str]:
     titles = mappings()["owasp_llm"]
     scenarios = evidence.simulation.results.get("scenarios", []) if evidence.simulation else []
@@ -328,7 +414,7 @@ def _atlas(evidence: Evidence) -> list[str]:
                 status,
             ]
         )
-    lines += _table(
+    lines += table(
         ["Technique", "Scenarios", "Detected", "Blocked", "Detections in period", "Status"], rows
     )
     return lines
@@ -354,7 +440,7 @@ def _register(evidence: Evidence) -> list[str]:
     return [
         *(f"- {line}" for line in evidence.lines("register")),
         "",
-        *_table(
+        *table(
             ["Agent", "Owner", "Risk", "Purpose", "Profile", "Reviewed", "Review due", "Last seen"],
             rows,
         ),
@@ -362,6 +448,9 @@ def _register(evidence: Evidence) -> list[str]:
 
 
 def generate(store: Store, report_type: ReportType, period: Period) -> str:
+    if report_type is ReportType.ACTIVITY:
+        zone = store.options.daily_report.zone
+        return activity.report(store, *period.within(zone), zone)
     evidence = Evidence(store, period)
     body = {
         ReportType.NIST_AI_RMF: lambda: _framework(evidence, "nist_ai_rmf"),
@@ -370,6 +459,8 @@ def generate(store: Store, report_type: ReportType, period: Period) -> str:
         ReportType.ATLAS_COVERAGE: lambda: _atlas(evidence),
         ReportType.AGENT_REGISTER: lambda: _register(evidence),
     }[report_type]()
+    if report_type in (ReportType.NIST_AI_RMF, ReportType.ISO_42001, ReportType.OWASP_LLM):
+        body += _change_records(evidence)
     head = [
         f"# {TITLES[report_type]}",
         "",

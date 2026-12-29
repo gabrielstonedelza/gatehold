@@ -84,6 +84,14 @@ ACCESS: dict[str, str] = {
     "GET /api/simulations/{run_id}": VIEWER,
     "POST /api/simulations": ANALYST,
     "GET /api/reports": VIEWER,
+    "GET /api/reports/daily": VIEWER,
+    "PUT /api/reports/daily": ADMIN,
+    "PUT /api/reports/{report_id}/read": PERSON,
+    "GET /api/windows": VIEWER,
+    "GET /api/look": VIEWER,
+    "PUT /api/look": PERSON,
+    "DELETE /api/look": PERSON,
+    "PUT /api/look/default": ADMIN,
     "GET /api/reports/{report_id}": VIEWER,
     "POST /api/reports": ANALYST,
     "GET /api/templates": VIEWER,
@@ -108,6 +116,30 @@ ACCESS: dict[str, str] = {
     "GET /api/detections/rules": VIEWER,
     "GET /api/detections/{detection_id}": VIEWER,
     "PATCH /api/detections/{detection_id}": ANALYST,
+    "POST /api/code/changes": WRAPPER,
+    "POST /api/code/checks": WRAPPER,
+    "POST /api/code/commands": WRAPPER,
+    "POST /api/code/commands/done": WRAPPER,
+    "POST /api/code/readings": WRAPPER,
+    "POST /api/code/prompts": WRAPPER,
+    "POST /api/code/scans/start": WRAPPER,
+    "POST /api/code/scans": WRAPPER,
+    "GET /api/code/ledger": ANALYST,
+    "GET /api/code/overview": VIEWER,
+    "GET /api/code/reviewer": VIEWER,
+    "PUT /api/code/reviewer": ADMIN,
+    "GET /api/code/changes": VIEWER,
+    "GET /api/code/changes/{key}": VIEWER,
+    "POST /api/code/changes/{key}/override": ANALYST,
+    "GET /api/code/settings": VIEWER,
+    "PUT /api/code/settings": ADMIN,
+    "GET /api/code/checks": VIEWER,
+    "GET /api/code/checks/{check_id}": VIEWER,
+    "GET /api/code/repos": VIEWER,
+    "GET /api/code/repos/{repo_id}": VIEWER,
+    "PATCH /api/code/repos/{repo_id}": ADMIN,
+    "GET /api/code/repos/{repo_id}/config": VIEWER,
+    "PUT /api/code/repos/{repo_id}/config": ADMIN,
     "GET /api/cases": VIEWER,
     "GET /api/cases/assignees": VIEWER,
     "GET /api/cases/{case_id}": VIEWER,
@@ -159,6 +191,11 @@ STEP_UP = {
     "PUT /api/analyst",
     "DELETE /api/analyst",
     "POST /api/kill-switches/{switch_id}/release",
+    "POST /api/code/changes/{key}/override",
+    "PUT /api/code/settings",
+    "PUT /api/code/reviewer",
+    "PATCH /api/code/repos/{repo_id}",
+    "PUT /api/code/repos/{repo_id}/config",
 }
 """Need a passkey or an authenticator code from the last few minutes."""
 
@@ -180,6 +217,8 @@ def send(browser: TestClient, endpoint: str, **more: Any) -> int:
         "request",
         "cap",
         "pin",
+        "repo",
+        "check",
     )
     for name in names:
         path = path.replace(f"{{{name}_id}}", "nothing")
@@ -293,7 +332,7 @@ def test_some_changes_need_step_up(client: TestClient, monkeypatch: pytest.Monke
     )
     with_token.headers["Authorization"] = f"Bearer {secret}"
     for endpoint in STEP_UP:
-        assert ACCESS[endpoint] in (PERSON, ADMIN), endpoint
+        assert ACCESS[endpoint] in (PERSON, ANALYST, ADMIN), endpoint
         # Logged in, but longer ago than step-up lasts.
         settings_now = client.app.state.settings  # type: ignore[attr-defined]
         monkeypatch.setattr(settings_now, "step_up_minutes", 0)

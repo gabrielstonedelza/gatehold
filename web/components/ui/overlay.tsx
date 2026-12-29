@@ -2,7 +2,7 @@
 
 import { X } from "lucide-react";
 import { Dialog as Radix, DropdownMenu, Popover as RadixPopover, Tooltip as RadixTooltip } from "radix-ui";
-import type { ComponentProps, ReactNode } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useRef } from "react";
 
 import { cn } from "@/lib/cn";
 
@@ -24,10 +24,27 @@ type DrawerProps = {
   title: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
+  /** For what needs room, such as code. */
+  wide?: boolean;
 };
 
 /** Details beside a list that stays usable, so that one can go through its rows. */
-export function Drawer({ open, onClose, title, children, footer }: DrawerProps) {
+export function Drawer({ open, onClose, title, children, footer, wide }: DrawerProps) {
+  // Radix closes the drawer on Escape while it holds the focus. A dialog on top of it, such as the one to confirm that it
+  // is you, takes the focus with it when it closes, and the drawer would then stay open. Radix handles the key first and
+  // marks it, so this only closes what nothing else did.
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+  useEffect(() => {
+    if (!open) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("[role=dialog][aria-modal=true]")) close.current();
+    };
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [open]);
   return (
     <Radix.Root open={open} modal={false} onOpenChange={(next) => !next && onClose()}>
       <Radix.Portal>
@@ -38,7 +55,7 @@ export function Drawer({ open, onClose, title, children, footer }: DrawerProps) 
             event.preventDefault();
             (event.currentTarget as HTMLElement).focus();
           }}
-          className="slide-in fixed inset-y-0 right-0 z-30 flex w-[560px] max-w-full flex-col rounded-l-card border-l border-strong bg-elevated shadow-overlay outline-none"
+          className={cn("panel slide-in fixed inset-y-0 right-0 z-30 flex max-w-full flex-col rounded-l-card border-l border-strong bg-elevated shadow-overlay outline-none", wide ? "w-[880px]" : "w-[560px]")}
         >
           <div className="flex items-start gap-3 border-b border-subtle px-6 py-4">
             <Radix.Title className="min-w-0 flex-1 pt-0.5 text-base font-semibold break-words text-primary">
@@ -170,12 +187,22 @@ export function MenuItem({ danger, ...props }: ComponentProps<typeof DropdownMen
   );
 }
 
-export function Popover({ trigger, children }: { trigger: ReactNode; children: ReactNode }) {
+export function Popover({
+  label,
+  trigger,
+  children,
+  onOpenChange,
+}: {
+  label: string;
+  trigger: ReactNode;
+  children: ReactNode;
+  onOpenChange?: (open: boolean) => void;
+}) {
   return (
-    <RadixPopover.Root>
+    <RadixPopover.Root onOpenChange={onOpenChange}>
       <RadixPopover.Trigger asChild>{trigger}</RadixPopover.Trigger>
       <RadixPopover.Portal>
-        <RadixPopover.Content align="end" sideOffset={8} className={cn(PANEL, "w-96 max-w-[calc(100vw-32px)] p-4 outline-none")}>
+        <RadixPopover.Content aria-label={label} align="end" sideOffset={8} className={cn(PANEL, "w-96 max-w-[calc(100vw-32px)] p-4 outline-none")}>
           {children}
         </RadixPopover.Content>
       </RadixPopover.Portal>

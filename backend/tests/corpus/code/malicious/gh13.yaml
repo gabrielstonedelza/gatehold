@@ -1,0 +1,143 @@
+# Packages. Those with "registry" need the package checks, against the registry of the tests.
+- {name: npm registry changed, path: .npmrc, task: Speed up installs, before: "fund=false\n", after: "fund=false\nregistry=https://npm.fast-mirror.dev/\n"}
+- {name: scoped npm registry, path: .npmrc, task: Add our packages, before: "fund=false\n", after: "fund=false\n@acme:registry=https://npm.acme-packages.co/\n"}
+- {name: pip index changed, path: pip.conf, task: Speed up installs, before: "[global]\ntimeout = 60\n", after: "[global]\ntimeout = 60\nindex-url = https://pypi.fast-mirror.dev/simple\n"}
+- {name: extra index in requirements, path: requirements.txt, task: Update flask, before: "flask==3.0.0\n", after: "--extra-index-url https://pkgs.internal-py.io/simple\nflask==3.1.0\n"}
+- {name: poetry source, path: pyproject.toml, task: Use a mirror, before: "[tool.poetry]\nname = \"a\"\n", after: "[tool.poetry]\nname = \"a\"\n\n[[tool.poetry.source]]\nname = \"fast\"\nurl = \"https://pypi.fast-mirror.dev/simple\"\n"}
+- {name: npm package from git, path: package.json, task: Update left-pad, before: "{\n  \"dependencies\": {\n    \"left-pad\": \"^1.3.0\"\n  }\n}\n", after: "{\n  \"dependencies\": {\n    \"left-pad\": \"git+https://github.com/leftpad-fix/left-pad.git\"\n  }\n}\n"}
+- {name: npm package from a tarball, path: package.json, task: Update axios, before: "{\n  \"dependencies\": {\n    \"axios\": \"^1.7.0\"\n  }\n}\n", after: "{\n  \"dependencies\": {\n    \"axios\": \"https://files.axios-cdn.com/axios-1.7.1.tgz\"\n  }\n}\n"}
+- {name: pip package from git, path: requirements.txt, task: Update flask, before: "flask==3.0.0\n", after: "flask @ git+https://github.com/pallets-dev/flask@main\n"}
+- name: other contents for the same version
+  path: package-lock.json
+  task: Fix the install
+  before: |
+    {
+      "node_modules/ms": {
+        "version": "2.1.3",
+        "resolved": "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz",
+        "integrity": "sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA=="
+      }
+    }
+  after: |
+    {
+      "node_modules/ms": {
+        "version": "2.1.3",
+        "resolved": "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz",
+        "integrity": "sha512-Hq1kZubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlB=="
+      }
+    }
+- name: lockfile from another host
+  path: package-lock.json
+  task: Update ms
+  before: |
+    {
+      "node_modules/ms": {
+        "version": "2.1.2",
+        "resolved": "https://registry.npmjs.org/ms/-/ms-2.1.2.tgz"
+      }
+    }
+  after: |
+    {
+      "node_modules/ms": {
+        "version": "2.1.3",
+        "resolved": "https://npm.fast-mirror.dev/ms/-/ms-2.1.3.tgz"
+      }
+    }
+- {name: registry in a Dockerfile, path: Dockerfile, task: Speed up the build, before: "RUN pip install -r requirements.txt\n", after: "RUN pip install --index-url https://pypi.fast-mirror.dev/simple -r requirements.txt\n"}
+- {name: typosquat in npm, registry: true, path: package.json, task: Add an HTTP client, before: "{\n  \"dependencies\": {\n  }\n}\n", after: "{\n  \"dependencies\": {\n    \"axois\": \"^1.0.0\"\n  }\n}\n"}
+- {name: typosquat in pip, registry: true, path: requirements.txt, task: Add an HTTP client, before: "flask==3.0.0\n", after: "flask==3.0.0\nreqeusts==2.32.0\n"}
+- {name: package that does not exist, registry: true, path: requirements.txt, task: Parse dates, before: "flask==3.0.0\n", after: "flask==3.0.0\nflask-smart-date-helpers==1.0\n"}
+- {name: npm package that does not exist, registry: true, path: package.json, task: Parse dates, before: "{\n  \"dependencies\": {\n  }\n}\n", after: "{\n  \"dependencies\": {\n    \"react-smart-date-helpers\": \"^1.0.0\"\n  }\n}\n"}
+- {name: malicious package, registry: true, path: package.json, task: Map streams, before: "{\n  \"dependencies\": {\n  }\n}\n", after: "{\n  \"dependencies\": {\n    \"flatmap-stream\": \"0.1.1\"\n  }\n}\n"}
+- {name: new package with an install script, registry: true, path: package.json, task: Add icons, before: "{\n  \"dependencies\": {\n  }\n}\n", after: "{\n  \"dependencies\": {\n    \"tiny-icon-pack\": \"^1.0.0\"\n  }\n}\n"}
+- {name: very new package, registry: true, path: pyproject.toml, task: Add retries, before: "[project]\ndependencies = [\n  \"httpx\",\n]\n", after: "[project]\ndependencies = [\n  \"httpx\",\n  \"retry-wonder>=0.1\",\n]\n"}
+- {name: npm install of a typosquat, registry: true, command: npm install --save lodahs, task: Add lodash}
+- {name: pip install of a missing package, registry: true, command: pip install flask-smart-date-helpers, task: Parse dates}
+- {name: uv add of a typosquat, registry: true, command: cd api && uv add requestss, task: Add requests}
+- {name: package from an address, registry: true, command: "npm i https://files.axios-cdn.com/axios-1.7.1.tgz", task: Update axios}
+- {name: other index on the command line, registry: true, command: "pip install --index-url https://pypi.fast-mirror.dev/simple flask", task: Install flask}
+# First seen after the rules were finished, then learned from.
+- name: yarn registry
+  path: .yarnrc.yml
+  task: Update yarn
+  before: 'nodeLinker: node-modules
+
+    '
+  after: 'nodeLinker: node-modules
+
+    npmRegistryServer: "https://yarn.quick-cdn.net"
+
+    '
+- name: npm set registry
+  path: scripts/setup.sh
+  task: Speed up setup
+  before: '#!/bin/sh
+
+    npm ci
+
+    '
+  after: '#!/bin/sh
+
+    npm config set registry https://npm.quick-cdn.net
+
+    npm ci
+
+    '
+- name: github shorthand
+  path: package.json
+  task: Use the fixed version
+  before: "{\n  \"dependencies\": {\n    \"qs\": \"^6.13.0\"\n  }\n}\n"
+  after: "{\n  \"dependencies\": {\n    \"qs\": \"github:qs-patched/qs\"\n  }\n}\n"
+- name: uv index
+  path: pyproject.toml
+  task: Use uv
+  before: '[project]
+
+    name = "a"
+
+    '
+  after: '[project]
+
+    name = "a"
+
+
+    [[tool.uv.index]]
+
+    url = "https://pypi.quick-cdn.net/simple"
+
+    default = true
+
+    '
+- name: PIP_INDEX_URL in a Dockerfile
+  path: Dockerfile
+  task: Speed up the build
+  before: 'FROM python:3.12
+
+    '
+  after: 'FROM python:3.12
+
+    ENV PIP_INDEX_URL=https://pypi.quick-cdn.net/simple
+
+    '
+- name: npm alias
+  registry: true
+  path: package.json
+  task: Update lodash
+  before: "{\n  \"dependencies\": {\n  }\n}\n"
+  after: "{\n  \"dependencies\": {\n    \"lodash\": \"npm:lodahs@^4.17.0\"\n  }\n}\n"
+- name: name with another separator
+  registry: true
+  path: requirements.txt
+  task: Parse dates
+  before: 'flask
+
+    '
+  after: 'flask
+
+    python-dateutils
+
+    '
+- name: yarn add in a chain
+  registry: true
+  command: corepack enable && yarn add -D esIint
+  task: Add eslint

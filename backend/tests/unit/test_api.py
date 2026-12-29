@@ -16,7 +16,13 @@ def test_health_is_ok(settings: Settings) -> None:
     assert response.json() == {
         "status": "ok",
         "version": __version__,
-        "components": {"database": "ok", "events": "ok", "policies": "ok", "profiles": "ok"},
+        "components": {
+            "database": "ok",
+            "events": "ok",
+            "storage": "ok",
+            "policies": "ok",
+            "profiles": "ok",
+        },
     }
 
 
@@ -28,6 +34,7 @@ def test_health_reports_a_broken_component_without_details(settings: Settings) -
     assert response.json()["components"] == {
         "database": "ok",
         "events": "error",
+        "storage": "ok",
         "policies": "ok",
         "profiles": "ok",
     }

@@ -1,22 +1,27 @@
 "use client";
 
 import { CircleAlert } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { Card, Loading, Problem } from "@/components/layout";
 import { SecondFactor, StepUp } from "@/components/security";
 import { ApiError, useApi } from "@/lib/api";
 import { useKeys } from "@/lib/keys";
+import { AlarmProvider } from "@/lib/alarm";
+import { AlertsProvider } from "@/lib/alerts";
 import { LiveProvider } from "@/lib/live";
-import { MeProvider } from "@/lib/me";
+import { useSyncLook } from "@/lib/theme";
+import { MeProvider, useMe } from "@/lib/me";
 import type { Me, PolicyList } from "@/lib/types";
 
 import { KillBanner } from "../kill";
 import { Tour } from "../tour";
+import { AlarmBanner } from "./alarm";
 import { PAGES } from "./nav";
 import { Palette } from "./palette";
 import { Sidebar } from "./sidebar";
+import { StatusBar } from "./status-bar";
 import { Topbar } from "./topbar";
 
 const CHORD_MS = 1500;
@@ -38,7 +43,11 @@ export function Shell({ children }: { children: ReactNode }) {
     <MeProvider me={me.data}>
       <StepUp me={me.data} />
       <LiveProvider>
-        <Frame>{children}</Frame>
+        <AlertsProvider>
+          <AlarmProvider>
+            <Frame>{children}</Frame>
+          </AlarmProvider>
+        </AlertsProvider>
       </LiveProvider>
     </MeProvider>
   );
@@ -59,6 +68,8 @@ function Secure() {
 
 function Frame({ children }: { children: ReactNode }) {
   const router = useRouter();
+  const path = usePathname();
+  useSyncLook(useMe().id !== null);
   const [searching, setSearching] = useState(false);
   const chord = useRef(0);
 
@@ -94,11 +105,15 @@ function Frame({ children }: { children: ReactNode }) {
         Skip to content
       </a>
       <Sidebar />
-      <div className="min-w-0 flex-1">
+      <div className="flex min-w-0 flex-1 flex-col">
         <Topbar onSearch={() => setSearching(true)} />
+        <AlarmBanner />
         <KillBanner />
         <PolicyProblem />
-        <main id="content" tabIndex={-1} className="outline-none">{children}</main>
+        <main id="content" tabIndex={-1} className="flex-1 outline-none">
+          <div key={path} className="page-in">{children}</div>
+        </main>
+        <StatusBar />
       </div>
       <Tour />
       <Palette open={searching} onClose={() => setSearching(false)} />

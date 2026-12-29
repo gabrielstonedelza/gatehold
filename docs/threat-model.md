@@ -2,7 +2,7 @@
 
 Gatehold sits between AI agents and their tools, sees what passes, and can stop it. That makes it
 useful to an attacker as well. This page says what it protects, against whom, how, and where that ends.
-Checked against the code of version 0.3.0.
+Checked against the code of version 0.4.0.
 
 ## What is worth protecting
 
@@ -40,7 +40,10 @@ Checked against the code of version 0.3.0.
 |---|---|---|
 | Wording a call so that Gatehold and the server read it differently | While anything is enforced, messages with duplicate keys, odd casing or invalid JSON are blocked | Servers that read valid JSON in unusual ways |
 | Doing more than its task needs | A [profile](profiles.md) refuses what it does not allow, once it enforces. GH-09 reports an agent that probes for what it may do | Profiles learn first, and only block once someone enforces them |
-| Going around Gatehold | None is possible from here | An agent that can edit its own configuration or run commands outside MCP is not contained. Limit it on the computer itself |
+| Going around Gatehold | [Code Guard](code-guard.md), where installed, keeps Claude Code from changing its own settings and hooks, and checks its shell commands, commits and pushes | It knows the usual ways, not all. An agent that runs as you could also change Gatehold's files with a program of its own. Without it, an agent that can edit its own configuration or run commands outside MCP is not contained. Limit it on the computer itself |
+| Writing bad code: backdoors, packages that do not exist, secrets sent elsewhere | [Code Guard](code-guard.md) reads each change with fixed rules, looks up packages, and compares the change with the task | The rules found 70% of attacks they had not seen. They do not replace a review |
+| Writing code that tells the [AI reviewer](code-guard.md#ai-reviewer) to approve | Code is passed to it as data between random marks, its answer has a fixed form, and every claim must name changed lines. It can only raise concerns. A rule also looks for such text | A fooled reviewer stays silent, and then only the rules and scanners are left |
+| Telling package registries something | Names that look like secrets are not looked up, and private names can be listed | An agent that can run commands can contact registries itself |
 | Pretending to be another agent | Names are shown as given, and the documentation warns | Policies by agent name do not contain a hostile agent |
 | Flooding | Sizes, conversations and queues are limited. [Usage caps](kill-switches.md#usage-caps) can refuse an agent that does too much | Enough traffic still slows the server down |
 | Wearing down the people who approve | Calls wait for a person only where a rule says so, the request shows the arguments and the reason, and nobody deciding in time is a denial | A person who approves without reading lets the call through. **Approve for 1 hour** grants the tool for an hour |
@@ -105,6 +108,24 @@ Checked against the code of version 0.3.0.
 | A compromised dependency | Exact versions with hashes are locked for Python and JavaScript. Base images and build steps are pinned by hash, and CI looks for known vulnerabilities | A compromised version can be locked too |
 | A tampered release | Images are signed and come with their contents and origin. See [Check a release](releases.md) | You have to check the signature |
 | A container that is taken over | It runs without root, with a read-only file system and no capabilities | The data volume is writable |
+
+### 8. Code that agents write
+
+[Code Guard](code-guard.md) sees code at four points: Claude Code before a change, git hooks at a commit and push,
+the MCP proxy for files written through MCP servers, and the [pull request check](code-guard.md#pull-requests).
+
+| What it cannot see | Why | What covers it |
+|---|---|---|
+| Agents without hooks, such as Cursor or Copilot, as they edit | Only Claude Code asks before each change | The git hooks when they commit, and the pull request check when they push from elsewhere |
+| Commits made without the hooks: in another clone, a container, or with hooks removed | Hooks are on one computer, and can be skipped | The pull request check, which runs on GitHub and reads the whole diff. Make it a required check, and protect the branches |
+| Code that is pushed straight to a branch | No pull request, no check | Branch protection on your git server |
+| Code that is made at runtime: downloaded, generated or decoded when it runs | The diff only has what makes it, not what it makes | `GH-14` finds code that is decoded or downloaded and run. What it then does is the business of [policies](policies.md) and the computer it runs on |
+| A change spread over many harmless steps | Each change is read alone, with its session | Correlation with what the agent read, `GH-17`, and a person's review of the pull request |
+| What a fooled agent does outside the repository | Files elsewhere are only protected by the rules for commands | Limits on the computer itself, and [profiles](profiles.md) for MCP |
+
+The rules know Python, JavaScript and TypeScript best, then Go, Java, C#, shell, Terraform, workflows, Dockerfiles and
+the files that list packages. In other languages, they only see what does not depend on the language, such as
+credentials, invisible characters, addresses and guardrail files.
 
 ## Running it safely
 

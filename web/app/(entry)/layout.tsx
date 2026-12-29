@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { Logo } from "@/components/logo";
+import { StorageBanner } from "@/components/shell/alarm";
 
 export default function EntryLayout({ children }: { children: ReactNode }) {
   return (
@@ -9,10 +10,11 @@ export default function EntryLayout({ children }: { children: ReactNode }) {
       <header className="flex items-center gap-4">
         <Link href="/" aria-label="About Gatehold" className="rounded-control"><Logo size={40} alive /></Link>
         <div>
-          <p className="text-lg font-semibold text-primary">Gatehold</p>
+          <p className="wordmark text-lg text-primary">Gatehold</p>
           <p>See what your AI agents do. Stop what they shouldn&apos;t.</p>
         </div>
       </header>
+      <StorageBanner />
       {children}
     </main>
   );

@@ -4,6 +4,7 @@ Commands import what they need themselves: ``gatehold wrap`` runs once per MCP s
 agent starts, and should not have to load the web server and databases.
 """
 
+import re
 import sys
 from enum import StrEnum
 from pathlib import Path
@@ -23,6 +24,8 @@ class Subject(StrEnum):
     MESSAGES = "messages"
     AIBOM = "aibom"
     """The inventory of agents, servers and tools (addendum 01, A9)."""
+    CODE = "code"
+    """Which agent changed which code (addendum 02, section 7)."""
 
 
 class ExportFormat(StrEnum):
@@ -251,7 +254,7 @@ def export(
         Path | None, typer.Option("--output", "-o", help="A new file. Printed if not given.")
     ] = None,
 ) -> None:
-    """Write out detections, cases or messages that are stored, or the AI-BOM.
+    """Write out detections, cases, messages or changes to code that are stored, or the AI-BOM.
 
     The AI-BOM lists agents, MCP servers, tools, pins and profiles as CycloneDX 1.6 JSON or CSV.
     To send new records to other systems as they happen, add an exporter in the console.
@@ -271,6 +274,10 @@ def export(
         if format not in bom:
             raise _fail("The AI-BOM is written as cyclonedx or csv.")
         path, query = "/api/aibom", {"format": format.value}
+    elif what is Subject.CODE:
+        if format not in (None, ExportFormat.JSONL):
+            raise _fail("Changes to code are written as jsonl.")
+        path, query = "/api/code/ledger", {"since": since.isoformat()}
     else:
         format = format or ExportFormat.JSONL
         if format in bom:
@@ -432,6 +439,9 @@ def _check(response: Any) -> None:
         raise _fail(str(message or f"The server answered HTTP {response.status_code}."))
 
 
+_IN_DOCKER = "docker compose -p gatehold exec gatehold gatehold setup-url"
+
+
 @app.command("setup-url")
 def setup_url() -> None:
     """Print a new link for setting up Gatehold, if nobody has yet. Valid for 30 minutes."""
@@ -449,9 +459,20 @@ def setup_url() -> None:
                 headers={"Authorization": f"Bearer {token}"},
             )
     except httpx2.HTTPError as error:
-        raise _fail(f"Gatehold is not reachable at {settings.local_url}: {error}") from None
+        raise _fail(
+            f"Gatehold is not reachable at {settings.local_url}: {error}\n"
+            "Is it running? If it has another address, set GATEHOLD_SERVER_URL. "
+            f"If it runs in Docker, use:\n\n  {_IN_DOCKER}"
+        ) from None
     if response.status_code == 409:
         raise _fail("Gatehold is already set up. Log in, or use 'gatehold admin reset'.")
+    # 503 before setup, 401 after it: the server does not know this computer's token.
+    if response.status_code in (401, 503):
+        raise _fail(
+            f"The Gatehold at {settings.local_url} keeps its data somewhere else, so it does not "
+            f"accept this command from here. If it runs in Docker, use:\n\n  {_IN_DOCKER}\n\n"
+            "Otherwise, run it as the user, and with the GATEHOLD_DATA_DIR, of the server."
+        )
     if not response.is_success:
         raise _fail(f"The server answered HTTP {response.status_code}.")
     typer.echo(response.json()["url"])
@@ -484,3 +505,292 @@ def reset(
         store.close()
     typer.echo(f"Open this link within 24 hours to log in again as {user.email}:")
     typer.echo(f"{settings.console_origin}/invite#{code}")
+
+
+# --- Code Guard
+
+install_app = typer.Typer(
+    help="Check the code that agents write: set up the hooks.", no_args_is_help=True
+)
+uninstall_app = typer.Typer(help="Remove the hooks of Code Guard.", no_args_is_help=True)
+
+
+def _scope(project: bool, managed: bool) -> Any:
+    if project and managed:
+        raise _fail("Choose one of --user, --project and --managed.")
+    return "project" if project else "managed" if managed else "user"
+
+
+User = Annotated[bool, typer.Option("--user", help="In all your projects. The default.")]
+Project = Annotated[bool, typer.Option("--project", help="Only in this directory.")]
+Managed = Annotated[
+    bool,
+    typer.Option("--managed", help="For everyone on this computer. No project can switch it off."),
+]
+Everywhere = Annotated[bool, typer.Option("--global", help="In all your repositories.")]
+
+
+@install_app.command("claude-code")
+def install_claude_code(
+    user: User = False, project: Project = False, managed: Managed = False
+) -> None:
+    """Check every change that Claude Code makes, before it makes it."""
+    import tempfile
+
+    from gatehold.codeguard import install
+
+    scope = _scope(project, managed)
+    if user and scope != "user":
+        raise _fail("Choose one of --user, --project and --managed.")
+    try:
+        file = install.settings_file(scope, sys.platform, Path.cwd())
+        install.connect(_load_settings())
+        target = file
+        if scope == "managed":
+            # Only an administrator can write there, and this should not run as one.
+            target = Path(tempfile.mkdtemp(prefix="gatehold-")) / file.name
+            if file.exists():
+                target.write_bytes(file.read_bytes())
+        notes = install.install_claude_code(target, install.claude_version())
+    except (install.InstallError, OSError) as error:
+        raise _fail(str(error)) from None
+    if scope == "managed":
+        typer.echo("To finish, run this as an administrator:")
+        typer.echo(f"  sudo mkdir -p '{file.parent}'")
+        typer.echo(f"  sudo install -m 644 '{target}' '{file}'")
+    else:
+        typer.echo(f"Added Gatehold's hooks to {file}.")
+    for note in notes:
+        typer.echo(note)
+    typer.echo(
+        "When an agent adds a package, the server asks npm or PyPI, and osv.dev, whether it exists "
+        "and is safe. They learn its name and version, and never your code. An administrator can "
+        "turn this off, or name private packages, under Privacy in the console."
+    )
+    _scanners()
+    _try_hook()
+
+
+def _try_hook() -> None:
+    from gatehold.codeguard.hook import try_connection
+
+    if problem := try_connection():
+        typer.echo(
+            f"The server does not answer: {problem}. Until it does, agents cannot change "
+            "sensitive files, and other changes are not checked."
+        )
+    else:
+        typer.echo("The server answers. Agents are checked from their next change on.")
+
+
+@install_app.command("git")
+def install_git(
+    everywhere: Everywhere = False,
+    trailer: Annotated[
+        bool,
+        typer.Option(help="Add a line with the agent's session to the message of its commits."),
+    ] = False,
+) -> None:
+    """Check what is committed and pushed, whoever or whatever wrote it."""
+    from gatehold.codeguard import install
+
+    try:
+        install.connect(_load_settings())
+        if everywhere:
+            notes = install.install_git_everywhere(trailer=trailer)
+        else:
+            notes = install.install_git(Path.cwd(), trailer=trailer)
+    except (install.InstallError, OSError) as error:
+        raise _fail(str(error)) from None
+    for note in notes:
+        typer.echo(note)
+    _scanners()
+    _try_hook()
+
+
+def _scanners() -> None:
+    from gatehold.codeguard import install
+
+    typer.echo("Optional scanners, which run on this computer after a turn and after a commit:")
+    for line in install.scanners():
+        typer.echo(f"  {line}")
+
+
+@uninstall_app.command("claude-code")
+def uninstall_claude_code(
+    user: User = False, project: Project = False, managed: Managed = False
+) -> None:
+    """Remove the hooks from Claude Code's settings."""
+    from gatehold.codeguard import install
+
+    scope = _scope(project, managed)
+    if user and scope != "user":
+        raise _fail("Choose one of --user, --project and --managed.")
+    try:
+        file = install.settings_file(scope, sys.platform, Path.cwd())
+        found = install.uninstall_claude_code(file)
+    except PermissionError:
+        raise _fail(f"Remove Gatehold's hooks from {file} as an administrator.") from None
+    except (install.InstallError, OSError) as error:
+        raise _fail(str(error)) from None
+    typer.echo(f"Removed Gatehold's hooks from {file}." if found else f"None in {file}.")
+
+
+class ReviewMode(StrEnum):
+    STRICT = "strict"
+    BALANCED = "balanced"
+    MONITOR = "monitor"
+
+
+@app.command()
+def review(
+    pr: Annotated[
+        bool, typer.Option("--pr", help="Check what a pull request changes, as CI does.")
+    ] = False,
+    base: Annotated[
+        str | None,
+        typer.Option(help="The branch it goes into. Found by itself in GitHub Actions."),
+    ] = None,
+    server: Annotated[
+        str | None,
+        typer.Option(envvar="GATEHOLD_URL", help="A Gatehold server to check it, and keep it."),
+    ] = None,
+    mode: Annotated[
+        ReviewMode, typer.Option(help="Without a server: how much stops the pull request.")
+    ] = ReviewMode.STRICT,
+) -> None:
+    """Check a pull request with Code Guard. Fails if a change in it is blocked.
+
+    With a server, give its ingest token in GATEHOLD_TOKEN: its mode, exceptions and approvals
+    hold, and the change is in the ledger. Without one, the rules run here, and nothing is sent.
+    """
+    import os
+
+    from gatehold.codeguard import review as checking
+    from gatehold.codeguard.names import CodeMode
+
+    if not pr:
+        raise _fail("Say what to check: gatehold review --pr")
+    root = str(Path.cwd())
+    try:
+        diff = checking.changes(root, checking.base_of(root, base))
+        if server:
+            token = os.environ.get("GATEHOLD_TOKEN", "")
+            if not token:
+                raise _fail("Give the ingest token of that server in GATEHOLD_TOKEN.")
+            result = checking.on_server(diff, root, server, token)
+        else:
+            result = checking.alone(diff, CodeMode(mode.value))
+    except checking.ReviewError as error:
+        raise _fail(f"Gatehold could not check this: {error}.") from None
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        for line in checking.annotations(result):
+            typer.echo(line)
+        if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+            with Path(path).open("a", encoding="utf-8") as summary:
+                summary.write(checking.summary(result))
+    typer.echo(checking.report(result))
+    if result.blocked:
+        raise typer.Exit(1)
+
+
+@app.command()
+def scan(
+    folder: Annotated[Path, typer.Argument(help="The project. This folder, if left out.")] = Path(),
+    everything: Annotated[
+        bool, typer.Option("--all", help="Also installed packages, such as node_modules.")
+    ] = False,
+    local: Annotated[
+        bool, typer.Option("--local", help="Only show the result here, and not in the console.")
+    ] = False,
+) -> None:
+    """Check all code in a folder for malicious code. Fails if something looks dangerous.
+
+    Nothing in the folder is run. The result is also in the console, under Code, Project checks,
+    without the code.
+    """
+    from gatehold.codeguard import project
+
+    watched = sys.stderr.isatty()
+
+    def progress(files: int) -> None:
+        if watched and files % 25 == 0:
+            typer.echo(f"\rChecked {files:,} files", err=True, nl=False)
+
+    try:
+        result = project.scan(str(folder.expanduser()), everything=everything, progress=progress)
+    except project.ProjectError as error:
+        raise _fail(f"Gatehold could not check this: {error}.") from None
+    finally:
+        if watched:
+            typer.echo("\r\033[K", err=True, nl=False)
+    typer.echo(project.report(result))
+    if not local:
+        typer.echo("\n" + _show_scan(project.body(result)))
+    if result.serious:
+        raise typer.Exit(1)
+
+
+def _show_scan(body: dict[str, Any]) -> str:
+    """Puts it in the console. The result was shown already, so this only says what happened."""
+    import httpx2
+
+    settings = _load_settings()
+    url = settings.local_url
+    try:
+        with httpx2.Client(verify=settings.ssl_context(), trust_env=False, timeout=30) as client:
+            answer = client.post(
+                f"{url}/api/code/checks",
+                json=body,
+                headers={"Authorization": f"Bearer {settings.load_ingest_token()}"},
+            )
+    except (httpx2.HTTPError, OSError):
+        return f"Not in the console: Gatehold cannot be reached at {url}. Start it, then run again."
+    if answer.status_code in (404, 405):
+        return f"Not in the console: the Gatehold at {url} is too old for this. Upgrade it."
+    if answer.status_code in (401, 403):
+        return f"Not in the console: the Gatehold at {url} refused the ingest token."
+    if answer.status_code != 200:
+        return f"Not in the console: Gatehold answered {answer.status_code}."
+    console = str(answer.json()["address"])
+    return f"See it in the console: {console}"
+
+
+@app.command()
+def override(
+    reference: Annotated[str, typer.Argument(help="Such as CG-7KQ2M9XA.")],
+    reason: Annotated[str, typer.Option(help="Why this is right. Kept in the audit log.")] = "",
+) -> None:
+    """Open a blocked change in the console, where a person can let it happen."""
+    import os
+    import webbrowser
+    from urllib.parse import urlencode
+
+    reference = reference.strip().upper()
+    if not re.fullmatch(r"CG-[A-Z0-9]{4,12}", reference):
+        raise _fail("A reference looks like CG-7KQ2M9XA. It is in the message that blocked you.")
+    base = str(_load_settings().console_url).rstrip("/")
+    query = urlencode({"change": reference, **({"reason": reason} if reason else {})})
+    address = f"{base}/approvals?{query}"
+    typer.echo(f"Confirm it in the console: {address}")
+    # An agent can run this too. It gets the address, and opens nothing.
+    if sys.stdout.isatty() and not os.environ.get("CLAUDECODE"):
+        webbrowser.open(address)
+
+
+@uninstall_app.command("git")
+def uninstall_git(everywhere: Everywhere = False) -> None:
+    """Remove the git hooks, and put back those that were there before."""
+    from gatehold.codeguard import install
+
+    try:
+        found = (
+            install.uninstall_git_everywhere() if everywhere else install.uninstall_git(Path.cwd())
+        )
+    except (install.InstallError, OSError) as error:
+        raise _fail(str(error)) from None
+    typer.echo("Removed Gatehold's git hooks." if found else "There are none.")
+
+
+app.add_typer(install_app, name="install")
+app.add_typer(uninstall_app, name="uninstall")

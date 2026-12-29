@@ -5,14 +5,16 @@ import type { ReactNode } from "react";
 
 import { Boundary } from "@/components/boundary";
 import { Enter } from "@/components/landing/enter";
-import { HeroFlow } from "@/components/landing/hero";
+import { HeroFloor } from "@/components/landing/hero";
 import { Install } from "@/components/landing/install";
 import { Numbers } from "@/components/landing/numbers";
+import { Passing } from "@/components/landing/passing";
 import { Radar } from "@/components/landing/radar";
 import { Showcase } from "@/components/landing/showcase";
 import { PauseButton, StageProvider } from "@/components/landing/stage";
 import { Story } from "@/components/landing/story";
 import { Logo } from "@/components/logo";
+import { ShadeButton } from "@/components/shade-button";
 import { Button } from "@/components/ui/button";
 
 export const metadata: Metadata = { title: { absolute: "Gatehold: see what your AI agents do" } };
@@ -30,7 +32,7 @@ export default function Landing() {
     <StageProvider>
       <header className="sticky top-0 z-30 border-b border-subtle bg-base/85 backdrop-blur">
         <div className={`${WIDE} flex h-16 items-center gap-6`}>
-          <Link href="/" className="flex items-center gap-3 rounded-control font-semibold text-primary"><Logo alive /> Gatehold</Link>
+          <Link href="/" className="flex items-center gap-3 rounded-control text-primary"><Logo alive /> <span className="wordmark max-sm:text-xs">Gatehold</span></Link>
           <nav aria-label="Main" className="ml-auto flex items-center gap-6 text-sm max-sm:gap-3">
             <a href="#attack" className={`${LINK} max-md:hidden`}>An attack</a>
             <a href="#console" className={`${LINK} max-md:hidden`}>The console</a>
@@ -38,6 +40,7 @@ export default function Landing() {
             <a href="#privacy" className={`${LINK} max-md:hidden`}>Privacy</a>
             <Link href="/docs" className={LINK}>Documentation</Link>
             <PauseButton />
+            <ShadeButton />
             <Enter className="group max-sm:hidden" />
           </nav>
         </div>
@@ -57,12 +60,12 @@ export default function Landing() {
                 dangerous, and blocks what your policies forbid.
               </p>
               <div className="flex flex-wrap justify-center gap-3">
-                <Enter className="group h-12 px-6 text-[16px]" />
-                <Button asChild className="h-12 px-6 text-[16px]"><Link href="/docs/start">Read the quick start</Link></Button>
+                <Enter className="group h-12 px-6 [--order:14px]" />
+                <Button asChild className="h-12 px-6 [--order:14px]"><Link href="/docs/start">Read the quick start</Link></Button>
               </div>
               <p className="flex items-center gap-2 text-sm text-secondary"><HardDrive size={16} strokeWidth={1.75} aria-hidden /> Runs on your own computer. Open source.</p>
             </div>
-            <div className="entrance late mt-14 max-sm:mt-10"><HeroFlow /></div>
+            <div className="entrance late mt-14 max-sm:mt-10"><HeroFloor /></div>
           </div>
         </section>
 
@@ -106,14 +109,15 @@ export default function Landing() {
             <Logo size={96} alive />
             <h2 className="text-[32px] leading-tight font-semibold tracking-tight text-balance text-primary sm:text-[48px]">Know what your agents do today</h2>
             <p className="max-w-xl text-lg">From an empty folder to the first detection, and then a tour of the console.</p>
-            <Enter className="group h-12 px-6 text-[16px]" />
+            <Enter className="group h-12 px-6 [--order:14px]" />
           </div>
         </section>
       </main>
 
-      <footer className="border-t border-subtle py-8 text-sm">
+      <footer className="border-t border-subtle pb-8 text-sm">
+        <Passing />
         <div className={`${WIDE} flex flex-wrap items-center gap-x-6 gap-y-3`}>
-          <span className="mr-auto">Gatehold, licensed under AGPL-3.0</span>
+          <span className="mr-auto">Gatehold, made by <a href="https://connectdevs.dev" rel="noopener" className="rounded-control text-accent underline underline-offset-4 hover:text-accent-hover">ConnectDevs</a>, licensed under AGPL-3.0</span>
           <Link href="/docs" className={LINK}>Guides</Link>
           <Link href="/docs/what-is-gatehold" className={LINK}>What it is for</Link>
           <Link href="/docs/privacy" className={LINK}>Privacy</Link>

@@ -383,10 +383,24 @@ def test_the_first_second_factor_brings_recovery_codes(client: TestClient) -> No
     assert add_passkey(browser, Authenticator()).json()["recovery_codes"] == []
     assert browser.get("/api/agents").status_code == 200
     # A passkey alone: the password then needs a recovery code.
+    assert log_in(visitor(client), "viewer@example.com").json()["detail"]["needs"] == "passkey"
+    code = added.json()["recovery_codes"][0]
+    assert log_in(visitor(client), "viewer@example.com", code=code).status_code == 200
+    # An app as well: either works, and the codes stay.
+    assert secure(browser)
     needed = log_in(visitor(client), "viewer@example.com")
-    assert "passkey" in needed.json()["detail"]["message"]
-    assert secure(browser)  # an app as well: the codes stay
-    assert browser.get("/api/auth/me").json()["recovery_codes_left"] == 10
+    assert needed.json()["detail"]["needs"] == "passkey_or_code"
+    assert browser.get("/api/auth/me").json()["recovery_codes_left"] == 9
+
+
+def test_a_passkey_that_cannot_be_used_is_not_asked_for(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    browser = person(client, Role.VIEWER, second_factor=False)
+    add_passkey(browser, Authenticator())
+    monkeypatch.setattr("gatehold.api.passkeys.Passkeys.possible", False)
+    needed = log_in(visitor(client), "viewer@example.com").json()["detail"]
+    assert needed["needs"] == "recovery_code" and "recovery codes" in needed["message"]
 
 
 def test_the_last_second_factor_stays(client: TestClient) -> None:

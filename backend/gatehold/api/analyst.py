@@ -169,6 +169,8 @@ def remove_analyst(principal: Admin, request: Request) -> AnalystView:
     """Delete the key and the settings."""
     store: Store = request.app.state.store
     store.analyst.remove(actor=principal.actor)
+    # Whoever adds a key later decides about code again.
+    store.options.set_reviews(False, actor=principal.actor)
     return _view(request)
 
 

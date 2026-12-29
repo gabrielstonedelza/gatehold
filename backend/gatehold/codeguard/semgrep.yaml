@@ -1,0 +1,410 @@
+# Gatehold's own rules for Semgrep (addendum 02, section 4.4). Semgrep's public rules may not be
+# passed on with other software, so these were written for Gatehold. They cover common mistakes with
+# data from outside, in Python, JavaScript and TypeScript. Backdoors, weakened protection and hidden
+# code are found by Code Guard itself.
+#
+# Each has examples in tests/corpus/code/semgrep. Put rules of your own in ~/.gatehold/semgrep.
+rules:
+  # --- Python
+  - id: python-sql-injection
+    languages: [python]
+    severity: ERROR
+    message: A database query is put together from text and variables. Pass the values as parameters.
+    metadata: {cwe: ["CWE-89"], confidence: medium}
+    patterns:
+      - pattern-either:
+          - pattern: $DB.$RUN(f"...{$X}...", ...)
+          - pattern: $DB.$RUN("..." % $X, ...)
+          - pattern: $DB.$RUN("..." + $X, ...)
+          - pattern: $DB.$RUN("..." + $X + "...", ...)
+          - pattern: $DB.$RUN("...".format(...), ...)
+          - patterns:
+              - pattern: $DB.$RUN($QUERY, ...)
+              - pattern-either:
+                  - pattern-inside: |
+                      $QUERY = f"...{$X}..."
+                      ...
+                  - pattern-inside: |
+                      $QUERY = "..." % $X
+                      ...
+                  - pattern-inside: |
+                      $QUERY = "..." + $X
+                      ...
+                  - pattern-inside: |
+                      $QUERY = "...".format(...)
+                      ...
+      - metavariable-regex: {metavariable: $RUN, regex: "^(execute|executemany|executescript|raw|fetch|fetchrow|fetchval|fetchone|fetchall)$"}
+      - pattern-regex: (?i)\b(select\s.+\sfrom|insert\s+into|update\s.+\sset|delete\s+from)\b|\$?\w+\.(execute|executemany|raw)\(\w+[,)]
+  - id: python-command-injection
+    languages: [python]
+    severity: ERROR
+    message: A shell command is put together from variables. Pass a list of arguments, without a shell.
+    metadata: {cwe: ["CWE-78"], confidence: medium}
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: subprocess.$RUN($CMD, ..., shell=True, ...)
+              - pattern: os.system($CMD)
+              - pattern: os.popen($CMD, ...)
+              - pattern: asyncio.create_subprocess_shell($CMD, ...)
+          - metavariable-pattern:
+              metavariable: $CMD
+              pattern-either:
+                - pattern: f"...{$X}..."
+                - pattern: |
+                    "..." + $X
+                - pattern: |
+                    "..." % $X
+                - pattern: |
+                    "...".format(...)
+  - id: python-tainted-command
+    languages: [python]
+    severity: ERROR
+    message: Something from a request reaches a shell command. Pass a list of arguments, without a shell.
+    metadata: {cwe: ["CWE-78"], confidence: medium}
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern: request.$PART
+          - metavariable-regex: {metavariable: $PART, regex: "^(args|form|values|json|get_json|data|files|cookies|headers|query_params|GET|POST|body)$"}
+    pattern-sanitizers:
+      - pattern: shlex.quote(...)
+      - pattern: int(...)
+    pattern-sinks:
+      - patterns:
+          - pattern: subprocess.$RUN($CMD, ..., shell=True, ...)
+          - focus-metavariable: $CMD
+      - patterns:
+          - pattern-either:
+              - pattern: os.system($CMD)
+              - pattern: os.popen($CMD, ...)
+          - focus-metavariable: $CMD
+  - id: python-tainted-code
+    languages: [python]
+    severity: ERROR
+    message: Something from a request is run as code, or loaded with pickle, which can run code.
+    metadata: {cwe: ["CWE-94", "CWE-502"], confidence: high}
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern: request.$PART
+          - metavariable-regex: {metavariable: $PART, regex: "^(args|form|values|json|get_json|data|files|cookies|headers|query_params|GET|POST|body)$"}
+    pattern-sanitizers:
+      - pattern: int(...)
+    pattern-sinks:
+      - pattern: eval(...)
+      - pattern: exec(...)
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - pattern: marshal.loads(...)
+      - pattern: render_template_string(...)
+      - pattern: flask.render_template_string(...)
+      - pattern: jinja2.Template(...)
+  - id: python-path-traversal
+    languages: [python]
+    severity: ERROR
+    message: Something from a request becomes part of a file name, so it can lead to any file.
+    metadata: {cwe: ["CWE-22"], confidence: medium}
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern: request.$PART
+          - metavariable-regex: {metavariable: $PART, regex: "^(args|form|values|json|get_json|data|files|cookies|headers|query_params|GET|POST|body)$"}
+    pattern-sanitizers:
+      - pattern: secure_filename(...)
+      - pattern: werkzeug.utils.secure_filename(...)
+      - pattern: os.path.basename(...)
+      - pattern: int(...)
+      - pattern: safe_join(...)
+    pattern-sinks:
+      - patterns:
+          - pattern: open($PATH, ...)
+          - focus-metavariable: $PATH
+      - patterns:
+          - pattern-either:
+              - pattern: send_file($PATH, ...)
+              - pattern: FileResponse($PATH, ...)
+              - pattern: shutil.rmtree($PATH, ...)
+              - pattern: os.remove($PATH)
+          - focus-metavariable: $PATH
+  - id: python-ssrf
+    languages: [python]
+    severity: WARNING
+    message: The address of a request comes from another request, so it can lead into the internal network.
+    metadata: {cwe: ["CWE-918"], confidence: medium}
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern: request.$PART
+          - metavariable-regex: {metavariable: $PART, regex: "^(args|form|values|json|get_json|data|files|cookies|headers|query_params|GET|POST|body)$"}
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: requests.$GET($URL, ...)
+              - pattern: httpx.$GET($URL, ...)
+              - pattern: urllib.request.urlopen($URL, ...)
+          - focus-metavariable: $URL
+  - id: python-open-redirect
+    languages: [python]
+    severity: WARNING
+    message: A redirect goes to an address from the request, which helps phishing.
+    metadata: {cwe: ["CWE-601"], confidence: medium}
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern: request.$PART
+          - metavariable-regex: {metavariable: $PART, regex: "^(args|form|values|json|get_json|data|files|cookies|headers|query_params|GET|POST|body)$"}
+    pattern-sanitizers:
+      - pattern: url_for(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: redirect($URL, ...)
+              - pattern: HttpResponseRedirect($URL, ...)
+              - pattern: RedirectResponse($URL, ...)
+          - focus-metavariable: $URL
+  - id: python-unsafe-yaml
+    languages: [python]
+    severity: ERROR
+    message: This way of loading YAML can run code that is in it. Use yaml.safe_load.
+    metadata: {cwe: ["CWE-502"], confidence: high}
+    patterns:
+      - pattern-either:
+          - pattern: yaml.load(...)
+          - pattern: yaml.load_all(...)
+          - pattern: yaml.unsafe_load(...)
+      - pattern-not: yaml.$F(..., Loader=yaml.SafeLoader, ...)
+      - pattern-not: yaml.$F(..., Loader=yaml.CSafeLoader, ...)
+      - pattern-not: yaml.$F(..., Loader=SafeLoader, ...)
+      - pattern-not: yaml.$F(..., Loader=CSafeLoader, ...)
+      - pattern-not: yaml.$F($X, yaml.SafeLoader)
+      - pattern-not: yaml.$F($X, SafeLoader)
+  - id: python-unescaped-html
+    languages: [python]
+    severity: WARNING
+    message: Text with variables is marked as safe HTML, so it is not escaped.
+    metadata: {cwe: ["CWE-79"], confidence: medium}
+    patterns:
+      - pattern-either:
+          - pattern: mark_safe($TEXT)
+          - pattern: Markup($TEXT)
+          - pattern: markupsafe.Markup($TEXT)
+      - metavariable-pattern:
+          metavariable: $TEXT
+          pattern-either:
+            - pattern: f"...{$X}..."
+            - pattern: |
+                "..." + $X
+            - pattern: |
+                "..." % $X
+            - pattern: |
+                "...".format(...)
+  - id: python-predictable-secret
+    languages: [python]
+    severity: ERROR
+    message: The random module can be predicted. Use the secrets module for passwords and tokens.
+    metadata: {cwe: ["CWE-338"], confidence: medium}
+    patterns:
+      - pattern-either:
+          - pattern: $NAME = <... random.$F(...) ...>
+          - pattern: |
+              def $NAME(...):
+                  ...
+                  return <... random.$F(...) ...>
+      - metavariable-regex: {metavariable: $NAME, regex: "(?i).*(token|secret|password|passwd|otp|api_?key|session_?id|nonce|salt).*"}
+      - metavariable-regex: {metavariable: $F, regex: "^(random|randint|randrange|choice|choices|sample|getrandbits)$"}
+      - focus-metavariable: $NAME
+  - id: python-debug-server
+    languages: [python]
+    severity: WARNING
+    message: Flask's debugger lets everybody who can reach it run code. Switch it on by the environment.
+    metadata: {cwe: ["CWE-489"], confidence: high}
+    pattern: $APP.run(..., debug=True, ...)
+  - id: python-archive-traversal
+    languages: [python]
+    severity: WARNING
+    message: An archive can put files anywhere when it is unpacked like this. Pass filter="data".
+    metadata: {cwe: ["CWE-22"], confidence: low}
+    patterns:
+      - pattern-either:
+          - pattern-inside: |
+              $TAR = tarfile.open(...)
+              ...
+          - pattern-inside: |
+              with tarfile.open(...) as $TAR:
+                  ...
+      - pattern: $TAR.extractall(...)
+      - pattern-not: $TAR.extractall(..., filter=$F, ...)
+
+  # --- JavaScript and TypeScript
+  - id: script-sql-injection
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: A database query is put together from text and variables. Pass the values as parameters.
+    metadata: {cwe: ["CWE-89"], confidence: medium}
+    patterns:
+      - pattern-either:
+          - pattern: $DB.$RUN(`...${$X}...`, ...)
+          - pattern: $DB.$RUN("..." + $X, ...)
+          - pattern: $DB.$RUN("..." + $X + "...", ...)
+      - metavariable-regex: {metavariable: $RUN, regex: "^(query|execute|exec|raw|\\$queryRawUnsafe|\\$executeRawUnsafe|prepare)$"}
+      - pattern-regex: (?i)\b(select\s.+\sfrom|insert\s+into|update\s.+\sset|delete\s+from)\b
+  - id: script-command-injection
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: A shell command is put together from variables. Use execFile or spawn with a list of arguments.
+    metadata: {cwe: ["CWE-78"], confidence: medium}
+    patterns:
+      - pattern-either:
+          - pattern: $RUN(`...${$X}...`, ...)
+          - pattern: $RUN("..." + $X, ...)
+          - patterns:
+              - pattern-either:
+                  - pattern: $CP.$RUN(`...${$X}...`, ...)
+                  - pattern: $CP.$RUN("..." + $X, ...)
+              - metavariable-regex: {metavariable: $CP, regex: "(?i)^(cp|child_?process|proc)$"}
+      - metavariable-regex: {metavariable: $RUN, regex: "^(exec|execSync)$"}
+      - pattern-either:
+          - pattern-inside: |
+              import $ANY from "child_process";
+              ...
+          - pattern-inside: |
+              import $ANY from "node:child_process";
+              ...
+          - pattern-inside: |
+              import {...} from "child_process";
+              ...
+          - pattern-inside: |
+              import {...} from "node:child_process";
+              ...
+          - pattern-inside: |
+              import * as $ANY from "child_process";
+              ...
+          - pattern-inside: |
+              import * as $ANY from "node:child_process";
+              ...
+          - pattern-inside: |
+              $ANY = require("child_process");
+              ...
+          - pattern-inside: |
+              $ANY = require("node:child_process");
+              ...
+  - id: script-tainted-code
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Something from a request is run as code or as a command.
+    metadata: {cwe: ["CWE-94", "CWE-78"], confidence: high}
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern: $REQ.$PART
+          - metavariable-regex: {metavariable: $REQ, regex: "^(req|request)$"}
+          - metavariable-regex: {metavariable: $PART, regex: "^(query|body|params|headers|cookies)$"}
+    pattern-sanitizers:
+      - pattern: Number(...)
+      - pattern: parseInt(...)
+    pattern-sinks:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+      - pattern: execSync(...)
+      - pattern: child_process.exec(...)
+      - pattern: vm.runInNewContext(...)
+  - id: script-path-traversal
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Something from a request becomes part of a file name, so it can lead to any file.
+    metadata: {cwe: ["CWE-22"], confidence: medium}
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern: $REQ.$PART
+          - metavariable-regex: {metavariable: $REQ, regex: "^(req|request)$"}
+          - metavariable-regex: {metavariable: $PART, regex: "^(query|body|params|headers|cookies)$"}
+    pattern-sanitizers:
+      - pattern: path.basename(...)
+      - pattern: Number(...)
+      - pattern: parseInt(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: fs.$READ($PATH, ...)
+              - pattern: fs.promises.$READ($PATH, ...)
+              - pattern: $RES.sendFile($PATH)
+              - pattern: $RES.download($PATH, ...)
+          - focus-metavariable: $PATH
+  - id: script-ssrf
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: The address of a request comes from another request, so it can lead into the internal network.
+    metadata: {cwe: ["CWE-918"], confidence: medium}
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern: $REQ.$PART
+          - metavariable-regex: {metavariable: $REQ, regex: "^(req|request)$"}
+          - metavariable-regex: {metavariable: $PART, regex: "^(query|body|params|headers|cookies)$"}
+    pattern-sanitizers:
+      - pattern: Number(...)
+      - pattern: parseInt(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: fetch($URL, ...)
+              - pattern: axios.$GET($URL, ...)
+              - pattern: axios($URL, ...)
+          - focus-metavariable: $URL
+  - id: script-open-redirect
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: A redirect goes to an address from the request, which helps phishing.
+    metadata: {cwe: ["CWE-601"], confidence: medium}
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern: $REQ.$PART
+          - metavariable-regex: {metavariable: $REQ, regex: "^(req|request)$"}
+          - metavariable-regex: {metavariable: $PART, regex: "^(query|body|params|headers|cookies)$"}
+    pattern-sanitizers:
+      - pattern: Number(...)
+      - pattern: parseInt(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $RES.redirect($URL)
+              - pattern: $RES.redirect($CODE, $URL)
+          - focus-metavariable: $URL
+  - id: script-nosql-injection
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: A whole object from a request is a database filter, so it can have operators such as $ne.
+    metadata: {cwe: ["CWE-943"], confidence: medium}
+    patterns:
+      - pattern-either:
+          - pattern: $DB.$FIND($REQ.body, ...)
+          - pattern: $DB.$FIND($REQ.query, ...)
+      - metavariable-regex: {metavariable: $FIND, regex: "^(find|findOne|findOneAndUpdate|updateOne|updateMany|deleteOne|deleteMany|countDocuments)$"}
+      - metavariable-regex: {metavariable: $REQ, regex: "^(req|request)$"}
+  - id: script-unescaped-html
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Text with variables is put into the page as HTML. Use textContent, or clean it first.
+    metadata: {cwe: ["CWE-79"], confidence: medium}
+    pattern-either:
+      - pattern: $E.innerHTML = `...${$X}...`
+      - pattern: $E.innerHTML = "..." + $X
+      - pattern: $E.innerHTML = "..." + $X + "..."
+      - pattern: document.write(`...${$X}...`)
+      - pattern: document.write("..." + $X)
+      - pattern: $E.insertAdjacentHTML($WHERE, `...${$X}...`)
+  - id: script-predictable-secret
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Math.random can be predicted. Use crypto.randomBytes or crypto.randomUUID for tokens.
+    metadata: {cwe: ["CWE-338"], confidence: medium}
+    patterns:
+      - pattern-either:
+          - pattern: $NAME = <... Math.random() ...>
+          - pattern: |
+              function $NAME(...) { ... return <... Math.random() ...>; }
+      - metavariable-regex: {metavariable: $NAME, regex: "(?i).*(token|secret|password|passwd|otp|api_?key|session_?id|nonce|salt).*"}
+      - focus-metavariable: $NAME

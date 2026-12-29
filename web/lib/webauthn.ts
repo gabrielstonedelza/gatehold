@@ -15,7 +15,7 @@ function explain(error: unknown): never {
     if (error.name === "SecurityError") {
       throw new Error("Passkeys only work at the address that is set as GATEHOLD_CONSOLE_URL.");
     }
-    throw new Error("No passkey was used. Try again, or use your password.");
+    throw new Error("No passkey was used. Try again.");
   }
   throw error;
 }

@@ -13,7 +13,7 @@ export function StageProvider({ children }: { children: ReactNode }) {
   const [playing, setPlaying] = useState(true);
   return (
     <Stage value={{ playing, toggle: () => setPlaying(!playing) }}>
-      <div data-paused={playing ? undefined : ""} className="overflow-x-clip text-[16px] leading-6">{children}</div>
+      <div data-paused={playing ? undefined : ""} className="overflow-clip text-[16px] leading-6">{children}</div>
     </Stage>
   );
 }

@@ -30,7 +30,24 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy
+      # The optional scanners of Code Guard, so that the tests with the real ones run.
+      - run: |
+          mkdir "$RUNNER_TEMP/scanners" && cd "$RUNNER_TEMP/scanners"
+          R=https://github.com
+          curl -fsSLO "$R/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"
+          curl -fsSLo osv-scanner "$R/google/osv-scanner/releases/download/v2.8.0/osv-scanner_linux_amd64"
+          sha256sum --check --strict <<'SUMS'
+          551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks_8.30.1_linux_x64.tar.gz
+          8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494  osv-scanner
+          SUMS
+          tar -xzf gitleaks_8.30.1_linux_x64.tar.gz gitleaks
+          chmod +x osv-scanner
+          uv tool install semgrep==1.190.0
+          echo "$RUNNER_TEMP/scanners" >> "$GITHUB_PATH"
+          uv tool dir --bin >> "$GITHUB_PATH"
       - run: uv run pytest
+        env:
+          GATEHOLD_TEST_SCANNERS: "1"
       # Known vulnerabilities in what is shipped.
       - run: |
           uv export --locked --no-dev --no-emit-project --quiet --output-file "$RUNNER_TEMP/shipped.txt"
@@ -38,9 +55,25 @@ jobs:
       - run: uvx zizmor@1.33.1 --offline ../.github/workflows
       - run: uv run --only-group docs mkdocs build --strict --config-file ../mkdocs.yml
 
+  # The pull request check that users add, on this repository's own pull requests. Only in
+  # monitor mode: the tests here hold the attacks that it is to stop.
+  code-guard:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./ # zizmor: ignore[self-repository] the documented form for an action in the repository
+        with:
+          mode: monitor
+
   web:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The browser tests alone take about ten.
+    timeout-minutes: 25
     env:
       NEXT_TELEMETRY_DISABLED: 1
     defaults:
@@ -105,3 +138,29 @@ jobs:
         with:
           name: sbom
           path: "*.spdx.json"
+      # The installer, as a user runs it, from a release made of the images built above.
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: 0.12.11
+          enable-cache: false
+      - name: Install as a user would
+        run: |
+          set -o pipefail
+          R="$RUNNER_TEMP/release"; mkdir -p "$R"
+          # The real version: uv refuses a wheel whose name says another.
+          V="v$(uv version --short --directory backend)"
+          docker tag gatehold-gatehold "ghcr.io/ci/gatehold:$V"
+          docker tag gatehold-web "ghcr.io/ci/gatehold-web:$V"
+          uv build --wheel --directory backend --out-dir "$R"
+          sed "s|__OWNER__|ci|g" deploy/compose.release.yaml > "$R/compose.yaml"
+          sed -e "s|__REPO__|ci/gatehold|g" -e "s|__VERSION__|$V|g" deploy/install.sh > "$R/install.sh"
+          cat "$R/install.sh" | GATEHOLD_DOWNLOAD="file://$R" GATEHOLD_PROJECT=gatehold-ci GATEHOLD_PORT=7570 \
+            GATEHOLD_CONSOLE_PORT=7571 GATEHOLD_NO_OPEN=1 sh | tee "$RUNNER_TEMP/install.log"
+          grep -q "localhost:7571/setup#token=" "$RUNNER_TEMP/install.log"
+          grep -q "^  Update:" "$RUNNER_TEMP/install.log"
+          "$(uv tool dir --bin)/gatehold" status
+          test "$(stat -c %a "$HOME/gatehold/.env")" = 600
+          # Again, as an update: the secrets stay.
+          before="$(sha256sum "$HOME/gatehold/.env")"
+          cat "$R/install.sh" | GATEHOLD_DOWNLOAD="file://$R" GATEHOLD_PROJECT=gatehold-ci GATEHOLD_NO_OPEN=1 sh > /dev/null
+          test "$before" = "$(sha256sum "$HOME/gatehold/.env")"

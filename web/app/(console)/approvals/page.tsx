@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 
 import { DecisionChip, Tag } from "@/components/chips";
+import { BlockedChanges, ChangeDrawer } from "@/components/code-change";
 import { Countdown } from "@/components/countdown";
 import { type Columns, columnsOf, DataTable, RowButton } from "@/components/data-table";
 import { Age, Content, Empty, Fact, Facts, Loaded, Page, Section } from "@/components/layout";
@@ -46,7 +47,8 @@ export default function Approvals() {
   const state = url.get("state") ?? "pending";
   const open = url.get("open");
   const canDecide = useCan("analyst");
-  const requests = useApi<ApprovalRequest[]>(`approvals${query({ state })}`, { list: true, refresh: 15_000 });
+  const blocked = state === "blocked";
+  const requests = useApi<ApprovalRequest[]>(blocked ? null : `approvals${query({ state })}`, { list: true, refresh: 15_000 });
   const [killing, setKilling] = useState<ApprovalRequest | null>(null);
   const toast = useToast();
   const decide = useAction(
@@ -63,9 +65,9 @@ export default function Approvals() {
   const columns = useMemo<Columns<ApprovalRequest>>(() => {
     const column = columnsOf<ApprovalRequest>();
     return column.columns([
-      column.accessor("tool_name", { header: "Tool", cell: ({ row }) => <RowButton className="font-mono">{row.original.tool_name}</RowButton> }),
+      column.accessor("tool_name", { header: "Tool or file", cell: ({ row }) => <RowButton className="font-mono">{visible(row.original.tool_name)}</RowButton> }),
       column.accessor("agent", { header: "Agent" }),
-      column.accessor("server", { header: "Server" }),
+      column.accessor("server", { header: "Server or repository" }),
       column.accessor("reason", { header: "Why", cell: ({ row }) => <span className="block max-w-md truncate">{visible(row.original.reason)}</span> }),
       column.accessor("expires_at", {
         header: state === "pending" ? "Time left" : "Outcome",
@@ -80,12 +82,19 @@ export default function Approvals() {
       title="Approvals"
       about={
         <>
-          Calls that wait for a person, because a profile or policy says so. Nobody deciding in time denies them.
+          Calls and changes to code that wait for a person. Nobody deciding in time denies them.
           {canDecide && <> Press <kbd className="font-mono">a</kbd> to approve the current one once, <kbd className="font-mono">d</kbd> to deny it.</>}
         </>
       }
     >
-      <Loaded query={requests}>
+      {blocked && (
+        <div className="space-y-4">
+          <Show state={state} onChange={(value) => url.set({ state: value, open: null })} />
+          <BlockedChanges open={url.get("change")} onOpen={(change) => url.set({ change })} />
+        </div>
+      )}
+      <ChangeDrawer reference={url.get("change")} reason={url.get("reason") ?? ""} onClose={() => url.set({ change: null, reason: null })} />
+      {!blocked && <Loaded query={requests}>
         {(rows) => (
           <DataTable
             label="Approval requests"
@@ -94,18 +103,11 @@ export default function Approvals() {
             openId={open}
             onOpen={(row) => url.set({ open: row.id })}
             onKey={(key, row) => (key === "a" ? act(row, "approve_once") : key === "d" ? act(row, "deny") : false)}
-            toolbar={
-              <Select aria-label="Show" value={state} onChange={(event) => url.set({ state: event.target.value, open: null })}>
-                <option value="pending">Waiting</option>
-                <option value="approved">Approved</option>
-                <option value="denied">Denied</option>
-                <option value="expired">Expired</option>
-              </Select>
-            }
+            toolbar={<Show state={state} onChange={(value) => url.set({ state: value, open: null })} />}
             empty={
               state === "pending" ? (
                 <Empty title="Nothing waits for you">
-                  <p>Calls appear here when a rule says <span className="font-mono">require_approval</span>.</p>
+                  <p>Calls appear here when a rule says <span className="font-mono">require_approval</span>, or when Code Guard wants a person to look at a change.</p>
                 </Empty>
               ) : (
                 <Empty title={`Nothing ${words(state).toLowerCase()} yet`} />
@@ -113,14 +115,14 @@ export default function Approvals() {
             }
           />
         )}
-      </Loaded>
+      </Loaded>}
       <RequestDrawer id={open} onClose={() => url.set({ open: null })} act={act} pending={decide.isPending} />
       {killing && (
         <Confirm
           open
           onClose={() => setKilling(null)}
           title="Deny and stop this session?"
-          description={`The call to ${killing.tool_name} is denied, and a kill switch stops every further call of this session of ${killing.agent}, until an administrator releases it.`}
+          description={`${killing.code_change_id ? `The change to ${killing.tool_name}` : `The call to ${killing.tool_name}`} is denied, and a kill switch stops everything else in this session of ${killing.agent}, until an administrator releases it.`}
           action="Deny and stop"
           danger
           pending={decide.isPending}
@@ -128,6 +130,18 @@ export default function Approvals() {
         />
       )}
     </Page>
+  );
+}
+
+function Show({ state, onChange }: { state: string; onChange: (state: string) => void }) {
+  return (
+    <Select aria-label="Show" value={state} onChange={(event) => onChange(event.target.value)}>
+      <option value="pending">Waiting</option>
+      <option value="approved">Approved</option>
+      <option value="denied">Denied</option>
+      <option value="expired">Expired</option>
+      <option value="blocked">Blocked code</option>
+    </Select>
   );
 }
 
@@ -143,6 +157,7 @@ function RequestDrawer({ id, onClose, act, pending }: DrawerProps) {
   const found = useApi<ApprovalRequest>(id && `approvals/${encodeURIComponent(id)}`);
   const request = found.data;
   // The keys a and d act on the open request through the table.
+  const isCode = Boolean(request?.code_change_id);
   const waiting = request?.state === "pending" && canDecide;
   return (
     <Drawer
@@ -153,8 +168,8 @@ function RequestDrawer({ id, onClose, act, pending }: DrawerProps) {
         request && waiting && (
           <>
             <Button variant="primary" disabled={pending} onClick={() => act(request, "approve_once")}><Check size={16} strokeWidth={1.75} /> Approve once</Button>
-            <Button disabled={pending} onClick={() => act(request, "approve_session")}><CheckCheck size={16} strokeWidth={1.75} /> Approve for session</Button>
-            <Button disabled={pending} onClick={() => act(request, "approve_hour")}><Clock size={16} strokeWidth={1.75} /> Approve for 1 hour</Button>
+            <Button disabled={pending} onClick={() => act(request, "approve_session")}><CheckCheck size={16} strokeWidth={1.75} /> {isCode ? "Approve file for session" : "Approve for session"}</Button>
+            {!isCode && <Button disabled={pending} onClick={() => act(request, "approve_hour")}><Clock size={16} strokeWidth={1.75} /> Approve for 1 hour</Button>}
             <Button variant="danger" disabled={pending} onClick={() => act(request, "deny")}><X size={16} strokeWidth={1.75} /> Deny</Button>
             <Button variant="danger" disabled={pending} onClick={() => act(request, "deny_and_kill")}><Power size={16} strokeWidth={1.75} /> Deny and kill session</Button>
           </>
@@ -170,14 +185,14 @@ function RequestDrawer({ id, onClose, act, pending }: DrawerProps) {
                 {data.state === "pending" ? <Expires until={data.expires_at} /> : <StateChip request={data} />}
               </Fact>
               <Fact name="Agent"><Link href={`/agents/${data.agent_id}`} className="rounded-control text-accent hover:underline">{data.agent}</Link></Fact>
-              <Fact name="Server">{data.server}</Fact>
+              {data.server_id && <Fact name="Server">{data.server}</Fact>}
               <Fact name="Asked">{fullTime(data.ts)}</Fact>
               {data.decided_by && <Fact name="Decided by">{data.decided_by}{data.decided_at && `, ${fullTime(data.decided_at)}`}</Fact>}
             </Facts>
             <Section title="Why it waits">
               <p className="break-words text-primary">{visible(data.reason)}</p>
               {(data.rule_id || data.policy) && (
-                <p className="mt-1 text-xs text-muted">{data.policy ? `Policy ${data.policy}` : `Profile rule ${data.rule_id}`}</p>
+                <p className="mt-1 text-xs text-muted">{data.policy ? `Policy ${data.policy}` : `${data.code_change_id ? "Rule" : "Profile rule"} ${data.rule_id}`}</p>
               )}
             </Section>
             {data.risk_summary && (
@@ -185,10 +200,11 @@ function RequestDrawer({ id, onClose, act, pending }: DrawerProps) {
                 <p className="break-words">{visible(data.risk_summary)}</p>
               </Section>
             )}
-            <Section title="Arguments, with secrets removed">
-              <Content label="Arguments" text={data.args_redacted || "{}"} />
+            <Section title={data.code_change_id ? "The change, with secrets removed" : "Arguments, with secrets removed"}>
+              <Content label={data.code_change_id ? "Change" : "Arguments"} text={data.args_redacted || "{}"} />
             </Section>
-            <Section title="Earlier in this session">
+            {data.code_change_id && <p>After you approve it, the agent has to do exactly the same again. Tell it to go on.</p>}
+            {!data.code_change_id && <Section title="Earlier in this session">
               {data.recent.length === 0 ? <p>No other calls.</p> : (
                 <ul className="space-y-1">
                   {data.recent.map((call_) => (
@@ -202,7 +218,7 @@ function RequestDrawer({ id, onClose, act, pending }: DrawerProps) {
                   ))}
                 </ul>
               )}
-            </Section>
+            </Section>}
           </>
         )}
       </Loaded>

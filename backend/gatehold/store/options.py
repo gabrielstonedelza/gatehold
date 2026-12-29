@@ -1,12 +1,18 @@
 """Settings that administrators change in the console, kept in the database."""
 
 import json
+import re
 from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from datetime import datetime
+from datetime import time as time_of_day
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import Engine
 from sqlmodel import Session as DbSession
 
 from gatehold.control import QuarantineAction, QuarantineSetting, ToolApprovalMode
+from gatehold.look import Look
 from gatehold.store import audit
 from gatehold.store.models import Option, now
 from gatehold.store.writer import Writer
@@ -14,8 +20,44 @@ from gatehold.store.writer import Writer
 TOOL_APPROVAL = "tool_approval_mode"
 QUARANTINE = "quarantine_action"
 """``off``, or a ``QuarantineAction``. New installs label; upgrades start with ``off``."""
+PACKAGE_CHECKS = "package_checks"
+"""``on``: Code Guard asks npm, PyPI and osv.dev about packages. ``off``: it asks nobody."""
+PRIVATE_PACKAGES = "private_packages"
+"""JSON: patterns of names that are never asked for."""
+CODE_REVIEWS = "code_reviews"
+"""Since when the AI reviewer gets the changes of agents, or ``off``."""
 QUARANTINE_SERVERS = "quarantine_servers"
 """JSON: what each server gets instead, by server id."""
+DAILY_REPORT = "daily_report"
+"""JSON: whether, when and in which time zone the daily report is made."""
+DAILY_REPORT_UNTIL = "daily_report_until"
+"""Until when the last one went."""
+LOOK = "look"
+"""JSON: how the console looks for everyone who chose nothing else."""
+
+
+@dataclass(frozen=True)
+class DailyReport:
+    enabled: bool = True
+    time: str = "18:00"
+    time_zone: str = "UTC"
+
+    def __post_init__(self) -> None:
+        """Raises ``ValueError`` if this makes no sense."""
+        if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", self.time):
+            raise ValueError("The time is like 18:00.")
+        try:
+            ZoneInfo(self.time_zone)
+        except (OSError, ValueError, LookupError):
+            raise ValueError("There is no such time zone.") from None
+
+    @property
+    def at(self) -> time_of_day:
+        return time_of_day.fromisoformat(self.time)
+
+    @property
+    def zone(self) -> ZoneInfo:
+        return ZoneInfo(self.time_zone)
 
 
 class Options:
@@ -63,6 +105,67 @@ class Options:
 
     def set_tool_approval(self, mode: ToolApprovalMode, *, actor: str) -> None:
         self._set(TOOL_APPROVAL, mode.value, actor)
+
+    @property
+    def package_checks(self) -> bool:
+        return self._get(PACKAGE_CHECKS, "on") == "on"
+
+    @property
+    def private_packages(self) -> list[str]:
+        try:
+            return [str(name) for name in json.loads(self._get(PRIVATE_PACKAGES, "[]"))]
+        except (ValueError, TypeError):
+            return []
+
+    def set_packages(self, *, checks: bool, private: list[str], actor: str) -> None:
+        if checks != self.package_checks:
+            self._set(PACKAGE_CHECKS, "on" if checks else "off", actor)
+        if private != self.private_packages:
+            self._set(PRIVATE_PACKAGES, json.dumps(private), actor)
+
+    @property
+    def reviews_since(self) -> datetime | None:
+        """Missing if the AI reviewer is off, as it is at first."""
+        try:
+            return datetime.fromisoformat(self._get(CODE_REVIEWS, "off"))
+        except ValueError:
+            return None
+
+    def set_reviews(self, on: bool, *, actor: str) -> None:
+        if on != (self.reviews_since is not None):
+            self._set(CODE_REVIEWS, now().isoformat() if on else "off", actor)
+
+    @property
+    def daily_report(self) -> DailyReport:
+        try:
+            return DailyReport(**json.loads(self._get(DAILY_REPORT, "{}")))
+        except (ValueError, TypeError):
+            return DailyReport()
+
+    def set_daily_report(self, plan: DailyReport, *, actor: str) -> None:
+        if plan == self.daily_report:
+            return
+        if plan.enabled and not self.daily_report.enabled:
+            # What happened while it was off was not wanted.
+            self.set_daily_report_until(now())
+        self._set(DAILY_REPORT, json.dumps(asdict(plan)), actor)
+
+    @property
+    def daily_report_until(self) -> datetime | None:
+        value = self.get(DAILY_REPORT_UNTIL)
+        return datetime.fromisoformat(value) if value else None
+
+    def set_daily_report_until(self, moment: datetime) -> None:
+        with self._write() as db:
+            self.put(db, DAILY_REPORT_UNTIL, moment.isoformat())
+
+    @property
+    def look(self) -> Look:
+        return Look.loads(self._get(LOOK, "")) or Look()
+
+    def set_look(self, look: Look, *, actor: str) -> None:
+        if look != self.look:
+            self._set(LOOK, look.dumps(), actor)
 
     @property
     def quarantine(self) -> QuarantineSetting:

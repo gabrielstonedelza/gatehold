@@ -1,6 +1,7 @@
 "use client";
 
 import { AccessSettings } from "@/components/access-settings";
+import { Appearance } from "@/components/appearance";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, CircleCheck, MoreHorizontal, Trash2, UserPlus } from "lucide-react";
 import Link from "next/link";
@@ -14,7 +15,7 @@ import { Toggle } from "@/components/exporter-form";
 import { PasskeyForm } from "@/components/passkey-form";
 import { RecoveryCodes, TotpSetup } from "@/components/security";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Select } from "@/components/ui/field";
+import { Field, Input, Select, Switch } from "@/components/ui/field";
 import { Confirm, Dialog, Menu, MenuItem } from "@/components/ui/overlay";
 import { Tabs } from "@/components/ui/tabs";
 import { useToast } from "@/components/ui/toast";
@@ -23,7 +24,7 @@ import { fullTime, plural, words } from "@/lib/format";
 import { useCan, useMe } from "@/lib/me";
 import type {
   AnalystProvider,
-  AnalystState,
+  AnalystState, ReviewerState,
   ApiToken,
   AuditEntry,
   AuthState,
@@ -44,6 +45,7 @@ export default function Settings() {
   const isAdmin = useCan("admin");
   const tabs = [
     { id: "account", name: "Your account", content: <Account /> },
+    { id: "appearance", name: "Appearance", content: <Appearance /> },
     { id: "security", name: "Security", content: <Security /> },
     { id: "access", name: "Access control", content: <AccessSettings /> },
     ...(isAdmin
@@ -601,13 +603,38 @@ function Analyst() {
       </Card>
       <Card title="What is sent">
         <div className="space-y-3">
-          <p>Nothing, until someone asks for a summary, an explanation or a search. They first see the whole request, and then decide whether to send it. The audit log notes who did.</p>
+          <p>Nothing, until someone asks for a summary, an explanation or a search. Only the AI reviewer of code, if it is on, sends something by itself. They first see the whole request, and then decide whether to send it. The audit log notes who did.</p>
           <p>For a case or a detection: its title, explanation and times, the names of the agent, server and tool, and the decisions. Secrets that Gatehold recognizes are removed. The accounts of your people and the names of computers are left out.</p>
           <p>For a search: only the question.</p>
           <p>The answers never allow, block or close anything.</p>
         </div>
       </Card>
+      <Reviewer />
     </div>
+  );
+}
+
+function Reviewer() {
+  const found = useApi<ReviewerState>("code/reviewer");
+  const isAdmin = useCan("admin");
+  const change = useAction((enabled: boolean) => call("code/reviewer", { method: "PUT", json: { enabled } }), { said: "Saved." });
+  return (
+    <Card title="AI reviewer of code">
+      <Loaded query={found}>
+        {(state) => (
+          <div className="space-y-4">
+            <label className="flex items-center justify-between gap-4">
+              <span className="text-primary">Let the AI provider review what agents change in code</span>
+              <Switch checked={state.enabled} onCheckedChange={(on) => change.mutate(on)} disabled={!isAdmin || change.isPending || (!state.enabled && !state.ready)} aria-label="Review code changes" />
+            </label>
+            {!state.ready && <p className="text-primary">{state.enabled ? "Waiting: the AI analyst above is off." : "It needs the AI analyst above."}</p>}
+            <p>This sends code by itself, as agents work, and nobody looks at it first: the lines that changed and a few around them, the names of the files, the task, and what the rules found. Secrets that Gatehold recognizes are removed. The audit log notes each request.</p>
+            <p>The answer can raise a concern or make one count for more. It never allows or blocks anything.</p>
+            <p className="tabular">{state.today} of at most {state.most_a_day} requests in the last 24 hours.</p>
+          </div>
+        )}
+      </Loaded>
+    </Card>
   );
 }
 
@@ -623,7 +650,7 @@ function AnalystKey() {
           danger
           onClose={() => setRemoving(false)}
           title="Delete the key?"
-          description="The AI analyst is off until somebody adds a key again. Summaries that were written stay."
+          description="The AI analyst and the AI reviewer are off until somebody adds a key and switches them on again. Summaries that were written stay."
           action="Delete"
           pending={remove.isPending}
           onConfirm={() => remove.mutate(undefined, { onSettled: () => setRemoving(false) })}

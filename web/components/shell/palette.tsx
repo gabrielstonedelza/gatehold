@@ -2,13 +2,15 @@
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Command } from "cmdk";
-import { BookOpen, Bot, Boxes, Compass, FolderKanban, type LucideIcon, Server, ShieldAlert, Wrench } from "lucide-react";
+import { BookOpen, Bot, Boxes, Compass, FolderKanban, type LucideIcon, Moon, Palette as Colours, Server, ShieldAlert, Sparkles, Wrench } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Dialog } from "radix-ui";
 import { type ReactNode, useDeferredValue, useState } from "react";
 
 import { call, keyOf, query } from "@/lib/api";
-import { useCan } from "@/lib/me";
+import { EFFECTS, type Look, SHADES, THEMES } from "@/lib/look";
+import { useCan, useMe } from "@/lib/me";
+import { useMyLook } from "@/lib/theme";
 import type { Found } from "@/lib/types";
 
 import { useTour } from "../tour";
@@ -75,8 +77,14 @@ function Search({ onClose }: { onClose: () => void }) {
     router.push(href);
   };
   const { start } = useTour();
+  const { choose } = useMyLook(useMe().id !== null);
   const matches = (name: string) => name.toLowerCase().includes(text.trim().toLowerCase());
   const pages = PAGES.filter(({ name }) => matches(name));
+  const looks: { name: string; icon: LucideIcon; part: Partial<Look> }[] = [
+    ...THEMES.map(({ id, name }) => ({ name: `Theme: ${name}`, icon: Colours, part: { theme: id } })),
+    ...SHADES.map(({ id, name }) => ({ name: `Light or dark: ${name}`, icon: Moon, part: { shade: id } })),
+    ...EFFECTS.map(({ id, name }) => ({ name: `Visual effects: ${name}`, icon: Sparkles, part: { effects: id } })),
+  ].filter(({ name }) => matches(name));
   const commands = [
     { name: "Connect an agent or server", icon: Boxes, href: "/inventory?connect=1", show: true },
     { name: "Write a policy", icon: KINDS.tool[0], href: "/policies?new=1", show: canWrite },
@@ -84,14 +92,21 @@ function Search({ onClose }: { onClose: () => void }) {
     { name: "Take the tour", icon: Compass, href: "/overview", show: true, before: start },
   ].filter((one) => one.show && matches(one.name));
   const results = wanted.length > 1 ? (found.data ?? []) : [];
+  // The first one is chosen, also if it comes late: otherwise Enter would do nothing.
+  const [chosen, setChosen] = useState("");
+  const values = [...results.map(({ kind, id }) => `${kind} ${id}`), ...pages.map(({ href }) => href), ...commands.map(({ name }) => name), ...looks.map(({ name }) => name)];
+  const value = values.includes(chosen) ? chosen : (values[0] ?? "");
 
   return (
     // What was found comes from the server, so nothing is left to filter here.
-    <Command shouldFilter={false} label="Search or run a command">
+    <Command shouldFilter={false} label="Search or run a command" value={value} onValueChange={setChosen}>
       <Command.Input
         autoFocus
         value={text}
-        onValueChange={setText}
+        onValueChange={(next) => {
+          setText(next);
+          setChosen("");
+        }}
         placeholder="Agents, servers, tools, detections, cases"
         className="h-13 w-full border-b border-subtle bg-transparent px-4.5 text-base text-primary outline-none"
       />
@@ -124,6 +139,15 @@ function Search({ onClose }: { onClose: () => void }) {
           <Command.Group heading="Commands" className={GROUP}>
             {commands.map(({ name, icon, href, before }) => (
               <Item key={name} value={name} icon={icon} onSelect={() => { before?.(); go(href); }}>
+                {name}
+              </Item>
+            ))}
+          </Command.Group>
+        )}
+        {looks.length > 0 && (
+          <Command.Group heading="Appearance" className={GROUP}>
+            {looks.map(({ name, icon, part }) => (
+              <Item key={name} value={name} icon={icon} onSelect={() => { choose(part); onClose(); }}>
                 {name}
               </Item>
             ))}

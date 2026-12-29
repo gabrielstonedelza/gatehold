@@ -55,7 +55,8 @@ def test_every_report_is_generated_kept_and_read_again(
     made = response.json()
     text = made["markdown"]
     assert text.startswith(f"# {reports.TITLES[kind]}\n")
-    assert "does not show compliance by itself" in text
+    if kind is not ReportType.ACTIVITY:
+        assert "does not show compliance by itself" in text
     assert made["period"] == f"{wanted['start']}..{wanted['end']}"
 
     (listed,) = viewer.get("/api/reports").json()
@@ -70,6 +71,10 @@ def test_every_report_is_generated_kept_and_read_again(
         ReportType.ISO_42001: ["### A.6.2.8: AI system recording of event logs", "hash chain"],
         ReportType.OWASP_LLM: ["## LLM01:2026 Prompt Injection", "Detections in this period: 1"],
         ReportType.ATLAS_COVERAGE: ["| AML.T0051.001 |", "not covered by a simulation"],
+        ReportType.ACTIVITY: [
+            "1 agent made 1 tool call",
+            "| claude-code | - | 1 | 0 | 0 |",
+        ],
         ReportType.AGENT_REGISTER: ["| cursor | No owner |", "| Agent | Owner |"],
     }[kind]
     for part in expected:

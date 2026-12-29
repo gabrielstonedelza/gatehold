@@ -2,43 +2,61 @@
 
 import { Bell, Search } from "lucide-react";
 import Link from "next/link";
+import { useState } from "react";
 
 import { ModeChip, SeverityChip } from "@/components/chips";
 import { Age } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Popover, Tooltip } from "@/components/ui/overlay";
+import { count, useAlerts } from "@/lib/alerts";
 import { useApi } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { useLive } from "@/lib/live";
-import { useStored } from "@/lib/stored";
+import { useMe } from "@/lib/me";
 import type { Detection, PolicyList } from "@/lib/types";
 
-export const SERIOUS = "detections?status=open&severity=critical&severity=high&limit=10";
+import { AlarmSound } from "./alarm";
+import { Clock } from "./clock";
 
 function Notifications() {
-  const serious = useApi<Detection[]>(SERIOUS).data ?? [];
-  const [seen, setSeen] = useStored("seen", "");
-  const newest = serious.reduce((last, { updated_at }) => (updated_at > last ? updated_at : last), "");
-  const unread = newest > seen;
+  const { detections, serious, markSeen } = useAlerts();
+  const unread = detections.length;
+  // Opening counts as seeing them, which empties the live list: show what there was on opening.
+  const [shown, setShown] = useState<Detection[]>([]);
   return (
     <Popover
+      label="New detections"
+      onOpenChange={(open) => {
+        if (!open) return;
+        setShown(detections);
+        markSeen();
+      }}
       trigger={
         <Button
           variant="ghost"
           size="icon"
           className="relative"
-          aria-label={unread ? "Notifications, some unread" : "Notifications"}
-          onClick={() => setSeen(newest)}
+          aria-label={unread ? `Notifications, ${count(unread)} new detections` : "Notifications"}
         >
-          <Bell key={newest} size={18} strokeWidth={1.75} className={cn(unread && "bell")} />
-          {unread && <span className="absolute top-1 right-1 size-2 rounded-full bg-accent ring-2 ring-surface" />}
+          <Bell key={`bell-${unread}`} size={18} strokeWidth={1.75} className={cn(unread > 0 && "bell")} />
+          {unread > 0 && (
+            <span
+              key={`count-${unread}`}
+              className={cn(
+                "absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] leading-none font-semibold tabular-nums ring-2 ring-surface",
+                serious ? "alarm bg-severity-high-chip text-severity-high" : "pop-in bg-accent-subtle text-accent",
+              )}
+            >
+              {count(unread)}
+            </span>
+          )}
         </Button>
       }
     >
-      <h2 className="mb-3 font-semibold text-primary">Open critical and high detections</h2>
-      {serious.length === 0 && <p>None.</p>}
+      <h2 className="mb-3 font-semibold text-primary">New detections</h2>
+      {shown.length === 0 && <p>None since you last looked.</p>}
       <ul className="max-h-96 space-y-1 overflow-y-auto">
-        {serious.map((one) => (
+        {shown.slice(0, 10).map((one) => (
           <li key={one.id}>
             <Link
               href={`/detections?open=${one.id}`}
@@ -51,12 +69,16 @@ function Notifications() {
           </li>
         ))}
       </ul>
+      <Link href="/detections" className="mt-3 block text-table font-medium text-accent hover:underline">
+        {shown.length > 10 ? `See all ${count(shown.length)} on Detections` : "Open Detections"}
+      </Link>
     </Popover>
   );
 }
 
 export function Topbar({ onSearch }: { onSearch: () => void }) {
   const { connected } = useLive();
+  const operator = useMe().email?.split("@")[0];
   const mode = useApi<PolicyList>("policies").data?.mode;
   return (
     <header className="no-print sticky top-0 z-20 flex h-14 items-center gap-4 border-b border-subtle bg-surface px-6 max-sm:gap-2 max-sm:px-4">
@@ -70,6 +92,10 @@ export function Topbar({ onSearch }: { onSearch: () => void }) {
         <kbd className="rounded-[4px] border border-strong px-1.5 font-mono text-xs max-sm:hidden">⌘K</kbd>
       </button>
       <div className="ml-auto flex items-center gap-3">
+        <span className="flex items-center gap-4 font-mono text-xs whitespace-nowrap text-muted max-xl:hidden">
+          <Clock />
+          {operator && <span className="max-w-48 truncate">OP: <span className="text-secondary">{operator}</span></span>}
+        </span>
         {mode && (
           <Tooltip
             text={
@@ -87,6 +113,7 @@ export function Topbar({ onSearch }: { onSearch: () => void }) {
           </span>
           <span className="max-sm:sr-only">{connected ? "Live" : "Connecting"}</span>
         </span>
+        <AlarmSound />
         <Notifications />
       </div>
     </header>

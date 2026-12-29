@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 
 import { DocsMenu } from "@/components/docs/menu";
 import { Logo } from "@/components/logo";
+import { ShadeButton } from "@/components/shade-button";
 import { Button } from "@/components/ui/button";
 import { GROUPS, hrefOf } from "@/lib/docs";
 
@@ -12,9 +13,10 @@ export default function DocsLayout({ children }: { children: ReactNode }) {
     <>
       <header className="no-print sticky top-0 z-20 border-b border-subtle bg-base/90 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-[1440px] items-center gap-4 px-6">
-          <Link href="/" className="flex items-center gap-3 rounded-control text-base font-semibold text-primary"><Logo alive /> Gatehold</Link>
+          <Link href="/" className="flex items-center gap-3 rounded-control text-primary"><Logo alive /> <span className="wordmark">Gatehold</span></Link>
           <span className="text-muted max-sm:hidden">Documentation</span>
-          <Button asChild size="sm" className="ml-auto"><Link href="/overview">Open the console</Link></Button>
+          <span className="ml-auto"><ShadeButton /></span>
+          <Button asChild size="sm"><Link href="/overview">Open the console</Link></Button>
         </div>
       </header>
       <div className="mx-auto flex max-w-[1440px]">

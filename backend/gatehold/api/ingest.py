@@ -18,6 +18,27 @@ router = APIRouter()
 MAX_BATCH_BYTES = 32_000_000
 
 
+async def token_of(request: Request) -> Enrolled | None:
+    """The enrollment that the sender's token belongs to, if it sent one."""
+    store: Store = request.app.state.store
+    if (given := request.headers.get(ENROLLMENT_HEADER)) is None:
+        return None
+    enrolled = store.enrollment.find(given.strip())
+    if enrolled is None:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED, "Gatehold did not accept this enrollment token."
+        )
+    return enrolled
+
+
+def refuse_enrolled(store: Store, agent_ids: set[str]) -> None:
+    """For a sender without a token, who must not pass for an agent that has one."""
+    if any(store.enrollment.is_enrolled(agent_id) for agent_id in agent_ids):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "This agent is enrolled: send its enrollment token."
+        )
+
+
 def _as_enrolled(batch: EventBatch, enrolled: Enrolled) -> EventBatch:
     """Each wrapper speaks for one agent, whose identity comes from its token."""
     agent = {"agent_id": enrolled.agent_id}
@@ -36,10 +57,7 @@ def _as_enrolled(batch: EventBatch, enrolled: Enrolled) -> EventBatch:
 
 def _check_unenrolled(batch: EventBatch, store: Store, tag: bool) -> EventBatch:
     claimed = {event.agent_id for event in batch.events} | {s.agent_id for s in batch.sessions}
-    if any(store.enrollment.is_enrolled(agent_id) for agent_id in claimed):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, "This agent is enrolled: send its enrollment token."
-        )
+    refuse_enrolled(store, claimed)
     if not tag:
         return batch
     sessions = [info.model_copy(update={"enrolled": False}) for info in batch.sessions]
@@ -51,13 +69,7 @@ async def ingest(request: Request) -> None:
     check_bearer(request, request.app.state.ingest_token)
     store: Store = request.app.state.store
     settings: Settings = request.app.state.settings
-    enrolled = None
-    if (given := request.headers.get(ENROLLMENT_HEADER)) is not None:
-        enrolled = store.enrollment.find(given.strip())
-        if enrolled is None:
-            raise HTTPException(
-                status.HTTP_401_UNAUTHORIZED, "Gatehold did not accept this enrollment token."
-            )
+    enrolled = await token_of(request)
     try:
         batch = EventBatch.model_validate_json(await read_body(request, MAX_BATCH_BYTES))
     except ValidationError:

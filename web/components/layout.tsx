@@ -10,13 +10,22 @@ import { Button } from "./ui/button";
 
 export function Page({ title, about, actions, children }: { title: string; about?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   useEffect(() => {
-    document.title = `${title} · Gatehold`;
+    const wanted = `${title} · Gatehold`;
+    const set = () => {
+      // Without the count of detections, which lib/alerts puts in front of it.
+      if (document.querySelector("head title") && document.title.replace(/^\(\d+\+?\) /, "") !== wanted) document.title = wanted;
+    };
+    set();
+    // A link to another part of the same page brings back the title that the server gave it.
+    const watch = new MutationObserver(set);
+    watch.observe(document.head, { subtree: true, childList: true, characterData: true });
+    return () => watch.disconnect();
   }, [title]);
   return (
     <div className="mx-auto max-w-[1440px] space-y-6 p-6 max-sm:p-4">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 space-y-1">
-          <h1 className="text-lg font-semibold break-words text-primary">{title}</h1>
+          <h1 className="text-xl font-semibold break-words text-primary">{title}</h1>
           {about && <div>{about}</div>}
         </div>
         {actions && <div className="no-print flex flex-wrap items-center gap-2">{actions}</div>}
@@ -31,7 +40,7 @@ export function Card({ title, actions, className, children }: { title?: ReactNod
     <section className={cn("min-w-0 rounded-card border border-subtle bg-surface p-5 max-sm:p-4", className)}>
       {title && (
         <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="font-semibold text-primary">{title}</h2>
+          <h2 className="eyebrow large min-w-0 text-secondary">{title}</h2>
           {actions}
         </div>
       )}
@@ -44,7 +53,7 @@ export function Card({ title, actions, className, children }: { title?: ReactNod
 export function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-2">
-      <h3 className="text-xs font-medium text-muted">{title}</h3>
+      <h3 className="eyebrow text-secondary">{title}</h3>
       {children}
     </section>
   );
@@ -122,13 +131,14 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
   );
 }
 
-export function Snippet({ text, label }: { text: string; label?: string }) {
+/** ``wrap`` breaks a long command over lines, so that all of it can be read. */
+export function Snippet({ text, label, wrap }: { text: string; label?: string; wrap?: boolean }) {
   return (
     <div className="flex items-start gap-3 rounded-control border border-subtle bg-base p-3 text-left">
       <pre
         tabIndex={0}
         aria-label={label ?? "Command"}
-        className="min-w-0 flex-1 overflow-x-auto font-mono text-xs leading-5 text-primary"
+        className={cn("min-w-0 flex-1 overflow-x-auto font-mono text-xs leading-5 text-primary", wrap && "whitespace-pre-wrap [overflow-wrap:anywhere]")}
       >
         {text}
       </pre>

@@ -36,8 +36,10 @@ async def _stream(request: Request, live: Live, subscription: Subscription) -> A
 @router.get("/live")
 async def live(_: Viewer, request: Request) -> StreamingResponse:
     """Messages are ``event`` (an MCP message, without its content), ``detection`` and ``case``
-    (something about it changed), and ``missed`` if the reader was too slow. After reconnecting,
-    get what happened in between from the other endpoints."""
+    (something about it changed), ``storage`` (whether
+    Gatehold can save changed), ``report`` (the daily report was filed), and ``missed`` if the
+    reader was too slow. After reconnecting, get what happened in between from the other
+    endpoints."""
     feed: Live = request.app.state.store.live
     try:
         subscription = feed.subscribe()

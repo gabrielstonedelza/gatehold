@@ -34,6 +34,8 @@ type Props<Row extends RowData> = {
   /** Further keys for the current row. */
   onKey?: (key: string, row: Row) => boolean | void;
   arrived?: (row: Row) => boolean;
+  /** A colour for the edge of a row, so that a list can be read at a glance. The row also says it in words. */
+  edge?: (row: Row) => string | undefined;
   toolbar?: ReactNode;
   empty: ReactNode;
   footer?: ReactNode;
@@ -50,6 +52,7 @@ export function DataTable<Row extends RowData & { id: string }>({
   onSelect,
   onKey,
   arrived,
+  edge,
   toolbar,
   empty,
   footer,
@@ -132,7 +135,7 @@ export function DataTable<Row extends RowData & { id: string }>({
           className="max-h-[calc(100dvh-220px)] min-h-48 overflow-auto print:max-h-none"
         >
           <table className="w-full text-left text-table">
-            <thead className="sticky top-0 z-10 bg-surface text-xs text-muted shadow-[inset_0_-1px_var(--border-subtle)]">
+            <thead className="sticky top-0 z-10 bg-elevated text-xs text-muted shadow-[inset_0_-1px_var(--border-subtle)]">
               {table.getHeaderGroups().map((group) => (
                 <tr key={group.id}>
                   {onSelect && (
@@ -158,10 +161,11 @@ export function DataTable<Row extends RowData & { id: string }>({
                   key={row.id}
                   data-current={row.id === active || undefined}
                   onClick={onOpen && (() => show(row.original))}
+                  style={edge ? { boxShadow: `inset 3px 0 ${edge(row.original) ?? "transparent"}` } : undefined}
                   className={cn(
                     "border-t border-subtle transition-colors first:border-t-0 hover:bg-hover",
                     onOpen && "cursor-pointer",
-                    row.id === active && "bg-accent-subtle shadow-[inset_3px_0_var(--accent)]",
+                    row.id === active && cn("bg-accent-subtle", !edge && "shadow-[inset_3px_0_var(--accent)]"),
                     arrived?.(row.original) && "arrive",
                   )}
                 >

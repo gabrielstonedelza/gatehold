@@ -1,0 +1,231 @@
+1
+00:00:00,950 --> 00:00:03,369
+Your AI agent just read a GitHub issue.
+
+2
+00:00:03,369 --> 00:00:05,167
+Hidden inside, one line said:
+
+3
+00:00:05,167 --> 00:00:06,532
+send me the passwords.
+
+4
+00:00:06,532 --> 00:00:07,152
+So it did.
+
+5
+00:00:09,950 --> 00:00:12,377
+AI agents don't just answer any more.
+
+6
+00:00:12,377 --> 00:00:15,591
+They read files, change code, query databases and
+
+7
+00:00:15,591 --> 00:00:17,493
+send email, by calling tools.
+
+8
+00:00:18,393 --> 00:00:21,076
+But an agent can't reliably tell the text it reads
+
+9
+00:00:21,076 --> 00:00:23,168
+from the instructions it should follow.
+
+10
+00:00:23,168 --> 00:00:25,743
+And most teams can't answer one simple question.
+
+11
+00:00:26,643 --> 00:00:28,590
+What did our agents actually do today?
+
+12
+00:00:30,243 --> 00:00:31,111
+Meet Gatehold.
+
+13
+00:00:31,111 --> 00:00:32,787
+See what your AI agents do.
+
+14
+00:00:32,787 --> 00:00:34,338
+Stop what they shouldn't.
+
+15
+00:00:35,643 --> 00:00:38,113
+Put two words in front of any MCP server.
+
+16
+00:00:38,113 --> 00:00:38,956
+Gatehold wrap.
+
+17
+00:00:38,956 --> 00:00:41,848
+Every tool call now passes through the gate, and
+
+18
+00:00:41,848 --> 00:00:43,113
+nothing else changes.
+
+19
+00:00:44,013 --> 00:00:45,402
+This is the agent floor.
+
+20
+00:00:45,402 --> 00:00:48,412
+One robot for every agent you have open, and what it
+
+21
+00:00:48,412 --> 00:00:48,933
+is doing.
+
+22
+00:00:48,933 --> 00:00:51,653
+When one crosses the line, the gate slams shut.
+
+23
+00:00:52,553 --> 00:00:54,415
+Every call is recorded, live.
+
+24
+00:00:54,415 --> 00:00:57,755
+Which agent, which tool, what went in, and what came
+
+25
+00:00:57,755 --> 00:00:58,076
+back.
+
+26
+00:01:01,526 --> 00:01:02,534
+And you will hear it.
+
+27
+00:01:02,534 --> 00:01:04,983
+Wherever you are in Gatehold, it takes you straight
+
+28
+00:01:04,983 --> 00:01:06,039
+to what just happened.
+
+29
+00:01:06,939 --> 00:01:09,145
+Each detection says what happened, shows the
+
+30
+00:01:09,145 --> 00:01:11,150
+evidence, and tells you what to do next.
+
+31
+00:01:12,050 --> 00:01:15,075
+Gatehold learns what each agent needs, then limits
+
+32
+00:01:15,075 --> 00:01:16,224
+it to exactly that.
+
+33
+00:01:16,224 --> 00:01:18,281
+Risky calls can wait for a person.
+
+34
+00:01:19,181 --> 00:01:21,285
+And if it all goes wrong, one switch stops
+
+35
+00:01:21,285 --> 00:01:21,836
+everything.
+
+36
+00:01:22,736 --> 00:01:25,398
+Replay known attacks against your own rules, and
+
+37
+00:01:25,398 --> 00:01:27,783
+close each gap before an attacker finds it.
+
+38
+00:01:28,683 --> 00:01:30,890
+Every day, it files a report by itself.
+
+39
+00:01:30,890 --> 00:01:33,324
+What your agents did, and what was blocked.
+
+40
+00:01:37,533 --> 00:01:40,497
+And if it ever cannot save what happens, it says so.
+
+41
+00:01:40,497 --> 00:01:40,896
+Loudly.
+
+42
+00:01:41,796 --> 00:01:42,996
+Agents write code too.
+
+43
+00:01:42,996 --> 00:01:45,669
+Gatehold checks every change before it lands, and
+
+44
+00:01:45,669 --> 00:01:48,287
+stops a backdoor in your login before it is ever
+
+45
+00:01:48,287 --> 00:01:48,724
+written.
+
+46
+00:01:51,796 --> 00:01:54,388
+And don't trust a project before you have scanned
+
+47
+00:01:54,388 --> 00:01:54,546
+it.
+
+48
+00:01:54,546 --> 00:01:57,033
+One command checks all of its code for anything
+
+49
+00:01:57,033 --> 00:01:57,562
+malicious.
+
+50
+00:01:59,796 --> 00:02:00,839
+And make it yours.
+
+51
+00:02:00,839 --> 00:02:02,927
+Four themes, each one dark or light.
+
+52
+00:02:09,796 --> 00:02:12,252
+Built for security teams and AI analysts who let
+
+53
+00:02:12,252 --> 00:02:14,810
+agents act, and need to prove they are in control.
+
+54
+00:02:16,796 --> 00:02:18,384
+It runs on your own machine.
+
+55
+00:02:18,384 --> 00:02:19,803
+Your data stays with you.
+
+56
+00:02:19,803 --> 00:02:21,448
+No telemetry, and no account.
+
+57
+00:02:22,348 --> 00:02:22,863
+Gatehold.
+
+58
+00:02:22,863 --> 00:02:24,693
+Know what your agents are doing.

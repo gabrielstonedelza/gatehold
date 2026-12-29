@@ -1,6 +1,6 @@
 [project]
 name = "gatehold"
-version = "0.3.0"
+version = "0.4.0"
 description = "See what your AI agents do. Stop what they shouldn't."
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -28,6 +28,7 @@ dependencies = [
 
 [project.scripts]
 gatehold = "gatehold.cli:app"
+gatehold-hook = "gatehold.codeguard.hook:main"
 
 [dependency-groups]
 dev = [
@@ -61,6 +62,14 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "PTH", "ASYNC"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "RUF001"]
 "gatehold/engine/injection.py" = ["RUF001"]
+# Starts before every edit of an agent, and pathlib alone would make that slower.
+"gatehold/codeguard/hook.py" = ["PTH", "SIM105"]
+"gatehold/codeguard/engines.py" = ["PTH"]
+"gatehold/codeguard/deep.py" = ["PTH"]
+"gatehold/codeguard/project.py" = ["PTH"]
+
+# Long patterns are harder to read when they are cut, and nested conditions when they are joined.
+"gatehold/codeguard/content/*.py" = ["E501", "SIM102"]
 
 [tool.mypy]
 strict = true

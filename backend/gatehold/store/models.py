@@ -8,6 +8,14 @@ from sqlalchemy import JSON, DateTime, Dialect, String, UniqueConstraint
 from sqlalchemy.types import TypeDecorator
 from sqlmodel import Field, SQLModel
 
+from gatehold.codeguard.names import (
+    CapturePoint,
+    CodeDecision,
+    CodeMode,
+    FindingSource,
+    FindingStatus,
+    OverrideScope,
+)
 from gatehold.control import (
     CapAction,
     CapMetric,
@@ -139,6 +147,11 @@ class Session(SQLModel, table=True):
     started_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
     ended_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
     transport: Transport = Field(sa_type=StrEnumType(Transport))
+    client: str | None = None
+    """The running copy of the agent, where known."""
+    workspace: str | None = None
+    """The name of the folder that the agent works in, where known."""
+    last_seen: datetime | None = Field(default=None, sa_type=UTCDateTime, index=True)
 
 
 class McpServer(SQLModel, table=True):
@@ -255,6 +268,8 @@ class Detection(SQLModel, table=True):
     case_id: str | None = Field(default=None, foreign_key="case.id", index=True)
     tool_approval_id: str | None = Field(default=None, foreign_key="toolapproval.id")
     """For a changed tool: the approval that it waits for."""
+    code_finding_id: str | None = Field(default=None, foreign_key="codefinding.id")
+    code_session_id: str | None = Field(default=None, foreign_key="codesession.id", index=True)
 
 
 class CaseNote(SQLModel, table=True):
@@ -346,6 +361,10 @@ class User(SQLModel, table=True):
     failures: int = 0
     """Wrong passwords or codes in a row. Each one makes the next lockout longer."""
     locked_until: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    reports_read_until: datetime | None = Field(default=None, sa_type=UTCDateTime)
+    """When the newest daily report that they opened was filed."""
+    look: str | None = None
+    """JSON: how the console looks for them. Missing: as an administrator set it for everyone."""
 
 
 class Passkey(SQLModel, table=True):
@@ -484,7 +503,9 @@ class ApprovalRequest(SQLModel, table=True):
     agent_id: str = Field(foreign_key="agent.id", index=True)
     session_id: str
     """Not a foreign key: the call can come before its session is stored."""
-    server_id: str = Field(foreign_key="mcpserver.id")
+    server_id: str | None = Field(default=None, foreign_key="mcpserver.id")
+    """Missing if it is a change to code that waits, and not a call to a server."""
+    code_change_id: str | None = Field(default=None, foreign_key="codechange.id")
     tool_name: str
     args_redacted: str = ""
     args_digest: str = Field(index=True)
@@ -615,3 +636,179 @@ class Report(SQLModel, table=True):
     generated_by: str
     file_path: str
     """Relative to the data directory."""
+
+
+# --- Code Guard (addendum 02, section 8)
+
+
+class Repo(SQLModel, table=True):
+    """A directory on one computer in which code is checked."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    name: str
+    host: str
+    root_path_hash: str = Field(unique=True)
+    """Of the computer and the path, which itself is not kept: it often has a person's name."""
+    remote_url: str | None = None
+    """Without any credentials."""
+    mode: CodeMode = Field(default=CodeMode.STRICT, sa_type=StrEnumType(CodeMode))
+    engines_available: dict[str, Any] = Field(default_factory=dict, sa_type=JSON)
+    created_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    last_seen: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+
+
+class CodeSession(SQLModel, table=True):
+    """One conversation with a coding agent. Not a ``Session``, which is with one MCP server."""
+
+    __table_args__ = (UniqueConstraint("agent_id", "client_session"),)
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    agent_id: str = Field(foreign_key="agent.id", index=True)
+    client_session: str
+    """The agent's own id for it."""
+    started_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    last_seen: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+
+
+class TaskPrompt(SQLModel, table=True):
+    """What a person asked a coding agent to do, redacted."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    session_id: str = Field(foreign_key="codesession.id", index=True)
+    ts: datetime = Field(default_factory=now, sa_type=UTCDateTime, index=True)
+    prompt_redacted: str
+    """Emptied after the retention time, like the diffs."""
+    keywords: list[str] = Field(default_factory=list, sa_type=JSON)
+
+
+class CodeChange(SQLModel, table=True):
+    """One file changed once. These make up the ledger: the diff goes after the retention time,
+    the rest stays."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    reference: str = Field(unique=True)
+    """``CG-`` and a few characters, for people and agents to quote."""
+    ts: datetime = Field(default_factory=now, sa_type=UTCDateTime, index=True)
+    repo_id: str = Field(foreign_key="repo.id", index=True)
+    agent_id: str | None = Field(default=None, foreign_key="agent.id", index=True)
+    """Missing for a commit that nobody can be named for."""
+    session_id: str | None = Field(default=None, foreign_key="codesession.id", index=True)
+    task_prompt_id: str | None = Field(default=None, foreign_key="taskprompt.id")
+    capture_point: CapturePoint = Field(sa_type=StrEnumType(CapturePoint))
+    branch: str | None = None
+    commit_sha: str | None = Field(default=None, index=True)
+    file_path: str
+    """Relative to the repository, or ``~/...`` or absolute if outside."""
+    old_path: str | None = None
+    """If the file was renamed."""
+    kind: str
+    """``added``, ``modified``, ``deleted`` or ``renamed``."""
+    lines_added: int = 0
+    lines_removed: int = 0
+    hunk_hash: str = Field(index=True)
+    """Of the redacted lines that changed, so that a change can be recognized in a commit.
+    Does not prove that two changes are equal."""
+    diff_redacted: str = ""
+    zones: list[str] = Field(default_factory=list, sa_type=JSON)
+    decision: CodeDecision = Field(
+        default=CodeDecision.ALLOWED, sa_type=StrEnumType(CodeDecision), index=True
+    )
+    approval_request_id: str | None = None
+    content_digest: str | None = Field(default=None, index=True)
+    """Of the complete original change, with a key that is not in the database. A change is only
+    let through because of an approval if this is the same."""
+    approved_lines: list[str] = Field(default_factory=list, sa_type=JSON)
+    """Such digests of the lines that a person approved, to recognize them in a commit."""
+    review_id: str | None = Field(default=None, foreign_key="codereview.id", index=True)
+
+
+class CodeReview(SQLModel, table=True):
+    """What the AI reviewer said about changes that an agent made one after the other (addendum 02,
+    section 6). Advice only: nothing is allowed or blocked because of it."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    ts: datetime = Field(default_factory=now, sa_type=UTCDateTime, index=True)
+    session_id: str = Field(foreign_key="codesession.id", index=True)
+    model: str
+    characters: int = 0
+    """Sent. None if it did not come to that."""
+    in_scope: bool | None = None
+    """Whether the changes are what the task asked for. Missing if there is no answer."""
+    confidence: Confidence | None = Field(default=None, sa_type=StrEnumType(Confidence))
+    discarded: int = 0
+    """Claims that were not about lines of the changes, and so were dropped."""
+    problem: str | None = None
+    """Why there is no answer."""
+
+
+class CodeFinding(SQLModel, table=True):
+    id: str = Field(default_factory=new_id, primary_key=True)
+    change_id: str = Field(foreign_key="codechange.id", index=True)
+    class_code: str = Field(index=True)
+    rule_id: str
+    severity: Severity = Field(sa_type=StrEnumType(Severity))
+    confidence: Confidence = Field(sa_type=StrEnumType(Confidence))
+    line_start: int | None = None
+    line_end: int | None = None
+    explanation: str
+    item: str | None = None
+    """The package, host or rule of a scanner that it is about, if any."""
+    ai_note: str | None = None
+    """What the AI reviewer said about the same lines. It then counts for more."""
+    fix_hint: str = ""
+    cwe_ids: list[str] = Field(default_factory=list, sa_type=JSON)
+    attack_ids: list[str] = Field(default_factory=list, sa_type=JSON)
+    source: FindingSource = Field(sa_type=StrEnumType(FindingSource))
+    status: FindingStatus = Field(default=FindingStatus.OPEN, sa_type=StrEnumType(FindingStatus))
+
+
+class ProjectCheck(SQLModel, table=True):
+    """A whole folder was checked with ``gatehold scan``. Has what was found, and no code."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    ts: datetime = Field(default_factory=now, sa_type=UTCDateTime, index=True)
+    repo_id: str = Field(foreign_key="repo.id", index=True)
+    files: int
+    binary: int = 0
+    folders: list[str] = Field(default_factory=list, sa_type=JSON)
+    unread: list[str] = Field(default_factory=list, sa_type=JSON)
+    unread_count: int = 0
+    serious: int = 0
+    """What is hardly ever right."""
+    other: int = 0
+    findings: list[dict[str, Any]] = Field(default_factory=list, sa_type=JSON)
+    """Each with a path, rule, line and why. The worst first, and not all if there are many."""
+
+
+class PackageCheck(SQLModel, table=True):
+    """What the registries said about a package. Asked again after a day."""
+
+    id: str = Field(primary_key=True)
+    """Ecosystem, name and version."""
+    checked_at: datetime = Field(default_factory=now, sa_type=UTCDateTime, index=True)
+    result: dict[str, Any] = Field(default_factory=dict, sa_type=JSON)
+
+
+class Override(SQLModel, table=True):
+    """A person let a change happen that a rule had blocked."""
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    ts: datetime = Field(default_factory=now, sa_type=UTCDateTime, index=True)
+    change_id: str = Field(foreign_key="codechange.id", index=True)
+    scope: OverrideScope = Field(sa_type=StrEnumType(OverrideScope))
+    reason: str
+    actor: str
+    rules: list[str] = Field(default_factory=list, sa_type=JSON)
+    used_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
+
+
+class CodeGuardConfig(SQLModel, table=True):
+    """What is accepted in a repository although a rule objects."""
+
+    repo_id: str = Field(foreign_key="repo.id", primary_key=True)
+    allow_domains: list[str] = Field(default_factory=list, sa_type=JSON)
+    allow_packages: list[str] = Field(default_factory=list, sa_type=JSON)
+    suppressions: list[dict[str, Any]] = Field(default_factory=list, sa_type=JSON)
+    """Each with a rule, a path, a reason and an expiry."""
+    updated_at: datetime = Field(default_factory=now, sa_type=UTCDateTime)
+    updated_by: str | None = None

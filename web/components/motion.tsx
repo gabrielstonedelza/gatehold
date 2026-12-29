@@ -1,23 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { count } from "@/lib/format";
+import { isStill } from "@/lib/theme";
 
-const REDUCED = "(prefers-reduced-motion: reduce)";
-
-/** Whether the person asked for less motion. CSS takes care of itself, scripts have to ask. */
-export function useStill(): boolean {
-  return useSyncExternalStore(
-    (changed) => {
-      const found = matchMedia(REDUCED);
-      found.addEventListener("change", changed);
-      return () => found.removeEventListener("change", changed);
-    },
-    () => matchMedia(REDUCED).matches,
-    () => true,
-  );
-}
+export { useStill } from "@/lib/theme";
 
 const COUNT_MS = 1200;
 
@@ -28,7 +16,7 @@ export function CountUp({ value }: { value: number }) {
   useEffect(() => {
     const from = last.current;
     const started = performance.now();
-    const still = matchMedia(REDUCED).matches;
+    const still = isStill();
     let frame = requestAnimationFrame(function step(now) {
       const part = still ? 1 : Math.min(Math.max(now - started, 0) / COUNT_MS, 1);
       last.current = Math.round(from + (value - from) * (1 - (1 - part) ** 3));

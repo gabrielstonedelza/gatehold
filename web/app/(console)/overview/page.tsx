@@ -1,53 +1,72 @@
 "use client";
 
-import { ChevronRight, RefreshCw, ServerCog, UserX } from "lucide-react";
+import { ChevronRight, Eye, Hand, HardDrive, RefreshCw, ServerCog, ShieldAlert, ShieldCheck, UserX } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { SeverityChip } from "@/components/chips";
-import { Connect } from "@/components/connect";
+import { FirstCall } from "@/components/first-call";
+import { DailyLine } from "@/components/daily-report";
+import { Floor } from "@/components/floor";
 import { GettingStarted } from "@/components/getting-started";
 import { KillButton } from "@/components/kill";
+import { LiveTail } from "@/components/live-tail";
 import { Age, Card, Empty, Loaded, Page } from "@/components/layout";
 import { CountUp } from "@/components/motion";
 import { SeverityChart } from "@/components/severity-chart";
-import { Traffic } from "@/components/traffic";
+import { useAlarm } from "@/lib/alarm";
 import { useApi } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { count, plural } from "@/lib/format";
-import type { Agent, AgentRow, Overview } from "@/lib/types";
+import { postureOf, TONE } from "@/lib/posture";
+import { useStorage } from "@/lib/storage";
+import type { Agent, AgentRow, Call, Overview } from "@/lib/types";
 
 export default function OverviewPage() {
-  const overview = useApi<Overview>("overview", { refresh: 60_000 });
-  const agents = useApi<Agent[]>("agents?limit=1").data;
-  const unused = agents?.length === 0;
+  // Until the first call, look often: someone is waiting for it to appear here.
+  const waiting = useApi<Call[]>("calls?limit=1", { refresh: (found) => (found?.length === 0 ? 3000 : false) }).data?.length === 0;
+  const overview = useApi<Overview>("overview", { refresh: waiting ? 3000 : 60_000 });
+  const unused = useApi<Agent[]>("agents?limit=1", { refresh: waiting ? 3000 : undefined }).data?.length === 0;
   return (
     <Page title="Overview" actions={!unused && <KillButton scope="global" target={null} name="everything" size="md" />}>
       <GettingStarted />
-      {unused ? (
-        <Card className="mx-auto max-w-3xl">
-          <Empty title="Wrap your first MCP server">
-            <p>Gatehold shows what your agents do once one of their servers runs through it.</p>
-          </Empty>
-          <Connect />
-        </Card>
-      ) : (
-        <Loaded query={overview}>{(data) => <Content data={data} />}</Loaded>
-      )}
+      {waiting && <FirstCall connected={!unused} />}
+      {!unused && <Loaded query={overview}>{(data) => <Content data={data} />}</Loaded>}
     </Page>
   );
 }
 
-type NumberProps = { name: string; value: number; about?: ReactNode; href: string; trend?: number[]; serious?: boolean };
+type NumberProps = { className?: string; name: string; value: number; about?: ReactNode; href: string; trend?: number[]; lit?: boolean; tone?: string | false };
 
-function Number({ name, value, about, href, trend, serious }: NumberProps) {
+function Number({ className, name, value, about, href, trend, lit, tone }: NumberProps) {
   return (
-    <Link href={href} className={cn("lift relative block overflow-hidden rounded-card border border-subtle bg-surface p-5 hover:bg-hover", serious && "beacon")}>
+    <Link href={href} className={cn("panel relative block overflow-hidden bg-surface px-5 py-4 transition-colors hover:bg-hover", className)}>
       {trend && <Trend values={trend} />}
-      <span className="block">{name}</span>
-      <span className="mt-2 block text-2xl font-semibold text-primary"><CountUp value={value} /></span>
+      <span className="block text-table">{name}</span>
+      <span className={cn("mt-1 block font-heading text-2xl font-semibold", lit && "lit-text", tone || "text-primary")}><CountUp value={value} /></span>
       <span className="mt-1 block text-xs text-muted">{about}</span>
     </Link>
+  );
+}
+
+/** The first thing to read: how things are, and why. */
+function State({ data }: { data: Overview }) {
+  const { level, word, why } = postureOf(data, useStorage());
+  const serious = level === "critical" || level === "elevated";
+  const { ringing, unsaved } = useAlarm();
+  const Icon = level === "blind" ? HardDrive : serious ? ShieldAlert : level === "waiting" ? Hand : level === "watching" ? Eye : ShieldCheck;
+  return (
+    <section aria-label="State" className={cn("relative flex flex-col justify-center gap-1.5 bg-surface p-5", TONE[level])}>
+      {(ringing.length > 0 || unsaved) && <span aria-hidden className="alarm-panel" />}
+      <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-current" />
+      <span className="flex items-center gap-2.5 font-heading text-xl font-semibold"><Icon size={26} strokeWidth={1.75} aria-hidden />{word}</span>
+      <p className="text-secondary">{why}</p>
+      {serious && (
+        <Link href={`/detections?severity=${level === "critical" ? "critical" : "high"}`} className="mt-2 flex w-fit items-center gap-1 rounded-control font-medium text-accent hover:text-accent-hover">
+          Open {level === "critical" ? "critical" : "high"} detections <ChevronRight size={14} />
+        </Link>
+      )}
+    </section>
   );
 }
 
@@ -72,32 +91,48 @@ function Content({ data }: { data: Overview }) {
   const most = Math.max(...data.agents.map((agent) => agent.calls), 1);
   return (
     <>
-      <div data-tour="numbers" className="stagger grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
+      <div data-tour="numbers" className="rise grid gap-px overflow-hidden rounded-card border border-subtle bg-subtle lg:grid-cols-[minmax(15rem,1fr)_3fr]">
+        <State data={data} />
+        <div className="grid gap-px sm:grid-cols-2 lg:grid-cols-3">
         <Number
           name="Open critical and high detections"
+          lit
           value={critical + high}
           about={critical + high ? `${critical} critical, ${high} high` : "Nothing serious is open"}
           href="/detections?severity=critical&severity=high"
-          serious={critical > 0}
+          tone={critical ? "text-severity-critical" : high > 0 && "text-severity-high"}
         />
         <Number
           name="Pending approvals"
           value={data.pending_approvals}
           about={data.pending_approvals ? "Calls wait for a person now" : "Nothing waits for a person"}
           href="/approvals"
-          serious={data.pending_approvals > 0}
+          tone={data.pending_approvals > 0 && "text-decision-alert"}
         />
         <Number name="Active agents" value={data.active_agents} about="Last 24 hours" href="/agents" />
         <Number name="Tool calls" value={data.calls} trend={data.hours.map((hour) => hour.calls)} about="Last 24 hours" href={`/activity?${recent}`} />
         <Number
+          // The last one fills its row.
+          className={cn(data.blocked_code === null && "sm:col-span-2")}
           name="Blocked calls"
           value={data.blocked}
           trend={data.hours.map((hour) => hour.blocked)}
           about={data.mode === "monitor" ? "Last 24 hours. Nothing blocks calls now." : "Last 24 hours"}
           href={`/activity?decision=block&${recent}`}
         />
+        {data.blocked_code !== null && (
+          <Number
+            name="Blocked code changes"
+            value={data.blocked_code}
+            about="Last 24 hours, by Code Guard"
+            href="/code?tab=changes&decision=blocked"
+          />
+        )}
+        </div>
       </div>
-      <Traffic />
+      <DailyLine />
+      <Floor className="h-[26rem] max-sm:h-72" />
+      <LiveTail lines={8} />
       <div className="stagger grid grid-cols-1 gap-4 lg:grid-cols-3">
         <SeverityChart days={data.days} />
         <Card title="Busiest agents, last 24 hours">

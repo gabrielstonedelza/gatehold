@@ -96,6 +96,82 @@ export type KillSwitch = {
 };
 export type ApprovalState = "pending" | "approved" | "denied" | "expired";
 export type ApprovalDecision = "approve_once" | "approve_session" | "approve_hour" | "deny" | "deny_and_kill";
+export type OverrideScope = "once" | "session" | "always";
+export type CodeDecision = "allowed" | "blocked" | "waiting" | "approved" | "overridden";
+export type CapturePoint = "C1" | "C2" | "C3" | "C4";
+export type CodeMode = "strict" | "balanced" | "monitor";
+export type CodeChange = {
+  id: string;
+  reference: string;
+  ts: string;
+  repo_id: string;
+  agent_id: string | null;
+  session_id: string | null;
+  capture_point: CapturePoint;
+  branch: string | null;
+  commit_sha: string | null;
+  file_path: string;
+  old_path: string | null;
+  kind: string;
+  lines_added: number;
+  lines_removed: number;
+  zones: string[];
+  decision: CodeDecision;
+  approval_request_id: string | null;
+  finding_count: number;
+  top_finding: { class_code: string; rule_id: string; severity: Severity; explanation: string } | null;
+};
+export type FindingSource = "rules" | "engine:semgrep" | "engine:osv" | "engine:gitleaks" | "ai_reviewer";
+export type CodeFinding = {
+  id: string;
+  class_code: string;
+  rule_id: string;
+  severity: Severity;
+  confidence: "high" | "medium" | "low";
+  line_start: number | null;
+  line_end: number | null;
+  explanation: string;
+  fix_hint: string;
+  cwe_ids: string[];
+  source: FindingSource;
+  ai_note: string | null;
+  detection_id: string | null;
+};
+export type CodeReview = {
+  ts: string;
+  model: string;
+  in_scope: boolean | null;
+  confidence: "high" | "medium" | "low" | null;
+  discarded: number;
+  problem: string | null;
+};
+export type CodeChangeDetail = CodeChange & {
+  diff_redacted: string;
+  task_prompt: string | null;
+  findings: CodeFinding[];
+  overrides: { id: string; ts: string; scope: OverrideScope; reason: string; actor: string }[];
+  review: CodeReview | null;
+};
+export type EngineState = { state: "ready" | "missing" | "failed" | "off"; version?: string | null; problem?: string | null; last_run?: string | null };
+export type Repo = {
+  id: string;
+  name: string;
+  host: string;
+  remote_url: string | null;
+  mode: CodeMode;
+  engines_available: Record<string, EngineState>;
+  created_at: string;
+  last_seen: string;
+  capture_points: Partial<Record<CapturePoint, string>>;
+};
+export type Suppression = { rule: string; path: string; reason: string; expires_at: string };
+export type RepoConfig = { allow_domains: string[]; allow_packages: string[]; suppressions: Suppression[]; updated_at: string | null; updated_by: string | null };
+export type CodeOverview = { since: string; changes: number; blocked: number; waiting: number; overridden: number; classes: Record<string, number> };
+/** One run of ``gatehold scan`` over a whole project. */
+export type ProjectCheck = { id: string; ts: string; repo_id: string; files: number; binary: number; unread_count: number; serious: number; other: number };
+export type ProjectFinding = { path: string; line: number | null; rule_id: string; title: string; why: string; advice: string; severity: Severity; serious: boolean };
+export type ProjectCheckDetail = ProjectCheck & { folders: string[]; unread: string[]; findings: ProjectFinding[] };
+export type PackageSettings = { package_checks: boolean; private_packages: string[] };
 export type ApprovalRequest = {
   id: string;
   ts: string;
@@ -103,8 +179,10 @@ export type ApprovalRequest = {
   agent_id: string;
   agent: string;
   session_id: string;
-  server_id: string;
+  /** Missing for a change to code. */
+  server_id: string | null;
   server: string;
+  code_change_id: string | null;
   tool_name: string;
   args_redacted: string;
   reason: string;
@@ -274,6 +352,12 @@ export type Call = McpEvent & {
 };
 export type EventDetail = { event: FullEvent; answer: FullEvent | null; detections: Detection[] };
 
+/** Whether what happens can be saved: `low` if there is soon no room left. */
+export type Health = { status: "ok" | "error"; version: string; components: { storage?: "ok" | "low" | "error" } };
+
+/** One running copy of an agent, such as a window of Claude Code. */
+export type AgentWindow = { id: string; agent_id: string; name: string; workspace: string | null; sessions: string[]; last_seen: string; open: boolean };
+
 export type Detection = {
   id: string;
   ts: string;
@@ -381,6 +465,7 @@ export type Overview = {
   tools_awaiting_approval: number;
   pending_approvals: number;
   kill_switches: number;
+  blocked_code: number | null;
 };
 export type Found = {
   kind: "agent" | "server" | "tool" | "detection" | "case";
@@ -448,7 +533,7 @@ export type AnalystState = {
   locked: boolean;
 };
 export type PrivacyWay = {
-  kind: "exporter" | "analyst" | "server";
+  kind: "exporter" | "analyst" | "reviewer" | "server" | "packages";
   name: string;
   host: string | null;
   here: boolean;
@@ -470,6 +555,7 @@ export type PrivacyState = {
   };
   ways: PrivacyWay[];
 };
+export type ReviewerState = { enabled: boolean; ready: boolean; today: number; most_a_day: number };
 export type AnalystTask = "summarize_case" | "explain_detection" | "ask" | "suggest_profile";
 export type AnalystPreview = { id: string; url: string; body: Record<string, unknown> };
 export type AnalystResult = {
@@ -544,7 +630,9 @@ export type SimulationRun = {
 };
 
 /** Compliance evidence reports (addendum 01, A13). */
-export type ReportType = "nist_ai_rmf" | "iso_42001" | "owasp_llm" | "atlas_coverage" | "agent_register";
+export type ReportType = "nist_ai_rmf" | "iso_42001" | "owasp_llm" | "atlas_coverage" | "agent_register" | "activity";
+/** When Gatehold files a report on what agents did by itself. */
+export type DailyReport = { enabled: boolean; time: string; time_zone: string; next_at: string | null };
 export type ComplianceReport = {
   id: string;
   type: ReportType;
@@ -552,6 +640,8 @@ export type ComplianceReport = {
   period: string;
   generated_at: string;
   generated_by: string;
+  /** A daily report that you have not opened yet, nor a newer one. */
+  unread: boolean;
   markdown?: string;
 };
 

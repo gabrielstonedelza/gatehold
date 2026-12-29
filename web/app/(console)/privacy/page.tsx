@@ -1,15 +1,20 @@
 "use client";
 
-import { BrainCircuit, Check, File, type LucideIcon, Lock, LockOpen, Plug, Server } from "lucide-react";
+import { BrainCircuit, Check, File, Lock, LockOpen, type LucideIcon, Package, Plug, ScanSearch, Server } from "lucide-react";
 import Link from "next/link";
+import { useState } from "react";
 
 import { Boundary } from "@/components/boundary";
 import { Card, Fact, Facts, Loaded, Page, Snippet } from "@/components/layout";
 import { CountUp } from "@/components/motion";
-import { useApi } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { Field, Switch, Textarea } from "@/components/ui/field";
+import { useToast } from "@/components/ui/toast";
+import { call, useAction, useApi } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { bytes, day, plural } from "@/lib/format";
-import type { PrivacyWay, PrivacyState } from "@/lib/types";
+import { useCan } from "@/lib/me";
+import type { PackageSettings, PrivacyWay, PrivacyState } from "@/lib/types";
 
 const LINK = "rounded-control text-accent underline underline-offset-4 hover:text-accent-hover";
 
@@ -24,11 +29,13 @@ const PROVIDERS: Record<string, string> = { anthropic: "Anthropic", openai: "Ope
 const KINDS: Record<PrivacyWay["kind"], { icon: LucideIcon; name: string; sends: string }> = {
   exporter: { icon: Plug, name: "Exporter", sends: "Detections, cases or messages that you selected" },
   analyst: { icon: BrainCircuit, name: "AI analyst", sends: "Only requests that someone looked at and sent" },
+  reviewer: { icon: ScanSearch, name: "AI reviewer", sends: "What agents change in code, and their tasks, as they work. Nobody looks at it first" },
   server: { icon: Server, name: "Remote MCP server", sends: "The calls that your agents make to it, as they would without Gatehold" },
+  packages: { icon: Package, name: "Code Guard", sends: "The name and version of a package that a change adds, and never code" },
 };
 
 /** Whether what was recorded can reach another computer this way. */
-const leaves = (way: PrivacyWay) => way.kind !== "server" && way.state === "on" && !way.here;
+const leaves = (way: PrivacyWay) => way.kind !== "server" && way.kind !== "packages" && way.state === "on" && !way.here;
 
 export default function Privacy() {
   const found = useApi<PrivacyState>("privacy", { refresh: 30_000 });
@@ -42,6 +49,7 @@ export default function Privacy() {
 function Details({ data }: { data: PrivacyState }) {
   const { kept, ways } = data;
   const out = ways.filter(leaves).length;
+  const names = ways.some((way) => way.kind === "packages" && way.state === "on");
   return (
     <div className="stagger space-y-4">
       <Card>
@@ -51,12 +59,13 @@ function Details({ data }: { data: PrivacyState }) {
           </span>
           <div className="min-w-0 space-y-1">
             <h2 className="text-lg font-semibold text-primary">
-              {data.local_only ? "Locked to this computer" : out === 0 ? "Nothing leaves this computer" : `The record leaves this computer in ${plural(out, "way")}`}
+              {out === 0 && names ? "Only names of packages leave this computer" : data.local_only ? "Locked to this computer" : out === 0 ? "Nothing leaves this computer" : `The record leaves this computer in ${plural(out, "way")}`}
             </h2>
             <p className="max-w-3xl">
               {data.local_only
                 ? "Gatehold refuses to send what it recorded to another computer, even if somebody sets that up by mistake."
                 : "The lock is off, so an administrator can set up exporters and the AI analyst. Each one is listed below."}
+              {names && " Code Guard asks npm, PyPI and osv.dev about new packages. They learn the name of the package, and nothing about your code."}
             </p>
           </div>
         </div>
@@ -108,6 +117,7 @@ function Details({ data }: { data: PrivacyState }) {
             Exporters are added under <Link href="/integrations" className={LINK}>Integrations</Link>, the AI analyst under <Link href="/settings?tab=analyst" className={LINK}>Settings</Link>. The audit log notes every change, and every request to the AI analyst.
           </p>
         </Card>
+        {ways.some((way) => way.kind === "packages") && <PackageChecks />}
         <Card title="What Gatehold cannot promise">
           <div className="space-y-3">
             <p><span className="font-medium text-primary">Your agents have a life of their own.</span> An agent such as Claude Code or Cursor sends what it reads to the company that runs its model. Remote MCP servers get the calls made to them. Gatehold shows you those calls, and a policy can block them.</p>
@@ -147,5 +157,37 @@ function WayRow({ way }: { way: PrivacyWay }) {
       </div>
       <span className={cn("shrink-0 rounded-full border px-2.5 py-0.5 text-xs", leaves(way) ? "border-accent text-primary" : "border-subtle text-secondary")}>{state}</span>
     </li>
+  );
+}
+
+function PackageChecks() {
+  const settings = useApi<PackageSettings>("code/settings");
+  return (
+    <Card title="Package checks">
+      <Loaded query={settings}>{(data) => <PackageForm key={JSON.stringify(data)} data={data} />}</Loaded>
+    </Card>
+  );
+}
+
+function PackageForm({ data }: { data: PackageSettings }) {
+  const isAdmin = useCan("admin");
+  const [on, setOn] = useState(data.package_checks);
+  const [names, setNames] = useState(data.private_packages.join("\n"));
+  const toast = useToast();
+  const save = useAction(
+    () => call("code/settings", { method: "PUT", json: { package_checks: on, private_packages: names.split("\n").map((name) => name.trim()).filter(Boolean) } }),
+    { done: () => toast("Saved.") },
+  );
+  return (
+    <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); save.mutate(undefined); }}>
+      <label className="flex items-center justify-between gap-4">
+        <span>Ask npm, PyPI and osv.dev whether a new package exists, and whether it is malicious. When this is off, packages that are not well known wait for a person.</span>
+        <Switch checked={on} onCheckedChange={setOn} disabled={!isAdmin} aria-label="Look up packages" />
+      </label>
+      <Field label="Private packages" hint="One per line, such as @acme/*. Nobody is asked about these, and they are not checked.">
+        {(field) => <Textarea {...field} rows={3} value={names} onChange={(event) => setNames(event.target.value)} disabled={!isAdmin} className="font-mono" />}
+      </Field>
+      {isAdmin && <Button type="submit" disabled={save.isPending}>Save</Button>}
+    </form>
   );
 }

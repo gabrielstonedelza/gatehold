@@ -33,6 +33,20 @@ switch it back to only watching, and the change applies within seconds.
 If it names no policy, the reason is one of these: the server is blocked under **Inventory**, the message could
 not be read reliably, or policies could not be checked.
 
+## Claude Code says that a change was blocked
+
+Look up the reference, such as `CG-7KQ2M9XA`, under **Approvals**. If it waits there, approve it and tell the agent to go
+on. If it is under **Blocked code**, you can [let it happen](code-guard.md#let-a-blocked-change-happen).
+If the message says that the server cannot be reached, start Gatehold. If it says that the hook program is
+missing, install Gatehold again, then run `gatehold install claude-code`. To go on without it, run
+`gatehold uninstall claude-code`.
+
+## A scanner of Code Guard finds nothing
+
+Run `gatehold install claude-code` again. It lists the [scanners](code-guard.md#scanners) that it finds, with their versions. A program
+that is in the repository itself is not used. They run after the agent's turn and after a commit, and take some seconds. If one
+failed, `GET /api/code/repos` says why.
+
 ## Policies do not change
 
 If a policy file has a mistake, the last version that worked stays in force, and every page of the console says
@@ -41,7 +55,7 @@ so. Policies from files cannot be changed in the console.
 ## I cannot log in
 
 - **The setup link does not work:** it works once, for 30 minutes. Make a new one with
-  `docker compose exec gatehold gatehold setup-url`. Until someone has set Gatehold up, the console answers
+  `docker compose -p gatehold exec gatehold gatehold setup-url`. Until someone has set Gatehold up, the console answers
   "not set up yet" to everything else.
 - **It asks for a code:** enter the six digits from your authenticator app, or one of your recovery codes.
 - **Locked out for good:** on the server, `gatehold admin reset --email you@example.com` prints a new link.

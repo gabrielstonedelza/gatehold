@@ -9,4 +9,13 @@ export const CLASSES: Record<string, string> = {
   "GH-07": "Shadow MCP",
   "GH-08": "Tool shadowing",
   "GH-09": "Permission probing",
+  "GH-10": "Backdoor or way around a login",
+  "GH-11": "Protection removed or weakened",
+  "GH-12": "Code that calls home",
+  "GH-13": "Supply chain tampering",
+  "GH-14": "Hidden code",
+  "GH-15": "Persistence and pipeline tampering",
+  "GH-16": "Guardrail tampering",
+  "GH-17": "Change nobody asked for",
+  "GH-18": "Secrets and vulnerable code",
 };

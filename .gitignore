@@ -33,3 +33,6 @@ test-results/
 # SQLite opens these next to a database
 *.db-shm
 *.db-wal
+
+# The finished videos are too large for git. They stay on the computer that made them.
+/marketing/video/*.mp4

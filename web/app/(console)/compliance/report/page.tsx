@@ -5,6 +5,7 @@ import Link from "next/link";
 
 import { Card, Empty, Loaded, Page } from "@/components/layout";
 import { Markdown } from "@/components/markdown";
+import { useRead } from "@/components/daily-report";
 import { Button } from "@/components/ui/button";
 import { useApi } from "@/lib/api";
 import { fullTime } from "@/lib/format";
@@ -15,6 +16,7 @@ import { useUrl } from "@/lib/url";
 export default function ReportPage() {
   const id = useUrl().get("id");
   const report = useApi<ComplianceReport>(id ? `reports/${id}` : null);
+  useRead(report.data);
   if (!id) return <Page title="Report"><Empty title="No report chosen" /></Page>;
   return (
     <Loaded query={report}>
@@ -23,7 +25,7 @@ export default function ReportPage() {
           title={found.title}
           about={
             <span className="flex flex-wrap items-center gap-2">
-              <Link href="/compliance" className="no-print flex items-center gap-1 rounded-control text-accent hover:underline">Compliance <ChevronRight size={14} /></Link>
+              <Link href="/compliance" className="no-print flex items-center gap-1 rounded-control text-accent hover:underline">Reports <ChevronRight size={14} /></Link>
               <span>{found.period.replace("..", " to ")}, generated {fullTime(found.generated_at)} by {found.generated_by}</span>
             </span>
           }

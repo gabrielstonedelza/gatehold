@@ -164,6 +164,8 @@ class Redactor:
     """The kinds of which there was a real-looking one: not a documentation example, and not
     recognised by its name alone."""
     partial: bool = False
+    keep_lines: bool = False
+    """Leave the line breaks of what is removed, so that later lines keep their numbers."""
     _budget: int = SCAN_LIMIT
 
     @property
@@ -197,10 +199,14 @@ class Redactor:
         self.kinds.add(kind)
         if not _is_example(kind, match):
             self.credentials.add(kind)
+        secret = match[match.re.groups]  # all of it, or the only group
+        marker = _marker(kind, secret)
+        if self.keep_lines:
+            marker += "\n" * secret.count("\n")
         if match.re.groups == 0:
-            return _marker(kind, match[0])
+            return marker
         start, end = match.start(1) - match.start(), match.end(1) - match.start()
-        return match[0][:start] + _marker(kind, match[1]) + match[0][end:]
+        return match[0][:start] + marker + match[0][end:]
 
     def _replace_assignment(self, match: re.Match[str]) -> str:
         value = match["double"] or match["single"] or match["bare"]

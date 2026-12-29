@@ -12,7 +12,7 @@ import { Field, Input, Select } from "./ui/field";
 import { Dialog } from "./ui/overlay";
 
 /** Opens a case about detections, or adds them to one. */
-export function Escalate({ detections, onClose }: { detections: Detection[]; onClose: (done: boolean) => void }) {
+export function Escalate({ detections, onClose }: { detections: Pick<Detection, "id" | "title">[]; onClose: (done: boolean) => void }) {
   const router = useRouter();
   const me = useMe();
   const people = useApi<Person[]>("cases/assignees").data ?? [];

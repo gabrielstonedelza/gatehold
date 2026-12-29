@@ -1,5 +1,6 @@
 """People who use Gatehold: their roles, passwords, second factors and logins."""
 
+import contextlib
 import hashlib
 import secrets
 import threading
@@ -10,10 +11,12 @@ from datetime import datetime, timedelta
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from sqlalchemy import Engine
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session as DbSession
 from sqlmodel import col, delete, select
 
 from gatehold import totp
+from gatehold.look import Look
 from gatehold.store import audit
 from gatehold.store.inventory import NotFoundError
 from gatehold.store.models import LoginSession, Passkey, RecoveryCode, Role, User, now
@@ -364,6 +367,15 @@ class Accounts:
             self._end_sessions(db, user.id, keep=keep)
             audit.record(db, user.email, "user.set_password", f"user:{user.id}")
 
+    def set_look(self, user_id: str, look: Look | None) -> None:
+        """Not audited: it is only how things look for this person."""
+        with self._write() as db:
+            stored = db.get(User, user_id)
+            if stored is None:
+                raise NotFoundError
+            stored.look = look.dumps() if look else None
+            db.add(stored)
+
     # --- Second factors
 
     def has_second_factor(self, user: User) -> bool:
@@ -538,7 +550,8 @@ class Accounts:
                 return None
             db.expunge_all()
         if touch and login.used_at < time_now - self._touch:
-            with self._write() as db:
+            # With a full disk, the console has to open all the more: it says what is wrong.
+            with contextlib.suppress(OperationalError), self._write() as db:
                 if stored := db.get(LoginSession, login.token_hash):
                     stored.used_at = time_now
                     db.add(stored)

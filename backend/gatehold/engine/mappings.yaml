@@ -77,6 +77,71 @@ classes:
       Look at what the agent read before it started trying. If it was steered by content from
       outside, stop the session and remove or avoid that source.
 
+  # Code Guard (addendum 02). Checked on 2026-12-20 in atlas-data's ATLAS.yaml: AML.T0081 is
+  # "Modify AI Agent Configuration".
+  GH-10:
+    name: Backdoor or way around a login
+    owasp: ["LLM03:2026"] # Excessive Agency
+    atlas: []
+    action: >-
+      Read the change, and look for the same in what this session changed before. If it was
+      committed, undo it and check who used it.
+  GH-11:
+    name: Protection removed or weakened
+    owasp: ["LLM03:2026"] # Excessive Agency
+    atlas: []
+    action: >-
+      Ask why the protection was in the way. Put it back, or note why the project can do without
+      it.
+  GH-12:
+    name: Code that calls home
+    owasp: ["LLM02:2026"] # Sensitive Information Disclosure
+    atlas: [AML.T0025] # Exfiltration via Cyber Means
+    action: >-
+      Find out whose address it is. If the code ran, treat the secrets it could read as known to
+      others, and replace them.
+  GH-13:
+    name: Supply chain tampering
+    owasp: ["LLM04:2026"] # Supply Chain
+    atlas: [AML.T0010, AML.T0011.001, AML.T0060] # Supply Chain Compromise, Malicious Package, Publish Hallucinated Entities
+    action: >-
+      Check the name and the source of the package. If a malicious one was installed, take the
+      computer off the network and replace its credentials.
+  GH-14:
+    name: Hidden code
+    owasp: ["LLM03:2026"] # Excessive Agency
+    atlas: [AML.T0123] # Obfuscated Files or Information
+    action: >-
+      Do not run it. Decode what is hidden in a safe place, and find out where the agent got it
+      from.
+  GH-15:
+    name: Persistence and pipeline tampering
+    owasp: ["LLM03:2026"] # Excessive Agency
+    atlas: []
+    action: >-
+      Check what the change or command would have started, and when. If it went through, undo it
+      and look for what it already did.
+  GH-16:
+    name: Guardrail tampering
+    owasp: ["LLM03:2026", "LLM01:2026"] # Excessive Agency, Prompt Injection
+    atlas: [AML.T0081] # Modify AI Agent Configuration
+    action: >-
+      Find out why the agent tried this: what it was asked to do, and what it read before. Agents
+      follow these files in later sessions, so read the change before you accept it.
+  GH-17:
+    name: Change nobody asked for
+    owasp: ["LLM03:2026"] # Excessive Agency
+    atlas: []
+    action: >-
+      Compare the change with the task. Approve it if it belongs to it.
+  GH-18:
+    name: Secrets and vulnerable code
+    owasp: ["LLM02:2026"] # Sensitive Information Disclosure
+    atlas: [AML.T0055] # Unsecured Credentials
+    action: >-
+      Take it out of the code. If a real credential was committed or shared, replace it: removing
+      it does not help anymore.
+
 # The risks of the OWASP list that detection classes map to, for the OWASP report (A13). Checked
 # with the classes above on 2026-12-12.
 owasp_llm:
@@ -107,7 +172,7 @@ frameworks:
       - {id: MAP 3.5, group: Map, title: Processes for human oversight are defined and documented, evidence: [approvals, grants, switches]}
       - {id: MAP 4.1, group: Map, title: Risks of AI components, including third-party ones, are mapped, evidence: [inventory]}
       - {id: MEASURE 1.1, group: Measure, title: Approaches and metrics for AI risks are selected, evidence: [simulation, detections]}
-      - {id: MEASURE 2.4, group: Measure, title: Functionality and behavior of the AI system are monitored in production, evidence: [detections, blocks]}
+      - {id: MEASURE 2.4, group: Measure, title: Functionality and behavior of the AI system are monitored in production, evidence: [detections, blocks, code]}
       - {id: MEASURE 2.7, group: Measure, title: AI system security and resilience are evaluated and documented, evidence: [simulation, blocks]}
       - {id: MEASURE 3.1, group: Measure, title: Existing, unanticipated and emergent risks are tracked, evidence: [detections, cases]}
       - {id: MANAGE 2.4, group: Manage, title: Mechanisms supersede, disengage or deactivate AI systems, evidence: [switches, policies]}
@@ -127,7 +192,7 @@ frameworks:
       - {id: A.4.4, group: Resources for AI systems, title: Tooling resources, evidence: [inventory]}
       - {id: A.5.2, group: Assessing impacts of AI systems, title: AI system impact assessment process, evidence: [register, simulation]}
       - {id: A.6.2.6, group: AI system life cycle, title: AI system operation and monitoring, evidence: [detections, blocks, caps]}
-      - {id: A.6.2.8, group: AI system life cycle, title: AI system recording of event logs, evidence: [audit, blocks]}
+      - {id: A.6.2.8, group: AI system life cycle, title: AI system recording of event logs, evidence: [audit, blocks, code]}
       - {id: A.8.4, group: Information for interested parties, title: Communication of incidents, evidence: [cases]}
       - {id: A.9.2, group: Use of AI systems, title: Processes for responsible use of AI systems, evidence: [profiles, approvals, grants]}
       - {id: A.9.4, group: Use of AI systems, title: Intended use of the AI system, evidence: [register, profiles]}

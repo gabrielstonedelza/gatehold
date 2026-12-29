@@ -118,6 +118,8 @@ class Conversation:
     session_id: str = field(default_factory=new_id)
     client: str | None = None
     """Identifies the running agent process, where known."""
+    workspace: str | None = None
+    """The name of the folder that the agent works in, where known."""
     analyzer: Analyzer = field(default_factory=default_analyzer)
     ended_at: datetime | None = None
     listed: dict[str, str] = field(default_factory=dict)
@@ -161,6 +163,7 @@ class Conversation:
             transport=self.transport,
             target=self.target,
             client=self.client,
+            workspace=self.workspace,
             ended_at=self.ended_at,
             enrolled=self.enrolled,
         )

@@ -5,10 +5,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Self
 
+import duckdb
 import structlog
 from pydantic import ValidationError
 from sqlalchemy import Engine as Database
 from sqlalchemy import delete
+from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
@@ -24,6 +26,7 @@ from gatehold.store.analyst import AnalystStore
 from gatehold.store.approvals import Approvals
 from gatehold.store.caps import UsageCaps
 from gatehold.store.cases import Cases
+from gatehold.store.code import Code
 from gatehold.store.database import open_database
 from gatehold.store.events import EventStore, summary
 from gatehold.store.exporters import Exporters
@@ -44,8 +47,11 @@ from gatehold.store.models import (
 )
 from gatehold.store.options import Options
 from gatehold.store.outbox import Outbox
+from gatehold.store.packages import Packages
 from gatehold.store.pins import Pins
 from gatehold.store.register import Register
+from gatehold.store.reviews import Reviews
+from gatehold.store.storage import Storage
 from gatehold.store.switches import KillSwitches
 from gatehold.store.tokens import ApiTokens, EnrollmentTokens
 from gatehold.store.vault import Vault
@@ -55,6 +61,7 @@ log = structlog.get_logger(__name__)
 
 DIGEST_AT = "register_digest_at"
 DIGEST_EVERY = timedelta(days=7)
+STORAGE_CHECKED_AT = "storage_checked_at"
 
 
 @dataclass(frozen=True)
@@ -78,10 +85,13 @@ class Store:
     pins: Pins
     approvals: Approvals
     cases: Cases
+    code: Code
+    reviews: Reviews
     live: Live
     outbox: Outbox
     exporters: Exporters
     analyst: AnalystStore
+    storage: Storage
     _write: Writer
 
     @classmethod
@@ -90,7 +100,8 @@ class Store:
         database = open_database(settings.sqlite_path)
         live = Live()
         outbox = Outbox()
-        write = Writer(database, live, outbox)
+        storage = Storage(settings.data_dir, lambda: live.publish([("storage", {})]))
+        write = Writer(database, live, outbox, storage)
         vault = Vault(settings)
         policies = Policies(database, write, settings.policies)
         inventory = Inventory(write, policies.invalidate)
@@ -120,6 +131,27 @@ class Store:
         policies.caps = caps
         inventory.on_new_agent = profiles.ensure
         engine = Engine(probing_denials=settings.probing_denials)
+        approvals = Approvals(
+            database,
+            write,
+            inventory,
+            switches,
+            outbox,
+            live,
+            timeout_s=settings.approval_timeout_seconds,
+            changed=policies.invalidate,
+        )
+        code = Code(
+            database,
+            write,
+            inventory,
+            engine,
+            approvals,
+            switches,
+            Packages(database, write, options),
+            settings.data_dir / "code-guard.key",
+            policies.invalidate,
+        )
         store = cls(
             database=database,
             events=EventStore(settings.events_dir),
@@ -141,24 +173,18 @@ class Store:
             switches=switches,
             grants=grants,
             simulations=Simulations(database, write),
-            reports=Reports(database, write),
+            reports=Reports(database, write, options, settings.data_dir),
             caps=caps,
             pins=Pins(database, write, engine),
-            approvals=Approvals(
-                database,
-                write,
-                inventory,
-                switches,
-                outbox,
-                live,
-                timeout_s=settings.approval_timeout_seconds,
-                changed=policies.invalidate,
-            ),
+            approvals=approvals,
             cases=Cases(write),
+            code=code,
+            reviews=Reviews(database, write, engine, options),
             live=live,
             outbox=outbox,
             exporters=Exporters(database, write, outbox, vault, local_only=settings.local_only),
             analyst=AnalystStore(database, write, vault),
+            storage=storage,
             _write=write,
         )
         store.approvals.grants = grants
@@ -168,7 +194,11 @@ class Store:
         """Store a batch and look for threats in it. If this fails halfway, the batch can be sent
         again: events replace themselves, and the rest is one transaction."""
         batch = self._count(batch)
-        self.events.write(batch.events, batch.batch_id)
+        try:
+            self.events.write(batch.events, batch.batch_id)
+        except (duckdb.Error, OSError) as error:
+            self.storage.failed(error)
+            raise
         with self._write() as db:
             if db.get(ProcessedBatch, batch.batch_id) is not None:
                 return
@@ -254,6 +284,19 @@ class Store:
                     },
                 )
             self.options.put(db, DIGEST_AT, at.isoformat())
+
+    def check_storage(self) -> None:
+        """After saving failed, find out by saving something whether it works again. That a change
+        went through is not enough: one that changes nothing always does."""
+        if self.storage.failing:
+            try:
+                self.storage.probe()
+                with self._write() as db:
+                    self.options.put(db, STORAGE_CHECKED_AT, now().isoformat())
+            except (SQLAlchemyError, OSError):
+                return
+            self.storage.recovered()
+        self.storage.tell()
 
     def forget(self, retention_days: int) -> None:
         """Delete bookkeeping that is no longer needed."""

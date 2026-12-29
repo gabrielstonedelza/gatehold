@@ -13,6 +13,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from gatehold import __version__
 from gatehold.analyst.analyst import Analyst
+from gatehold.analyst.reviewer import Reviewer
 from gatehold.api import (
     accounts,
     agents,
@@ -21,6 +22,7 @@ from gatehold.api import (
     audit,
     caps,
     cases,
+    code,
     detections,
     events,
     exporters,
@@ -40,10 +42,12 @@ from gatehold.api import (
 from gatehold.api.auth import SetupToken
 from gatehold.api.limits import ApiLimits
 from gatehold.api.passkeys import Passkeys
+from gatehold.codeguard.snapshots import Snapshots
 from gatehold.config import Settings
 from gatehold.engine.analyze import Analyzer
 from gatehold.engine.catalog import Catalog
 from gatehold.exporters.dispatcher import Dispatcher
+from gatehold.governance import daily
 from gatehold.policy.guard import Guard
 from gatehold.proxy import http
 from gatehold.proxy.recorder import Recorder
@@ -53,6 +57,8 @@ log = structlog.get_logger(__name__)
 
 MAINTENANCE_SECONDS = 300
 POLICY_SECONDS = 2
+STORAGE_SECONDS = 15
+REPORT_SECONDS = 30
 
 
 async def _explain_invalid(_: Request, error: Exception) -> JSONResponse:
@@ -68,6 +74,7 @@ async def _maintain(store: Store, settings: Settings) -> None:
             await to_thread.run_sync(store.collect_spool, settings.spool_dir)
             await to_thread.run_sync(store.events.maintain, settings.retention_days)
             await to_thread.run_sync(store.forget, max(settings.retention_days, 8))
+            await to_thread.run_sync(store.code.forget, settings.retention_days)
             await to_thread.run_sync(store.review_register)
         except Exception:
             log.exception("maintenance_failed")
@@ -81,6 +88,21 @@ async def _watch_policies(store: Store) -> None:
         await to_thread.run_sync(store.profiles.reload)
 
 
+async def _watch_storage(store: Store) -> None:
+    while True:
+        await to_thread.run_sync(store.check_storage)
+        await asyncio.sleep(STORAGE_SECONDS)
+
+
+async def _file_reports(store: Store) -> None:
+    while True:
+        try:
+            await to_thread.run_sync(daily.file_if_due, store)
+        except Exception:
+            log.exception("daily_report_failed")
+        await asyncio.sleep(REPORT_SECONDS)
+
+
 def create_app(settings: Settings) -> FastAPI:
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -91,6 +113,7 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.recorder = recorder
         app.state.passkeys = Passkeys(store.accounts, settings.console_origin)
         app.state.ingest_token = settings.load_ingest_token()
+        app.state.snapshots = Snapshots()
         app.state.admin_token = settings.load_admin_token()
         app.state.setup_token = SetupToken()
         if not store.accounts.exist():
@@ -98,7 +121,7 @@ def create_app(settings: Settings) -> FastAPI:
             log.warning(
                 "setup_needed",
                 advice="Open this link within 30 minutes to create the first administrator. "
-                "Run 'gatehold setup-url' for a new one.",
+                "The setup page says how to get a new one.",
                 url=f"{settings.console_origin}/setup#token={token}",
             )
         app.state.analyzer = Analyzer(Catalog.load(settings.catalog))
@@ -115,7 +138,14 @@ def create_app(settings: Settings) -> FastAPI:
         )
         app.state.dispatcher = dispatcher
         await dispatcher.reload()
-        maintenance = asyncio.gather(_maintain(store, settings), _watch_policies(store))
+        app.state.reviewer = Reviewer(store, app.state.analyst)
+        maintenance = asyncio.gather(
+            _maintain(store, settings),
+            _watch_policies(store),
+            _watch_storage(store),
+            _file_reports(store),
+            app.state.reviewer.run(),
+        )
         log.info("started", version=__version__, data_dir=str(settings.data_dir))
         try:
             async with http.create_client() as client:
@@ -148,6 +178,7 @@ def create_app(settings: Settings) -> FastAPI:
         ingest.router,
         accounts.auth,
         accounts.users,
+        accounts.look,
         tokens.api_tokens,
         tokens.enrollment,
         audit.router,
@@ -161,6 +192,7 @@ def create_app(settings: Settings) -> FastAPI:
         pins.router,
         detections.router,
         cases.router,
+        code.router,
         policies.router,
         events.router,
         events.calls,

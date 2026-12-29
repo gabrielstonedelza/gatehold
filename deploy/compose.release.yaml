@@ -1,0 +1,52 @@
+# Gatehold from released images. install.sh downloads this as compose.yaml and writes .env next to it.
+# Published with each release; the images are signed (see docs/releases.md).
+name: gatehold
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: [/tmp]
+
+services:
+  gatehold:
+    <<: *hardening
+    image: ghcr.io/__OWNER__/gatehold:${GATEHOLD_VERSION:?set GATEHOLD_VERSION in .env}
+    environment:
+      # Inside the container Gatehold has to listen on all interfaces. Access is limited by
+      # publishing the port on loopback only, below.
+      GATEHOLD_HOST: 0.0.0.0
+      GATEHOLD_ALLOW_INSECURE_BIND: "true"
+      # The console reaches the server as "gatehold", so keep that one.
+      GATEHOLD_ALLOWED_HOSTS: ${GATEHOLD_ALLOWED_HOSTS:-["localhost", "127.0.0.1", "gatehold"]}
+      GATEHOLD_INGEST_TOKEN:
+      GATEHOLD_ADMIN_TOKEN:
+      # Encrypts stored credentials, passkeys and authenticator keys. Keep a copy of .env.
+      GATEHOLD_ENCRYPTION_KEY:
+      GATEHOLD_ANALYST_URL:
+      # Nothing that was recorded goes to another computer. See docs/privacy.md.
+      GATEHOLD_LOCAL_ONLY: ${GATEHOLD_LOCAL_ONLY:-true}
+      GATEHOLD_SERVERS:
+      GATEHOLD_POLICY_ON_FAILURE: ${GATEHOLD_POLICY_ON_FAILURE:-auto}
+      GATEHOLD_RETENTION_DAYS: ${GATEHOLD_RETENTION_DAYS:-30}
+      GATEHOLD_POLICIES: /policies
+      GATEHOLD_CONSOLE_URL: ${GATEHOLD_CONSOLE_URL:-http://localhost:${GATEHOLD_CONSOLE_PORT:-7471}}
+    ports: ["127.0.0.1:${GATEHOLD_PORT:-7470}:7470"]
+    volumes:
+      - data:/data
+      # Policy files. Changes are picked up within seconds.
+      - ./policies:/policies:ro
+
+  web:
+    <<: *hardening
+    image: ghcr.io/__OWNER__/gatehold-web:${GATEHOLD_VERSION:?set GATEHOLD_VERSION in .env}
+    environment:
+      GATEHOLD_API_URL: http://gatehold:7470
+    ports: ["127.0.0.1:${GATEHOLD_CONSOLE_PORT:-7471}:7471"]
+    depends_on:
+      gatehold:
+        condition: service_healthy
+
+volumes:
+  data:

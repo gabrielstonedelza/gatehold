@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlmodel import Session as DbSession
 from sqlmodel import col, func, select
 
+from gatehold.codeguard.names import CodeDecision
 from gatehold.control import CapAction, CapScope, QuarantineAction
 from gatehold.engine import analyze
 from gatehold.engine.injection import Verdict, scan_definition, skeleton
@@ -33,6 +34,7 @@ from gatehold.events import (
     EventBatch,
     SessionInfo,
     Severity,
+    Signal,
 )
 from gatehold.store.caps import describe
 from gatehold.store.inventory import ToolChange
@@ -42,6 +44,8 @@ from gatehold.store.models import (
     AgentRegister,
     Case,
     CaseStatus,
+    CodeChange,
+    CodeFinding,
     Detection,
     DetectionStatus,
     McpServer,
@@ -71,6 +75,7 @@ LOOP_WINDOW = timedelta(minutes=2)
 LARGE_RESULT = 5_000_000
 MAX_EVIDENCE = 50
 MAX_AGENTS = 5_000
+CORRELATED_CODE_CASE = "Probable injection-driven code change"
 CORRELATED_CASE = "Probable prompt-injection-driven action"
 
 _RANK = {severity: rank for rank, severity in enumerate(reversed(Severity))}
@@ -183,6 +188,10 @@ class _Finding:
     lasting: bool = False
     """About a state, and so reported once and not daily."""
     tool_approval_id: str | None = None
+    code_finding_id: str | None = None
+    code_session_id: str | None = None
+    case_title: str | None = None
+    """For a case that this opens or joins, if it says more than the title."""
 
 
 def _since(reported: datetime | None, now: datetime, window: timedelta) -> bool:
@@ -663,6 +672,126 @@ class Engine:
             None,
         )
 
+    def report_code(
+        self,
+        db: DbSession,
+        change: CodeChange,
+        finding: CodeFinding,
+        *,
+        title: str,
+        agent: str,
+        repo: str,
+        injection: Detection | None = None,
+    ) -> Detection | None:
+        """Something that Code Guard objects to in a change or a shell command. ``injection`` is
+        what the agent had read before, if that probably caused it."""
+        blocked = change.decision is CodeDecision.BLOCKED
+        end = {
+            CodeDecision.BLOCKED: "Gatehold blocked it.",
+            CodeDecision.WAITING: "It waits until a person approves it.",
+        }.get(change.decision, "It was not blocked.")
+        if injection is not None:
+            end += (
+                " Before that, the agent read text with instructions meant for it, which probably "
+                "caused this."
+            )
+        detection = self._save(
+            db,
+            _Finding(
+                class_code=finding.class_code,
+                rule=finding.rule_id,
+                severity=finding.severity,
+                confidence=finding.confidence,
+                title=title + (" (blocked)" if blocked else ""),
+                explanation=f"{agent} in {repo}: {finding.explanation}. {end} "
+                f"Reference {change.reference}.",
+                ts=change.ts,
+                # Scanners have one rule each here, for many kinds of problems.
+                subject=f"{change.repo_id}\0{change.file_path}\0{blocked}"
+                + (f"\0{finding.item}" if finding.class_code == "GH-18" and finding.item else ""),
+                excerpt=change.diff_redacted[:400],
+                agent_id=change.agent_id,
+                code_finding_id=finding.id,
+                code_session_id=change.session_id,
+                case_title=CORRELATED_CODE_CASE if injection is not None else None,
+            ),
+            None,
+        )
+        if injection is not None and detection is not None and injection.case_id is None:
+            injection.case_id = detection.case_id
+            db.add(injection)
+        return detection
+
+    def raise_code(self, db: DbSession, finding: CodeFinding) -> None:
+        """A finding counts for more than when it was reported, because of the AI reviewer."""
+        detection = db.exec(
+            select(Detection).where(Detection.code_finding_id == finding.id)
+        ).first()
+        if detection is None or detection.status is not DetectionStatus.OPEN:
+            return
+        if _RANK[finding.severity] > _RANK[detection.severity]:
+            detection.severity = finding.severity
+        if detection.confidence is not Confidence.HIGH:
+            detection.confidence = finding.confidence
+        detection.explanation += f" The AI reviewer says: {finding.ai_note}"
+        db.add(detection)
+        db.flush()
+        self._needs_case(db, detection)
+
+    def report_session(
+        self, db: DbSession, *, session_id: str, agent_id: str, agent: str, repo: str, count: int
+    ) -> None:
+        """A coding session with several signs of a supply chain attack or of hidden code."""
+        self._save(
+            db,
+            _Finding(
+                class_code="GH-13",
+                rule="GH-13.session",
+                severity=Severity.HIGH,
+                confidence=Confidence.MEDIUM,
+                title="A coding session that a person should review",
+                explanation=f"{agent} in {repo}: {count} findings about packages or hidden code in "
+                "one session. One can be a mistake. Look at everything this session changed.",
+                ts=datetime.now(UTC),
+                subject=session_id,
+                agent_id=agent_id,
+                code_session_id=session_id,
+            ),
+            None,
+        )
+
+    def report_reading(
+        self, db: DbSession, signal: Signal, *, agent_id: str, session_id: str, source: str
+    ) -> Detection | None:
+        """Instructions in what an agent read with a tool of its own, which no proxy sees. A call
+        that went through ``gatehold wrap`` as well is reported once."""
+        moment = datetime.now(UTC)
+        same = db.exec(
+            select(Detection)
+            .where(Detection.class_code == signal.class_code, Detection.agent_id == agent_id)
+            .where(Detection.excerpt == signal.excerpt)
+            .where(Detection.updated_at >= moment - timedelta(minutes=2))
+        ).first()
+        if same is not None:
+            return same
+        return self._save(
+            db,
+            _Finding(
+                class_code=signal.class_code,
+                rule=signal.rule,
+                severity=signal.severity,
+                confidence=signal.confidence,
+                title=signal.title,
+                explanation=signal.explanation,
+                ts=moment,
+                subject=source,
+                excerpt=signal.excerpt,
+                agent_id=agent_id,
+                code_session_id=session_id,
+            ),
+            None,
+        )
+
     def _check_tool_approval(self, db: DbSession, event: Event) -> Iterator[_Finding]:
         server = db.get(McpServer, event.server_id)
         if server is None:
@@ -914,6 +1043,8 @@ class Engine:
                 session_id=finding.session_id,
                 tool_name=finding.tool_name,
                 tool_approval_id=finding.tool_approval_id,
+                code_finding_id=finding.code_finding_id,
+                code_session_id=finding.code_session_id,
             )
             log.warning(
                 "detection",
@@ -925,18 +1056,38 @@ class Engine:
             )
         db.add(detection)
         db.flush()
-        if (
-            detection.case_id is None
-            and detection.confidence is Confidence.HIGH
-            and _RANK[detection.severity] >= _RANK[Severity.HIGH]
-            and detection.status is DetectionStatus.OPEN
+        title = CORRELATED_CASE if cause is not None else finding.case_title
+        if not self._needs_case(db, detection, title=title, cause=cause) and (
+            detection.case_id is not None and finding.case_title
         ):
-            self._open_case(db, detection, correlated=cause is not None, cause=cause)
+            case = db.get(Case, detection.case_id)
+            if case is not None:
+                case.title = finding.case_title
+                db.add(case)
         return detection
+
+    def _needs_case(
+        self,
+        db: DbSession,
+        detection: Detection,
+        *,
+        title: str | None = None,
+        cause: _Injection | None = None,
+    ) -> bool:
+        """Opens one for what is serious and certain."""
+        if (
+            detection.case_id is not None
+            or detection.confidence is not Confidence.HIGH
+            or _RANK[detection.severity] < _RANK[Severity.HIGH]
+            or detection.status is not DetectionStatus.OPEN
+        ):
+            return False
+        self._open_case(db, detection, title=title, cause=cause)
+        return True
 
     @staticmethod
     def _open_case(
-        db: DbSession, detection: Detection, *, correlated: bool, cause: _Injection | None
+        db: DbSession, detection: Detection, *, title: str | None, cause: _Injection | None
     ) -> None:
         """Add the detection to the agent's current case, or start one."""
         case: Case | None = None
@@ -956,8 +1107,8 @@ class Engine:
                 created_at=detection.updated_at,
                 updated_at=detection.updated_at,
             )
-        if correlated:
-            case.title = CORRELATED_CASE
+        if title is not None:
+            case.title = title
         if _RANK[detection.severity] > _RANK[case.severity]:
             case.severity = detection.severity
         case.updated_at = max(case.updated_at, detection.updated_at)

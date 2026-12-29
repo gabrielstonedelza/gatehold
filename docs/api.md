@@ -25,12 +25,16 @@ Until Gatehold is set up, the API answers 503 to everyone without the administra
 | `GET /api/events?decision=block` | Recorded messages, here those that were blocked |
 | `GET /api/events/{id}` | One message with its content and detections |
 | `GET /api/live` | Messages, detections and cases as they happen, as server-sent events |
-| `GET /api/health` | Whether the server works. Needs no login |
+| `GET /api/health` | Whether the server works, and in `components.storage` whether it can save: `ok`, `low` or `error`. Needs no login |
 
 ## Agents, servers and tools
 
 | Request | Purpose |
 |---|---|
+| `GET /api/look` | How the console looks for whoever asks: what they chose, and what everyone else gets |
+| `PUT /api/look`, `DELETE /api/look` | Choose `theme`, `shade` and `effects`, or go back to the look for everyone |
+| `PUT /api/look/default` | The look for everyone who has not chosen. Administrators only |
+| `GET /api/windows` | The running copies of agents in the last 24 hours, with the folder each works in |
 | `GET /api/agents?needs_owner=true` | Agents, with their profile mode and owner |
 | `GET /api/servers?status=unapproved` | Servers, optionally by status |
 | `GET /api/servers/{id}` | One server with its tools, its agents and its current `revision` |
@@ -67,6 +71,27 @@ refused.
 | `PATCH /api/detections/{id}` | `{"status": "resolved"}`, or `false_positive` or `open` |
 | `GET /api/detections/rules` | How often each rule was marked as a false positive here |
 
+## Code
+
+Filled by the hooks of [Code Guard](code-guard.md) and the [pull request check](code-guard.md#pull-requests), which send
+to `POST /api/code/changes` with the ingest token. The answer says for each file its `decision` and `findings`, each
+with its rule, line and advice, and without code. If something stops, `guide` links to
+[Why was my change blocked?](why-blocked.md) in the console.
+
+| Request | Purpose |
+|---|---|
+| `GET /api/code/overview` | What the Code page shows first: changes, blocked, waiting and overridden in 24 hours, and findings by class in 7 days |
+| `GET /api/code/changes?zone=auth` | Changes to code, each with its worst finding. Also filters by `repo_id`, `agent_id`, `session_id`, `commit_sha` (also its first characters), `capture_point`, `decision`, `since` and `until`. `after_injection=true`: only sessions in which an agent read planted instructions. `overridden=true`: only what a person let happen although it was blocked |
+| `GET /api/code/ledger` | The same as JSON Lines, with findings and who approved, and without code. Takes the same filters except `zone` and `capture_point`. Analysts and administrators |
+| `GET /api/code/changes/{id}` | One change with its redacted diff, task and findings. Also takes a reference such as `CG-7KQ2M9XA` |
+| `POST /api/code/changes/{id}/override` | `{"reason": "...", "scope": "once"}`, or `session`, or `always` for administrators. Lets a blocked change happen. With step-up |
+| `GET /api/code/settings`, `PUT /api/code/settings` | `package_checks` and `private_packages`. Changes need an administrator and step-up |
+| `GET /api/code/reviewer`, `PUT /api/code/reviewer` | `{"enabled": true}` switches the [AI reviewer](code-guard.md#ai-reviewer) on. Administrators, with step-up |
+| `GET /api/code/checks`, `GET /api/code/checks/{id}` | [Whole projects](code-guard.md#check-a-whole-project) that `gatehold scan` checked, newest first, and one with all that was found |
+| `GET /api/code/repos`, `GET /api/code/repos/{id}` | Repositories, with the [scanners](code-guard.md#scanners) that are there and their last run, and when each hook last sent something |
+| `PATCH /api/code/repos/{id}` | `{"mode": "balanced"}`, or `strict` or `monitor`. Administrators, with step-up |
+| `GET /api/code/repos/{id}/config`, `PUT /api/code/repos/{id}/config` | `allow_domains`, `allow_packages` and `suppressions`, each with a reason and an expiry. Changes need step-up |
+
 ## Cases
 
 | Request | Purpose |
@@ -95,7 +120,7 @@ The API refuses to let a blocking policy block before it was tested as it is, un
 
 | Request | Purpose |
 |---|---|
-| `POST /api/auth/login`, `POST /api/auth/logout` | Log in with a password and `code`, and out. Without a code the answer says that one is needed |
+| `POST /api/auth/login`, `POST /api/auth/logout` | Log in with a password and `code`, and out. Without a code the answer says what the account needs: `passkey`, `code`, `passkey_or_code` or `recovery_code` |
 | `POST /api/auth/logout-everywhere` | End every login of your account |
 | `POST /api/auth/passkeys/options`, `POST /api/auth/passkeys` | Add a passkey. The first second factor also returns recovery codes |
 | `POST /api/auth/passkey-login/options`, `POST /api/auth/passkey-login` | Log in with a passkey |
