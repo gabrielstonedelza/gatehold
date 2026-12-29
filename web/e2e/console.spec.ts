@@ -1339,7 +1339,12 @@ test("code: a change is blocked, another approved, and the blocked one overridde
 });
 
 const LOOKS = ["ultraviolet", "phantom", "icegrid", "venom"].flatMap((theme) => ["dark", "light"].map((shade) => ({ theme, shade })));
-const drawn = (one: Page) => one.evaluate(() => ({ ...document.documentElement.dataset }));
+/** The look that is on the page. */
+const drawn = (one: Page) =>
+  one.evaluate(() => {
+    const { theme, shade, effects } = document.documentElement.dataset;
+    return { theme, shade, effects };
+  });
 
 test("appearance: themes, light and dark, and effects, for one person and for everyone", async ({ browser }) => {
   await page.goto("/settings?tab=appearance");
