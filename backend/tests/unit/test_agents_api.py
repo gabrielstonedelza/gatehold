@@ -13,6 +13,7 @@ from sqlmodel import select
 from gatehold.api.app import create_app
 from gatehold.config import Settings
 from gatehold.control import ProfileMode, ToolApprovalMode
+from gatehold.events import Decision
 from gatehold.policy.guard import Guard
 from gatehold.policy.profile import Profile
 from gatehold.proxy.conversation import Message
@@ -159,6 +160,30 @@ def test_an_enforced_profile_blocks_and_learning_does_not(client: TestClient) ->
     found = client.get(f"/api/events/{ruling.ref}")
     assert found.status_code == 200
     assert found.json()["event"]["profile_decision"] == "allow"
+
+
+@pytest.mark.parametrize("mode", list(ProfileMode))
+def test_only_a_profile_that_acts_reports_probing(client: TestClient, mode: ProfileMode) -> None:
+    """Tools that nobody approved make every call an alert, also while the profile only learns."""
+    agent, agent_id = started(client)
+    store = store_of(client)
+    store.profiles.put(agent_id, Profile(mode=mode), actor="test")
+    guard = Guard(store.policies.snapshot, "auto")
+    for number in range(6):
+        params = {"name": "search", "arguments": {"q": str(number)}}
+        call = {"jsonrpc": "2.0", "id": number, "method": "tools/call", "params": params}
+        raw = json.dumps(call).encode()
+        check = guard.check(raw, agent.conversation)
+        (ruling,) = check.rulings
+        assert ruling.profile_decision == "deny" and ruling.decision is not Decision.ALLOW
+        message = Message(raw, True, datetime.now(UTC), 0, check.rulings)
+        store.add(agent.conversation.observe(message))
+
+    with DbSession(store.database) as db:
+        found = db.exec(select(Detection).where(Detection.rule == "GH-09.denials")).all()
+    (row,) = client.get("/api/agents").json()
+    acts = mode is not ProfileMode.LEARNING
+    assert (len(found), row["denials_24h"]) == ((1, 6) if acts else (0, 0))
 
 
 def test_profiles_as_yaml(client: TestClient) -> None:

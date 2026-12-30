@@ -23,7 +23,7 @@ from sqlmodel import Session as DbSession
 from sqlmodel import col, func, select
 
 from gatehold.codeguard.names import CodeDecision
-from gatehold.control import CapAction, CapScope, QuarantineAction
+from gatehold.control import CapAction, CapScope, ProfileMode, QuarantineAction
 from gatehold.engine import analyze
 from gatehold.engine.injection import Verdict, scan_definition, skeleton
 from gatehold.events import (
@@ -41,6 +41,7 @@ from gatehold.store.inventory import ToolChange
 from gatehold.store.models import (
     Activity,
     Agent,
+    AgentProfile,
     AgentRegister,
     Case,
     CaseStatus,
@@ -479,6 +480,11 @@ class Engine:
 
     # --- GH-09
 
+    @staticmethod
+    def _only_learns(db: DbSession, agent_id: str) -> bool:
+        mode = select(AgentProfile.mode).where(AgentProfile.agent_id == agent_id)
+        return db.exec(mode).first() is ProfileMode.LEARNING
+
     def _check_probing(
         self, db: DbSession, event: Event, agent: _Agent, process: str
     ) -> Iterator[_Finding]:
@@ -496,8 +502,13 @@ class Engine:
             if injected
             else ""
         )
-        # Learning profiles only record: their denials stop nothing and say nothing.
-        if event.profile_decision == "deny" and event.policy_decision is not Decision.ALLOW:
+        # Learning profiles only record: their denials stop nothing and say nothing. The decision
+        # alone does not tell, as tool approval, a policy or a cap can alert on the same call.
+        if (
+            event.profile_decision == "deny"
+            and event.policy_decision is not Decision.ALLOW
+            and not self._only_learns(db, event.agent_id)
+        ):
             agent.denials.append(event.ts)
             recent = [ts for ts in agent.denials if _recent(ts, event.ts, PROBING_WINDOW)]
             if len(recent) == self._probing_denials:

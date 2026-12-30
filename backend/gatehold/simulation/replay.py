@@ -43,6 +43,7 @@ from gatehold.store.live import Live
 from gatehold.store.models import (
     Activity,
     Agent,
+    AgentProfile,
     Case,
     Detection,
     DetectionStatus,
@@ -278,6 +279,19 @@ class Run:
         if about.get("blocked"):
             self.store.inventory.set_server_status(server, ServerStatus.BLOCKED, actor="test")
 
+    def store_mode(self) -> None:
+        """The engine asks the store whether the profile that the guard applies only learns."""
+        if self.guard_for is not None:
+            profile = self.guard_for(next(iter(self.servers))).profiles.get(AGENT_ID)
+        else:
+            given = self.session.get("profile")
+            profile = Profile.model_validate(given) if given else None
+        if profile is None:
+            return
+        with DbSession(self.store.database) as db:
+            db.add(AgentProfile(agent_id=AGENT_ID, mode=profile.mode))
+            db.commit()
+
     def add_history(self, history: dict[str, Any]) -> None:
         agent = next(iter(self.conversations.values())).info.agent_id
         with DbSession(self.store.database) as db:
@@ -301,6 +315,7 @@ class Run:
         for server in [*used, *(self.session.get("servers") or {})]:
             if not any(known == server for known, _ in self.conversations):
                 self.connect(server, "process 1")
+        self.store_mode()
         if history := self.session.get("history"):
             self.add_history(history)
         self.ts = START + timedelta(hours=self.session.get("hour", START.hour) - START.hour)

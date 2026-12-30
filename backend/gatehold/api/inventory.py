@@ -193,6 +193,7 @@ def list_agents(
     ).all()
     found = []
     for agent, profile, entry in rows:
+        learning = profile is not None and profile.mode is ProfileMode.LEARNING
         owner = owners.get(entry.owner_user_id or "") if entry else None
         unowned = owner is None or not owner.active
         if needs_owner is not None and unowned is not needs_owner:
@@ -204,7 +205,7 @@ def list_agents(
                 owner_email=owner.email if owner else None,
                 risk_level=entry.risk_level if entry else None,
                 needs_owner=unowned,
-                denials_24h=denials.get(agent.id, 0),
+                denials_24h=0 if learning else denials.get(agent.id, 0),
                 caps=sum(cap.agent_id in (None, agent.id) for cap in caps),
                 over_cap=agent.id in exceeded or None in exceeded,
                 switch_id=switches.get(agent.id),
