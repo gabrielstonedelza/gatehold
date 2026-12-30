@@ -2,6 +2,12 @@
 
 What changed in each version, and what to do about it. To upgrade, follow [Upgrade](upgrade.md).
 
+## Not released yet
+
+- **A profile that only learns no longer raises `GH-09`,** "Agent keeps trying what its profile denies". It did when an
+  agent used tools that nobody had approved yet, although nothing was refused. **Agents** no longer counts such calls as
+  denied either.
+
 ## 0.4.0 (29 December 2026)
 
 **Code Guard: the code that agents write.** It does nothing until you run `gatehold install claude-code` or
