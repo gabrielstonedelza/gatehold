@@ -8,7 +8,7 @@ call until a person decides. Analysts and administrators decide in the console o
 
 | Decision | What happens |
 |---|---|
-| `approve_once` | This call goes through, and the same call again within 10 minutes |
+| `approve_once` | This call goes through, and the same call again within 10 minutes. Under a [policy that looks back](policies.md#stop-a-theft-before-the-last-step): only this call, once |
 | `approve_session` | This tool, for the rest of the session |
 | `approve_hour` | This tool on this server for an hour, for all sessions of the agent, as a [grant](grants.md) |
 | `deny` | The agent gets an error that says a person denied it |
@@ -24,9 +24,8 @@ tries the same call again after a person approved it. Every decision is in the a
 - **Every reason** why the call waits, if there are several.
 - **The arguments,** with secrets removed. If they are too long, it says how many characters are missing.
 - **What the agent read before,** and where the call sends something, if a
-  [policy that looks back](policies.md#stop-a-theft-before-the-last-step) holds it. **Approve recipient for session** then
-  covers this tool to exactly these recipients, until the agent reads something else that is sensitive. Such a call cannot be
-  approved for an hour.
+  [policy that looks back](policies.md#stop-a-theft-before-the-last-step) holds it. Such a call can
+  only be approved once.
 
 ## Changes to code
 

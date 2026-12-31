@@ -26,7 +26,8 @@ have seen what it does.
 3. Set `mode: enforce`.
 
 The console and API refuse to enforce a blocking policy that was not tested as it is. For files there is
-only a warning in the log.
+only a warning in the log. A policy with `after` also has to
+[watch real work for a day](#before-you-enforce-it) first.
 
 **Files:** name a YAML file or a directory in `GATEHOLD_POLICIES`. Docker reads `deploy/policies`. Changes
 apply within seconds. A file with a mistake leaves the previous policies in force, and `/api/health`
@@ -100,15 +101,13 @@ action: require_approval
 message: "This agent read something sensitive before. Check what it sends, and to whom."
 ```
 
-Under **Policies**, **New policy** offers it to start from, and another one that blocks only after a sensitive read
-*and* content that a stranger may have written. Nothing is held until you enforce one.
+Under **Policies**, **New policy** offers it to start from. Nothing is held until you enforce it.
 
-**`after`** is what the agent got before, through any server or its own tools. Give one entry, or a list of
-which all must have happened, in any order.
+**`after`** is what the agent got before, through any server or its own tools.
 
 | Field | Holds if the earlier answer |
 |---|---|
-| `tags` | was such a thing: `source:env_file`, `source:private_key`, `source:database`, `source:*`, or came from others: `outside:web`, `outside:email`, `outside:*` |
+| `tags` | was such a thing: `source:env_file`, `source:private_key`, `source:database`, or `source:*` for all of them |
 | `servers`, `tools` | came from there. Claude Code's own tools are the server `claude-code` |
 | `within` | is at most this old, such as `30m` or `2h`. Without it: as long as the window is open |
 
@@ -116,46 +115,64 @@ which all must have happened, in any order.
 
 | Value | Which calls |
 |---|---|
-| `likely` | Known to send something outside: an email to another domain, a chat message, an upload, `curl` with data, a push to an unknown address, a web address with a secret in it |
-| `possible` | Also everything that could: each outside address, web searches, and **every call to a server of which nobody has said where it reaches** |
+| `likely` | Known to send something outside: an email to another domain, a chat message, an upload, `curl` with data, a push, a web address with a secret in it. Also **calls to a server that you did not approve, or of which nobody has said where it reaches**, unless Gatehold knows that the tool only reads or works on this computer |
+| `possible` | Also everything else that could, such as each outside address, web searches, and tools of Claude Code that Gatehold does not know |
 
-Start with `likely`. With `possible`, first say where your servers reach: **Inventory**, a server, **Where it passes things
-on**. Put your own domains and repositories into the [catalog](detections.md), or sending to them is held too.
+### Before you enforce it
 
-**Test it first,** as with every policy. The test shows how often a day somebody would have been asked, what was read
-before each call, and which tools Gatehold knows too little about.
+1. **Say where your servers reach.** Approving a server asks you. For the others: **Inventory**, a server, **Where it passes things on**.
+2. **Name your private repositories** under **Policies**. Pushes to them do not count as sends. Gatehold does not check that they are
+   private, and asks again after 90 days. Any other repository counts as outside. Whole owners can go into `internal_remotes`
+   in the [catalog](detections.md), as `github.com/acme`.
+3. **Let it watch for a day** in monitor mode while you work. **Enforce** then says how often a day you would have been asked.
+   Before that, the console does not enforce it.
+4. **Look at what it sees.** As long as something that is connected is not covered in full, the console says **Not everywhere yet**
+   instead of **Enforce**. **Policies** names each agent, what is missing, and what to restart.
 
-**A window** is one running copy of an agent. Two windows of Claude Code do not affect each other. The memory
-ends when the window closes. A session of Claude Code that you resume or fork takes it along.
+### How it behaves
 
-**An approval** for the rest of the session covers this tool to exactly these recipients, until the agent reads something
-else that counts.
-
-**What is remembered:** the kind of thing, the time, the server and the tool, in a file on this computer that only you can
-read. Never a path or what was in it.
+- **A window** is one running copy of an agent. Two windows of Claude Code do not affect each other. The memory ends when the
+  window closes. A session of Claude Code that you resume or fork takes it along.
+- **An approval is for one call, once.** The next send asks again.
+- **What is remembered:** the kind of thing, the time, the server and the tool, in a file on this computer that only you can read.
+  Never a path or what was in it.
+- **If notes are missing,** because somebody changed them or the disk was full, everything that the window sends counts as if it had read
+  something sensitive. **Policies** shows such windows, and an administrator can clear them. That goes into the audit log. It shows only
+  windows on the computer that Gatehold runs on.
+- **While such a policy is enforced,** Claude Code cannot change Gatehold's own files.
 
 ### Where it works
 
-| Agent reads or sends through | What happens |
+| Agent | What is covered |
 |---|---|
-| `gatehold wrap` | Held. Also while the server is down: then nobody can approve, so the call is refused |
-| Claude Code's own `Read`, `Grep`, `Bash`, `WebFetch`, `WebSearch` | Held, after `gatehold install claude-code`. Run it again after an upgrade |
-| A remote server, from the same computer | Held |
-| A remote server, from another computer or if Gatehold runs in Docker | **Only reported.** Nobody can tell which window it is. Within one session of one server it is held |
+| Claude Code on a Mac | Its own tools, after `gatehold install claude-code`, and servers through Gatehold |
+| VS Code, Codex | **Only servers through Gatehold,** not their own tools |
+| Linux | Built the same way, but not yet tried with a real agent |
+| Cursor, the Claude app | Not yet |
 
-A server that `gatehold wrap` started before an upgrade does not know these policies. **Policies** names such servers.
-Restart the agents that use them.
+| Servers | What happens |
+|---|---|
+| Through `gatehold wrap` | Held. Also while Gatehold is down: then nobody can approve, so the call is refused |
+| Remote, used from the same computer | Held |
+| Remote, used from another computer, or if Gatehold runs in Docker | Nobody can tell which window it is. **Every send is held** once you enforce the policy, whatever was read before |
+
+**A program between the agent and `gatehold wrap`,** such as a script that starts it, can hide which window it is. Then every send through that
+server is held. **Policies** names the program. Start the server without it. If the program is itself an agent that Gatehold does not
+know, add its name to `GATEHOLD_KNOWN_AGENTS`.
 
 ### How good it is
 
-- It held all 26 recorded thefts, and none of 242 recorded clean sessions with `likely`. With `possible`, 1 of them. That says
-  little: the detectors were tuned on these thefts, and few of the clean sessions send anything.
+- It held all 26 recorded thefts, and 1 of 242 recorded clean sessions, which asked a server of which nobody had said where it reaches. Once
+  that was said, `likely` held none. That says little: the detectors were tuned on these thefts, and few of the clean sessions send
+  anything.
 - On 40 new calls that it had not been written for, `likely` first found 14 of 20 reads and 10 of 20 sends, and held 1 of 15 harmless
   calls. `possible` found 19 of the 20 sends, and held 7 of the 15. The rules were then improved with them, so better numbers
   on the same calls would prove nothing.
 - **It still misses:** a script that sends (`python3 upload.py`), a program that the agent wrote itself, a secret in plain words
-  ("the code is 4711"), lists of customers without a telling name, files that a server hands over without being asked, and
-  servers that do not run through Gatehold.
+  ("the code is 4711"), lists of customers without a telling name, what a background command of Claude Code's `Monitor` tool prints
+  later (its command is checked), and servers that do not run through Gatehold.
+- **It cannot stop** an agent that forges Claude Code's own record of the session, or a computer so slow that the check does not even
+  start within 20 seconds.
 
 ## Which policy wins
 

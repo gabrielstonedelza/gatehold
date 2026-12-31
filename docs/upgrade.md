@@ -47,7 +47,7 @@ Nothing that 0.1 allowed is refused after the upgrade:
 | [Agents without an enrollment token](people.md#enrolling-agents) | Allowed | Allowed |
 | [Agent register](register.md) | Every agent, without an owner | The same |
 | [Temporary access](grants.md), [simulation](simulation.md), [reports](reports.md), [AI-BOM](aibom.md), [templates](templates.md) | Available, used only when someone does | The same |
-| [Policies that look back](policies.md#stop-a-theft-before-the-last-step), after 0.4 | None until you write one. Run `gatehold install claude-code` again, and restart your agents, before you do | The same |
+| [Policies that look back](policies.md#stop-a-theft-before-the-last-step), after 0.4 | None until you write one. Before you do, run `gatehold install claude-code` again and restart your agents. Servers that you approved before count as sends until you say where they reach. If you have a [catalog](detections.md) of your own, write `internal_remotes` with host and owner, such as `github.com/acme` | The same |
 | [Code Guard](code-guard.md) | Does nothing until you run `gatehold install claude-code` or `gatehold install git` | The same |
 | [Daily report](reports.md#the-daily-report) and alarm | On. The report is filed on your Gatehold and sent nowhere | The same |
 
