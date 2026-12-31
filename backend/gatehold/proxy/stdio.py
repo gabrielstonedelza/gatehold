@@ -338,7 +338,9 @@ def wrap(settings: Settings, command: Sequence[str], name: str | None = None) ->
         client=f"process {os.getppid()}",
         workspace=workspace(),
         analyzer=Analyzer(Catalog.load(settings.catalog)),
-        window=Later(partial(window_of, settings.windows_dir, os.getppid(), _key(settings))),
+        window=Later(
+            partial(window_of, settings.windows_dir, os.getppid(), _key(settings)), _key(settings)
+        ),
     )
 
     if refusal := _pin_refusal(settings, conversation, command, executable):

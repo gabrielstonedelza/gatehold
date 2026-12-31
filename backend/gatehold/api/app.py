@@ -51,6 +51,7 @@ from gatehold.governance import daily
 from gatehold.policy.guard import Guard
 from gatehold.proxy import http
 from gatehold.proxy.recorder import Recorder
+from gatehold.proxy.windows import Windows
 from gatehold.store.store import Store
 
 log = structlog.get_logger(__name__)
@@ -127,6 +128,7 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.analyzer = Analyzer(Catalog.load(settings.catalog))
         app.state.guard = Guard(store.policies.snapshot, settings.policy_on_failure)
         app.state.conversations = http.Conversations(app.state.analyzer)
+        app.state.windows = Windows(settings.windows_dir, app.state.ingest_token.encode())
         app.state.analyst = Analyst(store, settings, detections.find_evidence)
         assert settings.export_dir is not None  # noqa: S101 (Settings fills it in)
         dispatcher = Dispatcher(

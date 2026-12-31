@@ -32,7 +32,7 @@ from gatehold.events import (
     new_id,
 )
 from gatehold.policy.caps import Meter
-from gatehold.policy.window import Later, Window
+from gatehold.policy.window import Later, Window, fingerprint
 from gatehold.proxy.redact import Redactor, to_text
 
 _CLIENT_INFO_META = "io.modelcontextprotocol/clientInfo"
@@ -164,6 +164,10 @@ class Conversation:
             self.window = self.window()
         return self.window
 
+    def fingerprint(self, *what: Any) -> str:
+        """Without waiting for the window."""
+        return fingerprint(self.window.key, *what)
+
     @property
     def agent_name(self) -> str:
         if self.enrolled_as:
@@ -197,7 +201,9 @@ class Conversation:
     def exchange(self) -> "Conversation":
         """For one HTTP request and its response, where there is no session id: several agents
         may then share this conversation, and use the same message ids at the same time."""
-        return replace(self, client_name=None, parent=self, _pending=OrderedDict())
+        return replace(
+            self, client_name=None, parent=self, _pending=OrderedDict(), open=OrderedDict()
+        )
 
     def observe(self, message: Message) -> EventBatch:
         """Never raises for bad input: a message that cannot be read is still recorded."""

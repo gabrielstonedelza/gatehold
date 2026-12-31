@@ -50,8 +50,8 @@ class Running(NamedTuple):
 _SHELLS = {"sh", "bash", "zsh", "dash", "fish", "ksh", "tcsh", "csh", "login"}
 _HELPERS = {
     "bunx", "caffeinate", "command", "corepack", "disclaimer", "env", "gatehold", "nice", "nohup",
-    "npm", "npx", "pipx", "pnpm", "pnpx", "script", "setsid", "stdbuf", "sudo", "time", "timeout",
-    "uv", "uvx", "yarn", "yarnpkg",
+    "mcp-remote", "npm", "npx", "pipx", "pnpm", "pnpx", "script", "setsid", "stdbuf", "sudo",
+    "time", "timeout", "uv", "uvx", "yarn", "yarnpkg",
 }  # fmt: skip
 _INTERPRETERS = re.compile(r"^(?:node|bun|deno|python[\d.]*|ruby)$", re.IGNORECASE)
 _SCRIPT = re.compile(r"(?:\.(?:c|m)?js|\.py)$|-cli$")
@@ -77,6 +77,21 @@ def is_helper(command: str) -> bool:
     while (shorter := _SCRIPT.sub("", stem)) != stem:
         stem = shorter
     return stem in _HELPERS
+
+
+_FORWARDERS = {
+    "ssh", "sshd", "nginx", "caddy", "haproxy", "traefik", "envoy", "cloudflared", "ngrok",
+    "tailscaled", "docker", "docker-proxy", "com.docker.backend", "vpnkit-bridge", "colima",
+    "limactl",
+}  # fmt: skip
+"""They pass on what others send. Whose window it is, nobody can tell."""
+
+
+def forwards(command: str) -> bool:
+    program = PurePath(command.split(" -")[0]).name if command.startswith("/") else command
+    return bool(
+        {program, *(PurePath(word).name.rstrip(":") for word in command.split()[:1])} & _FORWARDERS
+    )
 
 
 def find_window(look: Callable[[int], Running | None], start: int) -> Process | None:
@@ -142,4 +157,120 @@ def one_process(pid: int) -> Running | None:
     """Much quicker than all of them."""
     if sys.platform == "linux":
         return _from_proc(pid, _boot())
-    return _from_ps("-p", str(pid)).get(pid)
+    # The system does not tell everything about programs of others, but ``ps`` may ask.
+    return _from_macos(pid) or _from_ps("-p", str(pid)).get(pid)
+
+
+def _from_macos(pid: int) -> Running | None:
+    """The same as ``ps`` says, without starting it."""
+    if sys.platform != "darwin":
+        return None
+    import ctypes
+    import struct
+    import time
+
+    about = (ctypes.c_byte * 136)()
+    process = ctypes.CDLL("/usr/lib/libproc.dylib")
+    if process.proc_pidinfo(pid, 3, ctypes.c_uint64(0), about, 136) != 136:
+        return None
+    (parent,) = struct.unpack_from("I", about, 16)
+    (started,) = struct.unpack_from("Q", about, 120)
+    size = ctypes.c_size_t(1_048_576)
+    text = ctypes.create_string_buffer(size.value)
+    which = (ctypes.c_int * 3)(1, 49, pid)  # its arguments
+    system = ctypes.CDLL("/usr/lib/libSystem.dylib")
+    if system.sysctl(which, 3, text, ctypes.byref(size), None, ctypes.c_size_t(0)) != 0:
+        return None
+    raw = text.raw[: size.value]
+    (count,) = struct.unpack_from("i", raw)
+    words = raw[4 + raw[4:].index(b"\0") :].lstrip(b"\0").split(b"\0", count)[:count]
+    # Names of days and months in English, whatever the language is.
+    when = time.asctime(time.gmtime(started)).split()
+    return Running(parent, " ".join(when), b" ".join(words).decode(errors="replace"))
+
+
+# --- Who is at the other end of a connection
+
+
+def _ports(listing: str) -> dict[int, str]:
+    """The sockets in one of Linux's lists, by their own port."""
+    found = {}
+    for line in listing.splitlines()[1:]:
+        words = line.split()
+        found[int(words[1].rpartition(":")[2], 16)] = words[9]
+    return found
+
+
+def _owner_linux(port: int) -> int | None:
+    for name in ("tcp", "tcp6"):
+        inode = _ports(Path("/proc/net", name).read_text()).get(port)
+        if inode is None or inode == "0":
+            continue
+        wanted = f"socket:[{inode}]"
+        for entry in os.scandir("/proc"):
+            if entry.name.isdecimal():
+                try:
+                    files = list(Path(entry.path, "fd").iterdir())
+                    if any(str(one.readlink()) == wanted for one in files):
+                        return int(entry.name)
+                except OSError:
+                    continue  # it ended, or belongs to somebody else
+    return None
+
+
+def _owner_macos(port: int) -> int | None:
+    """What ``lsof`` does, ten times as fast."""
+    import ctypes
+    import struct
+
+    system = ctypes.CDLL("/usr/lib/libproc.dylib")
+    pids = (ctypes.c_int * 20_000)()
+    count = system.proc_listallpids(pids, ctypes.sizeof(pids))
+    files = (ctypes.c_byte * (8 * 10_000))()
+    socket = (ctypes.c_byte * 1024)()
+    for pid in pids[: max(count, 0)]:
+        size = system.proc_pidinfo(pid, 1, ctypes.c_uint64(0), files, ctypes.sizeof(files))
+        for at in range(0, max(size, 0), 8):
+            number, kind = struct.unpack_from("iI", files, at)
+            if kind != 2:  # not a socket
+                continue
+            if system.proc_pidfdinfo(pid, number, 3, socket, ctypes.sizeof(socket)) < 280:
+                continue
+            (about,) = struct.unpack_from("i", socket, 256)
+            (own,) = struct.unpack_from("!H", socket, 268)
+            if about == 2 and own == port:  # TCP
+                return int(pid)
+    return None
+
+
+def _owner_lsof(port: int) -> int | None:
+    import subprocess
+
+    listing = subprocess.run(  # noqa: S603
+        ["/usr/sbin/lsof", "-nP", f"-iTCP:{port}", "-Fpn"],
+        capture_output=True, timeout=5, check=False,
+    ).stdout.decode(errors="replace")  # fmt: skip
+    pid = None
+    for line in listing.splitlines():
+        if line.startswith("p"):
+            pid = int(line[1:])
+        elif line.startswith("n") and line.partition("->")[0].endswith(f":{port}"):
+            return pid
+    return None
+
+
+def window_behind(port: int) -> Process | None:
+    """The window that opened a connection on this computer, by the port at its end. None if that
+    cannot be found out, such as for a connection that somebody passes on."""
+    if sys.platform == "linux":
+        owner = _owner_linux(port)
+    elif sys.platform == "darwin":
+        owner = _owner_macos(port) or _owner_lsof(port)
+    else:
+        owner = None
+    if owner is None:
+        return None
+    process = one_process(owner)
+    if process is None or forwards(process.command):
+        return None
+    return find_window(one_process, owner)

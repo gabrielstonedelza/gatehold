@@ -22,7 +22,7 @@ from gatehold.engine.catalog import Catalog
 from gatehold.events import ServerStatus, Transport
 from gatehold.policy.guard import Guard, Snapshot
 from gatehold.policy.model import Policy, PolicyError, parse
-from gatehold.policy.processes import Process
+from gatehold.policy.processes import Process, Running, find_window, forwards
 from gatehold.policy.window import Window
 from gatehold.proxy.conversation import Conversation
 from gatehold.simulation.fixtures import fill
@@ -741,3 +741,35 @@ def test_what_a_policy_may_say() -> None:
     ):
         with pytest.raises(PolicyError):
             parse(f"{{name: a, action: block, conditions: {{{bad}}}}}")
+
+
+@pytest.mark.parametrize(
+    ("chain", "window"),
+    [
+        (["/usr/local/bin/claude", "/bin/sh -c gatehold wrap x"], 0),
+        (["claude", "npm exec server", "node /opt/bin/npx -y server"], 0),
+        (["node /opt/lib/node_modules/@anthropic-ai/claude-code/cli.js", "zsh -c x"], 0),
+        (["/Applications/Claude.app/Contents/MacOS/Claude",
+          "/Applications/Claude.app/Contents/Helpers/disclaimer uvx gatehold"], 0),
+        (["claude", "python3 agent.py", "uv run gatehold wrap x"], 1),
+        (["codex", "node /x/node_modules/.bin/mcp-remote http://localhost"], 0),
+        (["-zsh", "bash"], None),
+    ],
+)  # fmt: skip
+def test_which_process_is_the_window(chain: list[str], window: int | None) -> None:
+    """From the outermost to the one that starts Gatehold."""
+    processes = {
+        100 + number: Running(99 + number if number else 1, f"started {number}", command)
+        for number, command in enumerate(chain)
+    }
+    found = find_window(processes.get, 99 + len(chain))
+    assert (found and found.pid) == (None if window is None else 100 + window)
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["ssh -N -L 7470:localhost:7470 host", "/usr/sbin/nginx -g x", "nginx: worker process"],
+)
+def test_nobody_can_tell_who_is_behind_a_forwarder(command: str) -> None:
+    assert forwards(command)
+    assert not forwards("/usr/local/bin/claude --resume")

@@ -51,7 +51,7 @@ from gatehold.policy.caps import Cap, Exceeded
 from gatehold.policy.model import ALLOWED, Call, Policy, ToolState, agent_names, decide
 from gatehold.policy.profile import Profile, Rule
 from gatehold.policy.quarantine import quarantine
-from gatehold.policy.window import Note
+from gatehold.policy.window import Later, Note
 from gatehold.proxy.conversation import Conversation, Open, definition_hash
 from gatehold.proxy.redact import Redactor
 
@@ -448,7 +448,7 @@ class Guard:
                 return ALLOWED
             # Only policies that are made for this: ``tools: "*"`` never meant these before.
             call = _call(conversation, snapshot, *other, ToolState.APPROVED)
-            return replace(decide(snapshot.chained, call), ref=new_id())
+            return replace(_decide(snapshot.chained, call), ref=new_id())
         if method == "tools/list" and "id" in item and snapshot.hides_tools:
             conversation.asked_for_tools.add(json.dumps(item["id"]))
         if method != "tools/call":
@@ -531,7 +531,7 @@ class Guard:
         ):
             message = "Gatehold blocked this call: it names the folder where Gatehold keeps notes."
             return replace(found, decision=Decision.BLOCK, message=message)
-        ruling = decide(snapshot.policies, call)
+        ruling = _decide(snapshot.policies, call)
         decision, message = ruling.decision, ruling.message
         if decision is Decision.ALLOW and alert:
             decision = Decision.ALERT
@@ -629,6 +629,14 @@ class Guard:
             if conversation.open:
                 notes = list(_all_open(conversation))
             log.debug("answer_not_understood", error=type(error).__name__)
+        window = conversation.window
+        waits = isinstance(window, Later) and not window.ready
+        if waits and not self.remembers(conversation):
+            # No policy depends on it yet, so nobody has to wait until the window is known.
+            assert isinstance(window, Later)  # noqa: S101 (narrows the type)
+            for note in notes:
+                window.soon(note)
+            return None
         for note in notes:
             try:
                 conversation.notes.write(note)
@@ -646,6 +654,24 @@ class Guard:
             return b""
         end = raw[len(raw.rstrip()) :]
         return json.dumps(errors if len(errors) > 1 else errors[0]).encode() + end
+
+    def remembers(self, conversation: Conversation) -> bool:
+        """Whether a policy looks at what the agent read before."""
+        try:
+            return bool(self._source(conversation.server_id).chained)
+        except Exception:
+            return True
+
+    def learn_unread(self, conversation: Conversation) -> None:
+        """The agent gets an answer that is too long to be looked at."""
+        waiting: list[Open | None] = [*conversation.open.values()]
+        for asked in waiting or [None]:
+            tool, tags = (asked.tool, asked.tags) if asked else ("mcp:answer", set())
+            note = _as_note(conversation, tool, tags, partial=True, asked=asked)
+            try:
+                conversation.notes.write(note)
+            except OSError as error:
+                log.error("note_not_written", error=type(error).__name__)
 
     def _matters(self, note: Note, conversation: Conversation) -> bool:
         """Whether a policy in force depends on this note."""
@@ -770,7 +796,7 @@ def _opened(conversation: Conversation, tool: str, arguments: Any) -> Open:
         tool=tool,
         arguments=arguments,
         tags=flow.reads(tool, arguments, local=local) | flow.outside(tool, arguments),
-        of=conversation.notes.fingerprint(conversation.server_id, tool, arguments),
+        of=conversation.fingerprint(conversation.server_id, tool, arguments),
     )
 
 
@@ -831,10 +857,24 @@ def _as_note(
         server=conversation.server_name,
         tool=tool[:200],
         tags=tuple(sorted(tags)),
-        of=asked.of if asked else conversation.notes.fingerprint(conversation.server_id, tool),
+        of=asked.of if asked else conversation.fingerprint(conversation.server_id, tool),
         event=asked.event if asked else None,
         partial=partial,
     )
+
+
+def _decide(policies: list[Policy], call: Call) -> Ruling:
+    """An agent whose window is not known is not held for what another window may have read. It is
+    only reported."""
+    ruling = decide(policies, call)
+    held = ruling.decision is Decision.BLOCK or ruling.approval is not None
+    if held or "seen" not in vars(call) or not call.seen.maybe:
+        return ruling
+    seen = replace(call.seen, notes=(*call.seen.notes, *call.seen.maybe), maybe=())
+    other = decide(policies, replace(call, look_back=lambda: seen))
+    if other.decision is Decision.BLOCK or other.approval is not None:
+        return Ruling(Decision.ALERT, other.policy)
+    return ruling
 
 
 def _touches_notes(arguments: Any, conversation: Conversation) -> bool:
@@ -874,7 +914,7 @@ def _call(
         look_back=conversation.notes.read,
         itself=itself,
         send=send,
-        digest=conversation.notes.fingerprint,
+        digest=conversation.fingerprint,
     )
     return call
 

@@ -16,7 +16,7 @@ import json
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -70,14 +70,30 @@ class Seen:
     lost: bool = False
     """Somebody changed the notes, or they cannot be read: anything may have been read."""
     window: str = ""
+    maybe: tuple[Note, ...] = ()
+    """What another window of the same agent may have read instead. Nobody is held for it."""
+
+
+def fingerprint(key: bytes, *what: Any) -> str:
+    # Keyed, so that a short secret in the arguments cannot be found by trying.
+    text = json.dumps(what, sort_keys=True, ensure_ascii=False, default=str)
+    return hmac.new(key, text.encode("utf-8", "replace"), hashlib.sha256).hexdigest()
+
+
+MAX_NOTES = 20_000
 
 
 class Window:
     """The notes of one window. Without a file, only of what this process carried itself."""
 
-    def __init__(self, path: Path | None = None, key: bytes = b"") -> None:
+    def __init__(
+        self, path: Path | None = None, key: bytes = b"", *, shared: "Window | None" = None
+    ) -> None:
+        """``shared`` is for an agent of which nobody can tell in which window it is: what any of
+        its windows read."""
         self.path = path
-        self._key = key or uuid4().bytes
+        self.key = key or uuid4().bytes
+        self._shared = shared
         self._me = uuid4().hex
         self._lock = threading.Lock()
         self._notes: dict[tuple[str, str, tuple[str, ...], str, bool], Note] = {}
@@ -86,7 +102,7 @@ class Window:
         self._mine: tuple[int, bytes] | None = None
         """Where this process's own line is, and what it says. If it is gone, somebody was at it."""
         self._lost = False
-        self.id = path.stem if path else self._me
+        self.id: str = path.stem if path else shared.id if shared else self._me
 
     @classmethod
     def open(
@@ -113,6 +129,11 @@ class Window:
         return window
 
     @property
+    def placed(self) -> bool:
+        """Whether somebody looked whose window it is."""
+        return self.path is not None or self._shared is not None
+
+    @property
     def folder(self) -> Path | None:
         return self.path.parent if self.path else None
 
@@ -132,12 +153,12 @@ class Window:
         append(self.path, line)
 
     def fingerprint(self, *what: Any) -> str:
-        # Keyed, so that a short secret in the arguments cannot be found by trying.
-        text = json.dumps(what, sort_keys=True, ensure_ascii=False, default=str)
-        return hmac.new(self._key, text.encode("utf-8", "replace"), hashlib.sha256).hexdigest()
+        return fingerprint(self.key, *what)
 
     def write(self, note: Note) -> None:
         """Raises ``OSError`` if other wrappers cannot learn of it."""
+        if self._shared is not None:
+            self._shared.write(note)
         with self._lock:
             self._keep(note)
             if self.path is None:
@@ -159,6 +180,11 @@ class Window:
         known = self._notes.get(key)
         if known is None or known.ts <= note.ts:
             self._notes[key] = note
+        if len(self._notes) > MAX_NOTES:
+            # What was nothing special goes first.
+            plain = [key for key, one in self._notes.items() if not one.tags and not one.partial]
+            for old in (plain or list(self._notes))[: MAX_NOTES // 4]:
+                del self._notes[old]
 
     def read(self) -> Seen:
         with self._lock:
@@ -169,7 +195,9 @@ class Window:
                     if not self._lost:
                         log.error("notes_unreadable", error=type(error).__name__)
                     self._lost = True
-            return Seen(tuple(self._notes.values()), self._lost, self.id)
+            maybe = self._shared.read().notes if self._shared is not None else ()
+            mine = tuple(self._notes.values())
+            return Seen(mine, self._lost, self.id, tuple(set(maybe) - set(mine)))
 
     def _catch_up(self, path: Path) -> None:
         """Read what was added since the last time. The rest is known."""
@@ -241,23 +269,49 @@ def window_of(folder: Path, parent: int, key: bytes) -> Window:
     return Window.open(folder, find_window(processes.get, parent), key, started)
 
 
-@dataclass
 class Later:
-    """A window that is looked for while the server starts: listing processes takes a moment."""
+    """A window that is looked for while other things go on: that takes a moment."""
 
-    find: Callable[[], Window]
-    _thread: threading.Thread = field(init=False)
-    _found: Window | None = None
-
-    def __post_init__(self) -> None:
+    def __init__(self, find: Callable[[], Window], key: bytes = b"") -> None:
+        self.key = key
+        self._find = find
+        self._lock = threading.Lock()
+        self._waiting: list[Note] = []
+        self._found: Window | None = None
         self._thread = threading.Thread(target=self._run, name="gatehold-window", daemon=True)
         self._thread.start()
 
     def _run(self) -> None:
-        self._found = self.find()
+        try:
+            found = self._find()
+        except Exception as error:
+            log.warning("window_unknown", error=type(error).__name__)
+            found = Window(None, self.key)
+        with self._lock:
+            self._found = found
+            for note in self._waiting:
+                self._write(note)
+
+    @property
+    def ready(self) -> bool:
+        return self._found is not None
+
+    def _write(self, note: Note) -> None:
+        assert self._found is not None  # noqa: S101 (only called once it is there)
+        try:
+            self._found.write(note)
+        except OSError as error:
+            log.error("note_not_written", error=type(error).__name__)
+
+    def soon(self, note: Note) -> None:
+        """Write it once the window is known. Only for as long as no policy needs it."""
+        with self._lock:
+            if self._found is None:
+                self._waiting.append(note)
+            else:
+                self._write(note)
 
     def __call__(self) -> Window:
         self._thread.join()
-        if self._found is None:
-            self._found = Window()
+        assert self._found is not None  # noqa: S101 (the thread always sets it)
         return self._found
