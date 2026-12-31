@@ -14,6 +14,11 @@ import httpx2
 import pytest
 
 from gatehold.config import Settings
+from gatehold.events import Transport
+from gatehold.policy.remote import RemotePolicies
+from gatehold.policy.window import Later, Window
+from gatehold.proxy.conversation import Conversation
+from gatehold.proxy.stdio import _policies
 from tests.integration.conftest import use_policies
 from tests.integration.test_stdio import GATEHOLD
 
@@ -118,6 +123,39 @@ def test_the_console_knows_what_is_connected(
     with wrapped(("mail",)) as (mail,):
         assert "no-sends-after-reads" in mail.call(*SEND)  # nobody knows whose window it is
         gap("mail")  # and what is in front of it
+
+
+def test_the_console_soon_knows_a_window_that_took_long_to_find(
+    live_settings: Settings, run_gatehold: Run
+) -> None:
+    """Such as on a busy computer. The next request of a wrapper stays open for long, so what it
+    found has to be in there."""
+    use_policies(live_settings, POLICY)
+    run_gatehold(live_settings)
+
+    def find() -> Window:
+        time.sleep(1.5)  # after the first requests
+        return Window.open(live_settings.windows_dir, None, b"")
+
+    conversation = Conversation(
+        "slow", "slow", Transport.STDIO, target="slow", host="here", window=Later(find)
+    )
+    started = time.monotonic()
+    source = _policies(live_settings, conversation)
+    try:
+        assert isinstance(source, RemotePolicies)
+        assert time.monotonic() - started < 1.4  # the server's start does not wait for it
+        headers = {"Authorization": f"Bearer {live_settings.load_admin_token()}"}
+        url = f"http://127.0.0.1:{live_settings.port}/api/policies"
+        says: list[str] = []
+        while time.monotonic() - started < 8 and not says:
+            coverage = httpx2.get(url, headers=headers).json()["coverage"]
+            says = [one["says"] for one in coverage["agents"]]
+            time.sleep(0.1)
+        assert says and "slow" in says[0]
+    finally:
+        if isinstance(source, RemotePolicies):
+            source.close()
 
 
 def test_it_needs_no_server(

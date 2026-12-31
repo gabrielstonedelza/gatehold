@@ -237,6 +237,11 @@ def _unknown(server_id: str) -> Snapshot:
     raise UnknownPoliciesError
 
 
+LOOK_SECONDS = 5.0
+"""How long new rules may wait for the window to be found. The console would otherwise learn of it
+only with the next request, up to 25 seconds later."""
+
+
 def _policies(settings: Settings, conversation: Conversation) -> Source:
     me = uuid4().hex
 
@@ -257,8 +262,12 @@ def _policies(settings: Settings, conversation: Conversation) -> Source:
             }
         return json.dumps(about)
 
+    def settle() -> None:
+        if isinstance(conversation.window, Later):
+            conversation.window.wait(LOOK_SECONDS)
+
     try:
-        return RemotePolicies(settings, conversation.server_id, says)
+        return RemotePolicies(settings, conversation.server_id, says, settle)
     except Exception as error:
         log.error("policies_not_available", error=str(error))
         return _unknown

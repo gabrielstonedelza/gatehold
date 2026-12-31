@@ -524,6 +524,9 @@ class Later:
     def ready(self) -> bool:
         return self._found is not None
 
+    def wait(self, seconds: float) -> None:
+        self._thread.join(seconds)
+
     def _write(self, note: Note) -> None:
         assert self._found is not None  # noqa: S101 (only called once it is there)
         try:

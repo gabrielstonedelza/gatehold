@@ -35,11 +35,17 @@ class UnknownPoliciesError(Exception):
 
 class RemotePolicies:
     def __init__(
-        self, settings: Settings, server_id: str, says: Callable[[], str] = lambda: ""
+        self,
+        settings: Settings,
+        server_id: str,
+        says: Callable[[], str] = lambda: "",
+        settle: Callable[[], None] = lambda: None,
     ) -> None:
-        """``says`` is what this program tells of itself with each request."""
+        """``says`` is what this program tells of itself with each request. ``settle`` waits a
+        moment until it knows that, before a request that stays open for long."""
         self._server_id = server_id
         self._says = says
+        self._settle = settle
         self._path: Path = settings.data_dir / "policies" / f"{server_id}.json"
         self._snapshot: Snapshot | None = None
         self._etag = ""
@@ -82,6 +88,7 @@ class RemotePolicies:
             log.warning("policies_not_saved", error=type(error).__name__)
 
     def _run(self) -> None:
+        self._settle()
         while not self._stop.is_set():
             started = time.monotonic()
             if not self._refresh(wait=WAIT_SECONDS if self._etag else 0):
