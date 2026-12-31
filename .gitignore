@@ -34,8 +34,9 @@ test-results/
 *.db-shm
 *.db-wal
 
-# The finished videos are too large for git. They stay on the computer that made them.
-/marketing/video/*.mp4
+# Videos, posts and the course. Only for the owner.
+/marketing/
+/course/
 
 # The website, made by web/scripts/site.mjs
 /web/.site/

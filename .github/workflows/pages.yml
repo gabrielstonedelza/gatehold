@@ -4,7 +4,7 @@ name: Website
 on:
   push:
     branches: [main]
-    paths: [web/**, docs/**, marketing/images/**, .github/workflows/pages.yml]
+    paths: [web/**, docs/**, .github/workflows/pages.yml]
   workflow_dispatch:
 
 permissions:

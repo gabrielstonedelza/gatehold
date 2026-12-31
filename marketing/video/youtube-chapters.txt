@@ -1,8 +1,0 @@
-0:00 An agent, talked into a leak
-0:26 Meet Gatehold, in one command
-0:43 Every agent at work, and an alarm
-1:06 Evidence and least privilege
-1:18 Kill switch and attack simulation
-1:28 A report every day
-1:41 Code Guard and project checks
-2:09 Who it's for, and where it runs

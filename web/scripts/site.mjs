@@ -40,7 +40,7 @@ export const dynamicParams = false;
 export const generateStaticParams = () => DOCS.map(({ slug }) => ({ slug: slug ? slug.split("/") : [] }));
 `);
 // What a link to the website shows on LinkedIn and elsewhere.
-copyFileSync(join(WEB, "../marketing/images/x-1600x900.png"), join(SITE, "public/card.png"));
+copyFileSync(join(import.meta.dirname, "site-card.png"), join(SITE, "public/card.png"));
 edit("app/layout.tsx", "export const metadata: Metadata = {", `export const metadata: Metadata = {
   metadataBase: new URL(${JSON.stringify(address.origin)}),
   openGraph: { type: "website", siteName: "Gatehold", images: [{ url: ${JSON.stringify(`${BASE}/card.png`)}, width: 1600, height: 900, alt: "Gatehold: see what your AI agents do" }] },
