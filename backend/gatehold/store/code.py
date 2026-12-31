@@ -19,7 +19,16 @@ from sqlalchemy import Engine, String, and_, cast, delete, func, or_, update
 from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
-from gatehold.codeguard import commands, content, diff, evidence, paths, scanners, zones
+from gatehold.codeguard import (
+    chain,
+    commands,
+    content,
+    diff,
+    evidence,
+    paths,
+    scanners,
+    zones,
+)
 from gatehold.codeguard.catalog import ALL
 from gatehold.codeguard.content.code import SECRET, TEST_SECRET, without_credentials
 from gatehold.codeguard.names import (
@@ -32,6 +41,7 @@ from gatehold.codeguard.names import (
 from gatehold.codeguard.packages import RULES as PACKAGES
 from gatehold.codeguard.packages import Package, added_by, in_command, is_private
 from gatehold.codeguard.report import (
+    CallReport,
     ChangeReport,
     CommandReport,
     ProjectReport,
@@ -54,10 +64,12 @@ from gatehold.codeguard.rules import (
 from gatehold.codeguard.scope import check_scope
 from gatehold.control import RequestState, SwitchScope
 from gatehold.engine import injection
-from gatehold.engine.analyze import injected
+from gatehold.engine.analyze import Analyzer, default_analyzer, injected
 from gatehold.engine.engine import INJECTION_WINDOW
 from gatehold.engine.engine import Engine as Detector
-from gatehold.events import Confidence, Severity
+from gatehold.events import ApprovalNeed, Confidence, Severity, client_type
+from gatehold.policy.model import Policy, agent_names
+from gatehold.policy.window import Note, Seen
 from gatehold.proxy.conversation import make_id
 from gatehold.proxy.redact import Redactor
 from gatehold.store import audit
@@ -193,6 +205,9 @@ class _Change:
     lines: dict[str, str] = field(default_factory=dict)
     """Digests of the lines that change, by their text."""
     correlated: bool = False
+    need: ApprovalNeed | None = None
+    """If a policy asks for a person, and not one of Code Guard's rules."""
+    policy: str | None = None
 
     def digests(self, one: Found) -> set[str]:
         """Of the lines that a finding is about. All of them, if it is about the file."""
@@ -329,8 +344,13 @@ class Code:
         packages: Packages,
         key_file: Path,
         changed: Callable[[], None] = lambda: None,
+        *,
+        policies: Callable[[], list[Policy]] = list,
+        analyzer: Analyzer | None = None,
     ) -> None:
         """``changed`` is called when there is a new agent."""
+        self._policies = policies
+        self._analyzer = analyzer or default_analyzer()
         self._approvals = approvals
         self._switches = switches
         self.packages = packages
@@ -460,6 +480,68 @@ class Code:
             repo = self._repo(db, report.repo)
             session = self._session(db, report.session, who)
             return self._judge(db, repo, session, changes, config, blocks=True)
+
+    def chained(self) -> list[Policy]:
+        """The policies that look at what was read before a call, or at whether it sends."""
+        return [policy for policy in self._policies() if policy.enabled and policy.chained]
+
+    def learned(self, report: ReadingReport) -> tuple[list[str], bool] | None:
+        if report.given is None:
+            return None
+        return chain.learned(
+            self._analyzer, report.tool, report.given, report.text, failed=report.failed
+        )
+
+    def call(self, report: CallReport, who: Who) -> Judgement | None:
+        """A call that can send something, before it is made. None if no policy objects."""
+        policies = self.chained()
+        if not policies:
+            return None
+        seen = Seen(
+            tuple(
+                Note(**one.model_dump(exclude={"tags"}), tags=tuple(one.tags))
+                for one in report.before
+            ),
+            report.lost,
+            report.window,
+        )
+        names = agent_names(who.name, client_type(who.name).value, who.agent_id)
+        call = chain.as_call(
+            self._analyzer, report.tool, report.given, seen, names,
+            lambda *parts: self._digest(json.dumps(parts, sort_keys=True, default=str)),
+        )  # fmt: skip
+        ruling = chain.judge(policies, call)
+        found = chain.objection(ruling, call)
+        if any(policy.enforces for policy in policies) and chain.names_folder(
+            report.given, report.folder
+        ):
+            found = chain.PROTECTED
+        if found is None:
+            return None
+        text = report.given.get("command") or f"{report.tool} {json.dumps(report.given)}"
+        shown = Redactor(keep_lines=True).text(str(text))
+        if len(shown) > MAX_COMMAND:
+            shown = shown[:MAX_COMMAND] + evidence.CUT
+        need = ruling.approval
+        row = CodeChange(
+            reference=_reference(),
+            repo_id="",
+            capture_point=CapturePoint.AGENT_HOOK,
+            branch=report.repo.branch,
+            file_path=Redactor().text(found.subject)[:4_000],
+            kind="command",
+            hunk_hash=_hash(shown),
+            diff_redacted=shown,
+            # An approval covers these recipients, until the agent reads something else that counts.
+            content_digest=(need and need.bound)
+            or self._digest(report.repo.root, report.cwd, report.tool, json.dumps(report.given)),
+        )
+        change = _Change(row, [found], need=need, policy=ruling.policy)
+        config = self._exceptions(report.repo)
+        with self._recording() as db:
+            repo = self._repo(db, report.repo)
+            session = self._session(db, report.session, who)
+            return self._judge(db, repo, session, [change], config, blocks=True)
 
     @staticmethod
     def _link(db: DbSession, repo: Repo, commit: CodeChange, commit_sha: str) -> None:
@@ -1010,6 +1092,8 @@ class Code:
                     repo=repo.name,
                     reason="; ".join(dict.fromkeys(one.why for one in insists)),
                     rule_id=insists[0].rule.id,
+                    need=change.need,
+                    policy=change.policy,
                 )
                 row.approval_request_id = request.id
                 db.add(row)

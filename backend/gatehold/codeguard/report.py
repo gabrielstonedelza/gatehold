@@ -1,7 +1,7 @@
 """What a capture point tells the server about a change. Whole files come along so that the change
 can be read in context. They stay in memory: only redacted hunks are stored."""
 
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -135,6 +135,35 @@ class CommandReport(_Given):
     command is done, to tell what it changed."""
 
 
+class Reading(_Given):
+    """What the agent got before, as the notes of its window say it."""
+
+    ts: float
+    server_id: Name
+    server: Name
+    tool: Name
+    tags: list[Name] = Field(max_length=100)
+    of: Annotated[str, StringConstraints(max_length=64)]
+    event: Annotated[str, StringConstraints(max_length=64)] | None = None
+    partial: bool = False
+
+
+class CallReport(_Given):
+    """A call of one of the agent's own tools that can send something, before it is made."""
+
+    repo: RepoInfo
+    session: SessionId
+    cwd: Path
+    tool: Name
+    given: dict[str, Any]
+    window: Annotated[str, StringConstraints(max_length=100)]
+    before: list[Reading] = Field(default=[], max_length=20_000)
+    lost: bool = False
+    """The notes were changed or cannot be read."""
+    folder: Annotated[str, StringConstraints(max_length=4_096)] = ""
+    """Where the notes are."""
+
+
 class AfterFile(_Given):
     path: Path
     """As in the snapshot."""
@@ -159,6 +188,9 @@ class ReadingReport(_Given):
     source: Annotated[str, StringConstraints(max_length=4_096)] = ""
     """The file, address or command."""
     text: Annotated[str, StringConstraints(max_length=2_000_000)]
+    given: dict[str, Any] | None = None
+    """What the tool was asked for. Nothing of it is kept."""
+    failed: bool = False
 
 
 class EngineState(_Given):

@@ -13,29 +13,27 @@ import contextlib
 import hashlib
 import hmac
 import json
-import os
-import re
-import subprocess
-import sys
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path, PurePath
-from typing import Any, NamedTuple
+from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import structlog
 
 from gatehold.events import Earlier
+from gatehold.policy.processes import (
+    Process,
+    append,
+    file_name,
+    find_window,
+    host,
+    running_processes,
+)
 
 log = structlog.get_logger(__name__)
-
-
-class Process(NamedTuple):
-    pid: int
-    started: str
-    """Numbers of processes are used again. Together with this, they are not."""
 
 
 @dataclass(frozen=True)
@@ -74,16 +72,6 @@ class Seen:
     window: str = ""
 
 
-def _name(process: Process) -> str:
-    digest = hashlib.sha256(f"{_host()}\0{process.pid}\0{process.started}".encode()).hexdigest()
-    return f"{process.pid}-{_host()}-{digest[:16]}.jsonl"
-
-
-def _host() -> str:
-    # A container has process numbers of its own, and may share the folder with its host.
-    return hashlib.sha256(os.uname().nodename.encode()).hexdigest()[:8]
-
-
 class Window:
     """The notes of one window. Without a file, only of what this process carried itself."""
 
@@ -113,7 +101,7 @@ class Window:
         if process is None:
             log.warning("window_unknown", effect="only what this server returned counts as read")
             return cls(None, key)
-        window = cls(folder / _name(process), key)
+        window = cls(folder / file_name(process), key)
         try:
             folder.mkdir(mode=0o700, parents=True, exist_ok=True)
             window._arrive()
@@ -141,14 +129,7 @@ class Window:
 
     def _append(self, line: bytes) -> None:
         assert self.path is not None  # noqa: S101 (only called with a file)
-        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
-        descriptor = os.open(self.path, flags, 0o600)
-        try:
-            # One write, so that lines of several processes cannot mix.
-            if os.write(descriptor, line) != len(line):
-                raise OSError("the note was cut off")
-        finally:
-            os.close(descriptor)
+        append(self.path, line)
 
     def fingerprint(self, *what: Any) -> str:
         # Keyed, so that a short secret in the arguments cannot be found by trying.
@@ -237,107 +218,16 @@ NEW_S = 600
 def _remove_old(folder: Path, running: dict[int, str]) -> None:
     for path in folder.glob("*.jsonl"):
         pid, _, rest = path.name.partition("-")
-        if not pid.isdecimal() or not rest.startswith(_host()):
+        if not pid.isdecimal() or not rest.startswith(host()):
             continue
         started = running.get(int(pid))
-        if started is None or _name(Process(int(pid), started)) != path.name:
+        if started is None or file_name(Process(int(pid), started)) != path.name:
             with contextlib.suppress(OSError):
                 if time.time() - path.stat().st_mtime > NEW_S:
                     path.unlink()
 
 
-# --- Which process is the window
-
-
-class Running(NamedTuple):
-    parent: int
-    started: str
-    command: str
-
-
-_SHELLS = {"sh", "bash", "zsh", "dash", "fish", "ksh", "tcsh", "csh", "login"}
-_HELPERS = {
-    "bunx", "caffeinate", "command", "corepack", "disclaimer", "env", "gatehold", "nice", "nohup",
-    "npm", "npx", "pipx", "pnpm", "pnpx", "script", "setsid", "stdbuf", "sudo", "time", "timeout",
-    "uv", "uvx", "yarn", "yarnpkg",
-}  # fmt: skip
-_INTERPRETERS = re.compile(r"^(?:node|bun|deno|python[\d.]*|ruby)$", re.IGNORECASE)
-_SCRIPT = re.compile(r"(?:\.(?:c|m)?js|\.py)$|-cli$")
-
-
-def _is_helper(command: str) -> bool:
-    """Whether a process only starts others. An agent installed with npm runs as ``node`` too, so
-    what decides is the script."""
-    words = command.split()
-    if not words:
-        return True
-    # Programs in folders with spaces, such as ``/Applications/My App.app/...``.
-    program = PurePath(command.split(" -")[0]).name if command.startswith("/") else words[0]
-    names = {PurePath(words[0].lstrip("-")).name, program.lstrip("-")}
-    if names & (_SHELLS | _HELPERS):
-        return True
-    if not any(_INTERPRETERS.match(name) for name in names):
-        return False
-    script = next((word for word in words[1:] if not word.startswith("-")), "")
-    if script in ("run", "x", "exec"):  # bun and deno
-        return False
-    stem = PurePath(script).name
-    while (shorter := _SCRIPT.sub("", stem)) != stem:
-        stem = shorter
-    return stem in _HELPERS
-
-
-def find_window(processes: dict[int, Running], start: int) -> Process | None:
-    """The nearest process above ``start`` that is not only a helper."""
-    pid = start
-    for _ in range(50):
-        found = processes.get(pid)
-        if found is None or pid <= 1:
-            return None
-        if not _is_helper(found.command):
-            return Process(pid, found.started)
-        pid = found.parent
-    return None
-
-
-def _from_proc() -> dict[int, Running]:
-    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-    found = {}
-    for entry in os.scandir("/proc"):
-        if not entry.name.isdecimal():
-            continue
-        try:
-            stat = Path(entry.path, "stat").read_text()
-            command = Path(entry.path, "cmdline").read_bytes().replace(b"\0", b" ")
-        except OSError:
-            continue  # it ended meanwhile
-        # The name, in brackets, can contain anything.
-        fields = stat[stat.rfind(")") + 2 :].split()
-        found[int(entry.name)] = Running(
-            int(fields[1]), f"{boot} {fields[19]}", command.decode(errors="replace").strip()
-        )
-    return found
-
-
-def _from_ps() -> dict[int, Running]:
-    output = subprocess.run(
-        ["/bin/ps", "-axww", "-o", "pid=,ppid=,lstart=,command="],
-        capture_output=True,
-        timeout=5,
-        check=True,
-        # The start time is text, and must not depend on who asks.
-        env={"LC_ALL": "C", "TZ": "UTC"},
-    ).stdout.decode(errors="replace")
-    found = {}
-    for line in output.splitlines():
-        words = line.split(None, 7)
-        if len(words) == 8:
-            found[int(words[0])] = Running(int(words[1]), " ".join(words[2:7]), words[7])
-    return found
-
-
-def running_processes() -> dict[int, Running]:
-    return _from_proc() if sys.platform == "linux" else _from_ps()
+# --- For wrappers
 
 
 def window_of(folder: Path, parent: int, key: bytes) -> Window:
@@ -348,7 +238,7 @@ def window_of(folder: Path, parent: int, key: bytes) -> Window:
         log.warning("processes_unknown", error=type(error).__name__)
         return Window.open(folder, None, key)
     started = {pid: found.started for pid, found in processes.items()}
-    return Window.open(folder, find_window(processes, parent), key, started)
+    return Window.open(folder, find_window(processes.get, parent), key, started)
 
 
 @dataclass

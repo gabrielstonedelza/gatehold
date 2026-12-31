@@ -74,6 +74,7 @@ def connect(settings: Settings) -> Path:
             settings.enrollment_token.get_secret_value() if settings.enrollment_token else None
         ),
         "certificate": str(certificate.expanduser().resolve()) if certificate else None,
+        "windows": str(settings.windows_dir),
     }
     path = Path.home() / ".gatehold" / "hook.json"
     path.parent.mkdir(mode=0o700, exist_ok=True)
@@ -148,14 +149,18 @@ def _entries(file: Path, *, fails_closed: bool) -> dict[str, list[Json]]:
     if fails_closed:
         strict["onFailure"] = "block"
     relaxed: Json = {"type": "command", "command": f"{hook} claude-code || true", "timeout": 20}
-    reads = {"matcher": "^(Read|WebFetch|WebSearch|mcp__.*)$", "hooks": [relaxed]}
+    reads = {"matcher": "^(Read|Grep|WebFetch|WebSearch|mcp__.*)$", "hooks": [relaxed]}
     shell = {"matcher": "Bash", "hooks": [relaxed]}
     return {
         "PreToolUse": [
-            {"matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash", "hooks": [strict]},
+            {
+                "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|WebFetch|WebSearch",
+                "hooks": [strict],
+            },
         ],
         "PostToolUse": [shell, reads],
         "PostToolUseFailure": [shell],
+        "SessionStart": [{"hooks": [relaxed]}],
         "UserPromptSubmit": [{"hooks": [relaxed]}],
         "Stop": [{"hooks": [relaxed]}],
     }

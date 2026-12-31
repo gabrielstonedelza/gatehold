@@ -22,7 +22,8 @@ from gatehold.engine.catalog import Catalog
 from gatehold.events import ServerStatus, Transport
 from gatehold.policy.guard import Guard, Snapshot
 from gatehold.policy.model import Policy, PolicyError, parse
-from gatehold.policy.window import Process, Window
+from gatehold.policy.processes import Process
+from gatehold.policy.window import Window
 from gatehold.proxy.conversation import Conversation
 from gatehold.simulation.fixtures import fill
 

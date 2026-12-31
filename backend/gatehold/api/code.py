@@ -35,6 +35,7 @@ from gatehold.codeguard.names import (
     Zone,
 )
 from gatehold.codeguard.report import (
+    CallReport,
     ChangeReport,
     CommandDone,
     CommandReport,
@@ -123,6 +124,19 @@ class Verdict(BaseModel):
 
 class Warned(BaseModel):
     message: str
+    tags: list[str] | None = None
+    """What kind of thing the agent read, if the hook asked for that."""
+    nothing: bool = False
+    """It only learned that there is nothing."""
+    partial: bool = False
+
+
+class CallVerdict(BaseModel):
+    blocked: bool = False
+    message: str = ""
+    policies: list[dict[str, Any]] = []
+    """Those that look at more than the one call. The hook keeps them for when it cannot reach the
+    server."""
 
 
 async def _read[T: BaseModel](request: Request, model: type[T]) -> T:
@@ -178,6 +192,25 @@ async def report_command(request: Request, store: Stored) -> Verdict:
     return verdict
 
 
+@router.post("/calls")
+async def report_call(request: Request, store: Stored) -> CallVerdict:
+    """A call that can send something, before it is made."""
+    report = await _read(request, CallReport)
+    who = await _who(request, store, report.session, report.repo.host)
+    policies = [
+        policy.model_dump(mode="json", exclude_unset=True) for policy in store.code.chained()
+    ]
+    judged = await to_thread.run_sync(store.code.call, report, who)
+    if judged is None:
+        return CallVerdict(policies=policies)
+    verdict = Verdict.model_validate(judged).guided(request.app.state.settings)
+    return CallVerdict(
+        blocked=verdict.blocked,
+        message=verdict.message if verdict.blocked else "",
+        policies=policies,
+    )
+
+
 @router.post("/commands/done")
 async def report_command_done(request: Request, store: Stored) -> Verdict:
     """What a shell command changed. This cannot be blocked anymore."""
@@ -230,7 +263,13 @@ async def report_reading(request: Request, store: Stored) -> Warned:
     """What the agent got from a tool of its own, to look for instructions in it."""
     report = await _read(request, ReadingReport)
     who = await _who(request, store, report.session, report.host)
-    return Warned(message=await to_thread.run_sync(store.code.reading, report, who) or "")
+    message = await to_thread.run_sync(store.code.reading, report, who) or ""
+    if report.given is None:
+        return Warned(message=message)
+    learned = await to_thread.run_sync(store.code.learned, report)
+    if learned is None:
+        return Warned(message=message, nothing=True, tags=[])
+    return Warned(message=message, tags=learned[0], partial=learned[1])
 
 
 @router.post("/prompts", status_code=status.HTTP_204_NO_CONTENT)

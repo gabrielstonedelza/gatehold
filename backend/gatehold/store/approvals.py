@@ -15,7 +15,7 @@ from sqlmodel import col, select
 
 from gatehold.codeguard.names import CodeDecision
 from gatehold.control import ApprovalDecision, Effect, RequestState, SwitchScope
-from gatehold.events import Asked, EventBatch
+from gatehold.events import ApprovalNeed, Asked, EventBatch
 from gatehold.policy.profile import Rule
 from gatehold.store import audit
 from gatehold.store.grants import Grants
@@ -163,9 +163,19 @@ class Approvals:
     # --- For Code Guard
 
     def ask_about_code(
-        self, db: DbSession, change: CodeChange, *, agent: str, repo: str, reason: str, rule_id: str
+        self,
+        db: DbSession,
+        change: CodeChange,
+        *,
+        agent: str,
+        repo: str,
+        reason: str,
+        rule_id: str,
+        need: ApprovalNeed | None = None,
+        policy: str | None = None,
     ) -> tuple[ApprovalRequest, dict[str, str]]:
-        """Inside a change that is going on. ``announce`` both once that is done."""
+        """Inside a change that is going on. ``announce`` both once that is done. ``need`` is what a
+        policy says that looks at what the agent read before."""
         assert change.agent_id and change.session_id and change.content_digest  # noqa: S101
         request = ApprovalRequest(
             agent_id=change.agent_id,
@@ -177,6 +187,10 @@ class Approvals:
             reason=reason[:1000],
             rule_id=rule_id,
             timeout_s=CODE_TIMEOUT_S,
+            policy=policy,
+            bound=need.bound if need else None,
+            sends_to=list(need.sends_to) if need else [],
+            earlier=[read.model_dump(mode="json") for read in need.earlier] if need else [],
         )
         db.add(request)
         db.flush()

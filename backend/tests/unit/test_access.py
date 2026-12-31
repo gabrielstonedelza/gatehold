@@ -119,6 +119,7 @@ ACCESS: dict[str, str] = {
     "PATCH /api/detections/{detection_id}": ANALYST,
     "POST /api/code/changes": WRAPPER,
     "POST /api/code/checks": WRAPPER,
+    "POST /api/code/calls": WRAPPER,
     "POST /api/code/commands": WRAPPER,
     "POST /api/code/commands/done": WRAPPER,
     "POST /api/code/readings": WRAPPER,

@@ -15,6 +15,7 @@ from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
 from gatehold.config import Settings
+from gatehold.engine.analyze import Analyzer
 from gatehold.engine.catalog import Catalog
 from gatehold.engine.engine import Engine
 from gatehold.events import EventBatch, new_id
@@ -151,6 +152,8 @@ class Store:
             Packages(database, write, options),
             settings.data_dir / "code-guard.key",
             policies.invalidate,
+            policies=policies.all,
+            analyzer=Analyzer(Catalog.load(settings.catalog)),
         )
         store = cls(
             database=database,

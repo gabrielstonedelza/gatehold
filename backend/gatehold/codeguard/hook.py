@@ -352,6 +352,96 @@ def _before(call: Json, report: str, body: Json, repository: Repository, **alone
     return True
 
 
+def _notes(call: Json) -> Any:
+    from gatehold.codeguard.notes import Notes
+
+    settings = _load(os.path.join(_home(), ".gatehold", "hook.json"))
+    folder = settings.get("windows") or os.path.join(_home(), ".gatehold", "data", "windows")
+    return Notes(
+        str(folder),
+        str(call["session_id"]),
+        str(call.get("transcript_path") or ""),
+        str(settings.get("token", "")),
+    )
+
+
+def _holds() -> bool:
+    """Whether a policy in force depends on the notes, as the server last said."""
+    policies = _load(_state("chain.json")).get("policies", [])
+    return any(
+        one.get("mode") == "enforce" and one.get("action") in ("block", "require_approval")
+        for one in policies
+    )
+
+
+def _before_sending(call: Json) -> bool:
+    """Policies that look at what the agent read before. Whether the call may go on."""
+    given = call["tool_input"]
+    notes = _notes(call)
+    try:
+        notes.arrive()
+        before = notes.all()
+    except (OSError, ValueError, KeyError, TypeError):
+        notes.lost, before = True, []
+    repository = Repository(str(call["cwd"]), os.environ.get("CLAUDE_PROJECT_DIR"))
+    body = {
+        "repo": repository.info(),
+        "session": _session(call),
+        "cwd": os.path.realpath(str(call["cwd"])),
+        "tool": call["tool_name"],
+        "given": given,
+        "window": notes.id,
+        "before": before,
+        "lost": notes.lost,
+        "folder": notes.folder,
+    }
+    try:
+        verdict = _post("calls", body)
+    except UnreachableError:
+        reason = _hold_alone(body)
+        if reason:
+            _deny(reason)
+        return not reason
+    path = _state("chain.json")
+    kept = {"policies": verdict.get("policies", [])}
+    if _load(path) != kept:
+        _save(path, kept)
+    if verdict.get("blocked"):
+        _deny(str(verdict["message"]))
+        return False
+    return True
+
+
+def _hold_alone(body: Json) -> str | None:
+    """Without the server, by the policies that it sent last. Nobody can approve anything now."""
+    if not _holds():
+        return None
+    from gatehold.codeguard import chain
+    from gatehold.engine.analyze import default_analyzer
+    from gatehold.policy.model import Policy, agent_names
+    from gatehold.policy.window import Note, Seen
+
+    policies = [
+        Policy.model_validate(one) for one in _load(_state("chain.json")).get("policies", [])
+    ]
+    seen = Seen(tuple(Note(**{**one, "tags": tuple(one["tags"])}) for one in body["before"]),
+                bool(body["lost"]))  # fmt: skip
+    names = agent_names("claude-code", "claude-code", "")
+    call = chain.as_call(default_analyzer(), body["tool"], body["given"], seen, names)
+    ruling = chain.judge(policies, call)
+    found = chain.objection(ruling, call)
+    if chain.names_folder(body["given"], body["folder"]):
+        found = chain.PROTECTED
+    if found is None or found.rule.action < 1:
+        return None
+    if ruling.approval is None:
+        return f"Gatehold blocked this: {found.why}. {found.rule.advice}"
+    return (
+        f"Gatehold blocked this: {found.why}. It needs a person's approval, which cannot be asked "
+        "for now, because the Gatehold server cannot be reached. Tell the person."
+    )
+
+
 def _before_edit(call: Json) -> None:
     given = call["tool_input"]
     path = str(given.get("file_path") or given.get("notebook_path") or "")
@@ -553,6 +643,46 @@ def _after_command(call: Json) -> str:
     return str(verdict.get("message", ""))
 
 
+_OWN_READS = ("Read", "Grep", "WebFetch", "WebSearch", "Bash")
+"""Tools whose answers are noted. Wrappers note those of MCP servers."""
+
+
+def _note(call: Json, answer: Json, text: str, cut: bool) -> None:
+    """Before the agent gets the answer: Claude Code waits for this."""
+    notes = _notes(call)
+    try:
+        notes.arrive()
+        tool, given = str(call["tool_name"]), call.get("tool_input") or {}
+        if tool not in _OWN_READS or answer.get("nothing"):
+            return
+        tags, partial = answer.get("tags"), bool(answer.get("partial"))
+        if tags is None:  # the server is away, or older
+            from gatehold.codeguard.chain import learned
+            from gatehold.engine.analyze import default_analyzer
+
+            failed = "tool_response" not in call
+            found = learned(default_analyzer(), tool, given, text, failed=failed)
+            if found is None:
+                return
+            tags, partial = found
+        notes.write(tool, given, tags, partial=partial or cut)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        if _holds():
+            _stop(f"it could not note what the agent read ({type(error).__name__}), and a policy "
+                  "depends on that. Is the disk full?")  # fmt: skip
+        raise
+
+
+class _StoppedError(Exception):
+    pass
+
+
+def _stop(why: str) -> None:
+    """The agent does nothing more until a person says something."""
+    _print({"continue": False, "stopReason": f"Gatehold stopped the agent: {why}"})
+    raise _StoppedError
+
+
 _NOT_READ = {"filePath", "originalFile", "type", "structuredPatch"}
 
 
@@ -568,8 +698,11 @@ def _texts(value: Any) -> list[str]:
 
 def _after_reading(call: Json) -> str:
     """Looks for instructions in what the agent read. Returns a warning for it."""
-    text = "\n".join(_texts(call.get("tool_response", call.get("error"))))[:MAX_READING]
-    if len(text) < 16:
+    whole = "\n".join(_texts(call.get("tool_response", call.get("error"))))
+    text = whole[:MAX_READING]
+    own = call.get("tool_name") in _OWN_READS
+    if len(text) < 16 and not own:
+        _note(call, {}, text, False)
         return ""
     import socket
 
@@ -580,23 +713,53 @@ def _after_reading(call: Json) -> str:
     if path := given.get("file_path"):
         repository = Repository(str(call["cwd"]), os.environ.get("CLAUDE_PROJECT_DIR"))
         source = located(str(path), repository.root, _home())
-    answer = _post(
-        "readings",
-        {
-            "host": socket.gethostname(),
-            "session": _session(call),
-            "tool": str(call["tool_name"])[:200],
-            "source": source[:4_000],
-            "text": text,
-        },
-    )
+    body: Json = {
+        "host": socket.gethostname(),
+        "session": _session(call),
+        "tool": str(call["tool_name"])[:200],
+        "source": source[:4_000],
+        "text": text,
+    }
+    if own:
+        body |= {"given": given, "failed": "tool_response" not in call}
+    answer: Json = {}
+    try:
+        answer = _post("readings", body)
+    finally:
+        _note(call, answer, text, len(whole) > len(text))
     return str(answer.get("message", ""))
+
+
+def _note_mentions(call: Json, prompt: str) -> None:
+    from gatehold.codeguard.notes import mentioned
+
+    for name in list(mentioned(prompt))[:20]:
+        path = os.path.join(str(call["cwd"]), os.path.expanduser(name))
+        if (text := _read(path)) is not None:
+            read = {
+                **call,
+                "tool_name": "Read",
+                "tool_input": {"file_path": path},
+                "tool_response": text,
+            }
+            try:
+                _after_reading(read)
+            except UnreachableError:
+                pass  # noted all the same
+
+
+def _session_starts(call: Json) -> None:
+    notes = _notes(call)
+    notes.arrive(fresh=call.get("source") in ("startup", "clear"))
+    notes.tidy()
 
 
 def _prompt(call: Json) -> None:
     import socket
 
     prompt = str(call.get("prompt", ""))[:200_000]
+    if "@" in prompt:
+        _note_mentions(call, prompt)
     if prompt.strip():
         body = {"host": socket.gethostname(), "session": _session(call), "prompt": prompt}
         _post("prompts", body, timeout=3.0)
@@ -604,6 +767,10 @@ def _prompt(call: Json) -> None:
 
 def _after_turn(call: Json) -> None:
     """The agent is done for now, so the slower scanners can look at all of it."""
+    try:
+        _notes(call).arrive()  # what MCP servers returned meanwhile
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # it is tried again before anything is sent
     repository = Repository(str(call["cwd"]), os.environ.get("CLAUDE_PROJECT_DIR"))
     if repository.git:
         _scan_later(repository, _session(call), None)
@@ -625,20 +792,26 @@ def claude_code() -> int:
         _after_turn(call)
         return 0
     if event == "PreToolUse":
-        if call.get("tool_name") == "Bash":
-            _before_command(call)
+        tool = call.get("tool_name")
+        if tool in ("Bash", "WebFetch", "WebSearch"):
+            if _before_sending(call) and tool == "Bash":
+                _before_command(call)
         else:
             _before_edit(call)
         return 0
     # What follows happened already. Nothing here may get in the agent's way.
     messages = []
     try:
-        if event == "UserPromptSubmit":
+        if event == "SessionStart":
+            _session_starts(call)
+        elif event == "UserPromptSubmit":
             _prompt(call)
         elif event in ("PostToolUse", "PostToolUseFailure"):
             if call.get("tool_name") == "Bash":
                 messages.append(_after_command(call))
             messages.append(_after_reading(call))
+    except _StoppedError:
+        return 0
     except Exception as error:
         if os.environ.get("GATEHOLD_HOOK_DEBUG"):
             raise
