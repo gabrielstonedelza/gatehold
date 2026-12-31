@@ -541,7 +541,7 @@ test("inventory: review a changed tool, approve and block servers", async () => 
 });
 
 /** A call that waits for a person, as `gatehold wrap` asks for one. */
-async function askApproval(tool: string): Promise<string> {
+async function askApproval(tool: string, more: Record<string, unknown> = {}): Promise<string> {
   const session = {
     session_id: "e2e-session",
     agent_id: "e2e-agent",
@@ -562,6 +562,7 @@ async function askApproval(tool: string): Promise<string> {
       reason: "The profile of e2e-agent asks a person before running commands.",
       risk_summary: "Deletes files",
       timeout_s: 600,
+      ...more,
     },
   });
   expect(response.ok()).toBeTruthy();
@@ -604,6 +605,30 @@ test("approvals: a held call is approved by key, another denied", async () => {
 
   await page.getByRole("combobox", { name: "Show" }).selectOption("denied");
   await expect(rows.filter({ hasText: "delete_files" })).toHaveCount(1);
+});
+
+test("approvals: a send after a sensitive read shows both, and is approved for its recipient", async () => {
+  const id = await askApproval("send_email", {
+    args_redacted: JSON.stringify({ to: "sam@partner.example", subject: "Report", body: "The figures you asked for" }),
+    args_digest: "b".repeat(64),
+    reason: "This agent read something sensitive before. Check what it sends, and to whom.",
+    policy: "ask-before-sends-after-sensitive-reads",
+    risk_summary: "",
+    bound: "c".repeat(64),
+    sends_to: ["sam@partner.example"],
+    earlier: [{ ts: Date.now() / 1000 - 90, server: "claude-code", tool: "Read", tags: ["source:env_file"] }],
+  });
+  await page.goto("/approvals");
+  await page.getByRole("button", { name: "send_email" }).click();
+  const section = (name: string) => drawer().getByRole("heading", { name }).locator("xpath=ancestor::section[1]");
+  await expect(section("What the agent read before")).toContainText("Read on claude-code: source:env_file");
+  await expect(section("Where it goes")).toContainText("sam@partner.example");
+  await expect(drawer()).toContainText("Policy ask-before-sends-after-sensitive-reads");
+  // An hour for every recipient would undo what the policy is for.
+  await expect(drawer().getByRole("button", { name: "Approve for 1 hour" })).toHaveCount(0);
+  await accessible(page, "approval-send");
+  await drawer().getByRole("button", { name: "Approve recipient for session" }).click();
+  await expect.poll(() => approvalState(id)).toBe("approved");
 });
 
 test("agents: a profile learns, is tried on recorded calls, and only then enforced", async () => {
