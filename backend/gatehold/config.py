@@ -218,6 +218,11 @@ class Settings(BaseSettings):
         return self.data_dir / "gatehold.db"
 
     @property
+    def windows_dir(self) -> Path:
+        """Notes of what agents read, for policies that look back."""
+        return self.data_dir / "windows"
+
+    @property
     def events_dir(self) -> Path:
         return self.data_dir / "events"
 

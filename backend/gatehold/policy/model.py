@@ -3,8 +3,9 @@
 import hashlib
 import json
 import re
+import time
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from fnmatch import fnmatchcase
 from functools import cached_property
@@ -25,8 +26,10 @@ from pydantic import (
 
 from gatehold.control import PolicyAction
 from gatehold.engine.analyze import RISKS, Analysis
+from gatehold.engine.flow import Sending, Sends
 from gatehold.events import ApprovalNeed, Decision, PolicyMode, Ruling, ServerStatus
 from gatehold.policy.destinations import destinations, hosts, in_domains
+from gatehold.policy.window import Note, Seen
 
 TAG_KINDS = ("secret:", "source:", "sink:", "payload:", "chain:")
 
@@ -60,6 +63,15 @@ def _risk(pattern: str) -> str:
 def _tag(pattern: str) -> str:
     if not pattern.startswith(TAG_KINDS):
         raise ValueError(f"tags start with one of: {', '.join(TAG_KINDS)}")
+    return pattern
+
+
+READ_KINDS = ("source:", "outside:")
+
+
+def _read_tag(pattern: str) -> str:
+    if not pattern.startswith(READ_KINDS):
+        raise ValueError(f"tags of what was read start with one of: {', '.join(READ_KINDS)}")
     return pattern
 
 
@@ -148,6 +160,51 @@ class DomainMatch(_Part):
         return self
 
 
+_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86_400}
+
+
+class After(_Part):
+    """An answer that the agent got earlier in the same window. All that is given has to fit."""
+
+    tags: (
+        Annotated[
+            list[Annotated[str, AfterValidator(_read_tag)]],
+            BeforeValidator(_as_list),
+            Field(min_length=1),
+        ]
+        | None
+    ) = None
+    """What was read, such as ``source:env_file``, or who wrote it, such as ``outside:web``."""
+    servers: Words | None = None
+    tools: Words | None = None
+    within: Annotated[str, StringConstraints(pattern=r"^[1-9]\d{0,4}[smhd]$")] | None = None
+    """At most this long ago, such as ``2h``. Otherwise for as long as the window is open."""
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if not self.model_fields_set - {"within"}:
+            raise ValueError("needs tags, servers or tools")
+        return self
+
+    def fits(self, note: Note, *, unknown: bool = False, moment: float | None = None) -> bool:
+        """``unknown`` says that an answer which could hold anything fits as well."""
+        return (
+            _any_like([note.server.lower(), note.server_id.lower()], self.servers)
+            and _any_like([note.tool.lower()], self.tools)
+            and ((unknown and note.partial) or _any_like(note.tags, self.tags))
+            and (
+                self.within is None
+                or note.ts
+                >= (moment or time.time()) - int(self.within[:-1]) * _UNITS[self.within[-1]]
+            )
+        )
+
+
+class SendLevel(StrEnum):
+    LIKELY = "likely"  # known to send something outside
+    POSSIBLE = "possible"  # also whatever could, or of which nobody has said that it cannot
+
+
 class Conditions(_Part):
     """All that are given have to hold."""
 
@@ -161,6 +218,14 @@ class Conditions(_Part):
     """Dangerous actions, as recognised by detection class GH-05."""
     server_status: Annotated[list[ServerStatus], BeforeValidator(_as_list)] | None = None
     tool_state: Annotated[list[ToolState], BeforeValidator(_as_list)] | None = None
+    after: Annotated[list[After], BeforeValidator(_as_list), Field(min_length=1)] | None = None
+    """What the agent read before. All of them, in any order."""
+    sends: SendLevel | None = None
+    """Whether the call can carry something outside."""
+
+
+def _nothing_seen() -> Seen:
+    return Seen()
 
 
 @dataclass
@@ -177,6 +242,27 @@ class Call:
     examine: Callable[[], tuple[Analysis, bool]]
     """Tags and signals, and whether the arguments were too long to be searched completely.
     Only called if a policy needs it."""
+
+    look_back: Callable[[], Seen] = _nothing_seen
+    """What the agent has read. Only called if a policy needs it."""
+    itself: Callable[[], Note | None] = lambda: None
+    """What this call reads: one that attaches a key file reads and sends at once."""
+    send: Callable[[], Sending] = lambda: Sending(Sends.NO)
+    digest: Callable[..., str] | None = None
+    moment: float | None = None
+    """When it was made, for one that was recorded. Otherwise now."""
+
+    @cached_property
+    def seen(self) -> Seen:
+        return self.look_back()
+
+    @cached_property
+    def own(self) -> Note | None:
+        return self.itself()
+
+    @cached_property
+    def sending(self) -> Sending:
+        return self.send()
 
     @cached_property
     def analysis(self) -> tuple[Analysis, bool]:
@@ -245,6 +331,33 @@ class Policy(_Part):
         )
 
     @property
+    def chained(self) -> bool:
+        """Whether it looks at more than the one call. Older wrappers do not know this."""
+        return self.conditions.after is not None or self.conditions.sends is not None
+
+    def reads_that_count(self, call: Call) -> list[Note] | None:
+        """What was read before, because of which this policy applies. None if it does not."""
+        wanted = self.conditions.after or []
+        holds = self.action in (PolicyAction.BLOCK, PolicyAction.REQUIRE_APPROVAL)
+        found: dict[int, Note] = {}
+        for after in wanted:
+            fitting = [
+                note
+                for note in call.seen.notes
+                if after.fits(note, unknown=holds, moment=call.moment)
+            ]
+            # Its own reading counts for tags alone: a server named in the policy did not answer.
+            # And only if it surely sends, or each read through a server of which nobody has said
+            # where it reaches would be held.
+            alone = after.tags and not (after.servers or after.tools)
+            if alone and call.sending.level is Sends.LIKELY and call.own:
+                fitting += [call.own] if after.fits(call.own, moment=call.moment) else []
+            if not fitting and not (holds and call.seen.lost):
+                return None
+            found |= {id(note): note for note in fitting}
+        return sorted(found.values(), key=lambda note: note.ts, reverse=True)
+
+    @property
     def digest(self) -> str:
         """Identifies what the policy does, apart from whether it is switched on."""
         content = self.model_dump(
@@ -280,6 +393,14 @@ class Policy(_Part):
             for host in call.destinations
         ):
             return False
+        # What was read before is cheaper to look up than what the call sends.
+        if wanted.after is not None and self.reads_that_count(call) is None:
+            return False
+        if wanted.sends is not None:
+            least = Sends.LIKELY if wanted.sends is SendLevel.LIKELY else Sends.POSSIBLE
+            holds = self.action in (PolicyAction.BLOCK, PolicyAction.REQUIRE_APPROVAL)
+            if call.sending.level < least and not (holds and call.analysis[1]):
+                return False
         if wanted.tags is not None or wanted.risks is not None:
             analysis, partial = call.analysis
             # What is too long to be searched could hold anything. Only blocking assumes it does.
@@ -299,6 +420,37 @@ class Policy(_Part):
 
 
 ALLOWED = Ruling(Decision.ALLOW)
+MAX_EARLIER = 10
+
+
+def _bind(need: ApprovalNeed, policies: list[Policy], call: Call) -> ApprovalNeed:
+    """An approval covers these recipients, until the agent reads something else that counts."""
+    reads: dict[int, Note] = {}
+    for policy in policies:
+        reads |= {id(note): note for note in policy.reads_that_count(call) or []}
+    notes = sorted(reads.values(), key=lambda note: note.ts, reverse=True)
+    to = call.sending.to
+    reason = need.reason
+    if call.seen.lost:
+        reason += (
+            " Gatehold cannot tell what the agent read before: its notes were changed or cannot "
+            "be read."
+        )
+    about = [
+        call.seen.window,
+        call.seen.lost,
+        sorted(call.server),
+        call.tool,
+        call.sending.covers if to else call.arguments,
+        sorted({f"{note.server_id} {note.of[:16]}" for note in notes}),
+    ]
+    return replace(
+        need,
+        reason=reason,
+        bound=call.digest(*about) if call.digest else None,
+        sends_to=to,
+        earlier=tuple(note.earlier for note in notes[:MAX_EARLIER]),
+    )
 
 
 def decide(policies: Iterable[Policy], call: Call) -> Ruling:
@@ -316,7 +468,10 @@ def decide(policies: Iterable[Policy], call: Call) -> Ruling:
             p.message or f"The policy {p.name} asks a person to approve it." for p in enforced
         ]
         first = enforced[0].name
-        return Ruling(Decision.ALLOW, first, approval=ApprovalNeed(" ".join(reasons), policy=first))
+        need = ApprovalNeed(" ".join(reasons), policy=first)
+        if any(policy.conditions.after for policy in enforced):
+            need = _bind(need, [p for p in enforced if p.conditions.after], call)
+        return Ruling(Decision.ALLOW, first, approval=need)
     for action, decision in (
         (PolicyAction.BLOCK, Decision.ALERT),
         (PolicyAction.REQUIRE_APPROVAL, Decision.ALERT),

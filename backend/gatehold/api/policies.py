@@ -39,6 +39,9 @@ class PolicyList(BaseModel):
     problem: str | None
     """Why the policy files as they are now are not in force."""
     policies: list[PolicyView]
+    outdated: list[str] | None = None
+    """Servers whose running ``gatehold wrap`` is too old for a policy that looks back. The agent
+    has to be restarted."""
 
 
 def _policies(request: Request) -> Policies:
@@ -76,17 +79,26 @@ async def get_snapshot(
     request: Request,
     policies: Stored,
     wait: Annotated[float, Query(ge=0, le=30)] = 0,
+    understands: str = "",
 ) -> Response:
     """What a ``gatehold wrap`` process needs to decide about calls to its server.
 
     With ``wait``, an unchanged snapshot is answered only once it changes, or after that many
     seconds: wrappers learn of a kill switch within moments, without asking all the time. Waiting
-    takes no thread, so that many wrappers can wait at once."""
+    takes no thread, so that many wrappers can wait at once.
+
+    A wrapper from before 0.5 does not know policies that look back, and would reject everything
+    because of one. It gets the others, and people are told to restart it."""
     check_bearer(request, request.app.state.ingest_token)
+    old = "chain" not in understands.split(",")
+    policies.heard_from(server_id, old=old)
     deadline = time.monotonic() + wait
     while True:
         version = policies.version
         snapshot = await to_thread.run_sync(policies.snapshot, server_id)
+        if old and snapshot.chained:
+            simple = [policy for policy in snapshot.policies if not policy.chained]
+            snapshot = snapshot.model_copy(update={"policies": simple})
         content = snapshot.model_dump_json(exclude_none=True).encode()
         etag = f'"{hashlib.sha256(content).hexdigest()}"'
         if request.headers.get("if-none-match") != etag:
@@ -106,6 +118,7 @@ def list_policies(_: Viewer, policies: Stored) -> PolicyList:
         mode=PolicyMode.ENFORCE if policies.enforcing() else PolicyMode.MONITOR,
         problem=policies.problem,
         policies=[_view(policies, policy) for policy in found],
+        outdated=(policies.outdated() or None) if any(p.chained for p in found) else None,
     )
 
 

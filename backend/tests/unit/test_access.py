@@ -61,6 +61,7 @@ ACCESS: dict[str, str] = {
     "GET /api/servers": VIEWER,
     "GET /api/servers/{server_id}": VIEWER,
     "PATCH /api/servers/{server_id}": ADMIN,
+    "PUT /api/servers/{server_id}/reach": ADMIN,
     "GET /api/tools": VIEWER,
     "GET /api/tools/{tool_id}": VIEWER,
     "POST /api/tools/{tool_id}/approve": ADMIN,

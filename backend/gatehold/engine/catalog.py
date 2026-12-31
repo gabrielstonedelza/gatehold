@@ -3,7 +3,7 @@
 import ipaddress
 import re
 from fnmatch import fnmatch
-from functools import cached_property
+from functools import cached_property, lru_cache
 from importlib import resources
 from pathlib import Path
 from typing import Annotated, Self
@@ -28,6 +28,8 @@ class Sources(_Section):
     paths: dict[str, Pattern]
     tools: dict[str, Pattern]
     tables: Pattern
+    more_paths: dict[str, Pattern] | None = None
+    """Only for policies that look at what was read before. If missing, as Gatehold comes."""
 
 
 class Sinks(_Section):
@@ -42,6 +44,8 @@ class Catalog(_Section):
     internal_remotes: list[str]
     sources: Sources
     sinks: Sinks
+    outside: dict[str, Pattern] | None = None
+    """Names of tools whose answers other people wrote. If missing, as Gatehold comes."""
     scopes: dict[str, list[str]] = {}
     """Data scopes for agent profiles, by name: patterns of tags."""
 
@@ -56,6 +60,18 @@ class Catalog(_Section):
     @cached_property
     def _paths(self) -> list[tuple[str, re.Pattern[str]]]:
         return [(k, re.compile(v, re.IGNORECASE)) for k, v in self.sources.paths.items()]
+
+    @cached_property
+    def _more_paths(self) -> list[tuple[str, re.Pattern[str]]]:
+        # A catalog copied from an older version does not have it.
+        more = self.sources.more_paths
+        more = _shipped().sources.more_paths if more is None else more
+        return [(k, re.compile(v, re.IGNORECASE)) for k, v in (more or {}).items()]
+
+    @cached_property
+    def _outside(self) -> list[tuple[str, re.Pattern[str]]]:
+        names = _shipped().outside if self.outside is None else self.outside
+        return [(k, re.compile(v, re.IGNORECASE)) for k, v in (names or {}).items()]
 
     @cached_property
     def _tools(self) -> list[tuple[str, re.Pattern[str]]]:
@@ -75,6 +91,18 @@ class Catalog(_Section):
             return None
         return next((kind for kind, pattern in self._paths if pattern.search(path)), None)
 
+    def more_source_path(self, path: str) -> str | None:
+        """Also what only policies with ``after`` count."""
+        if known := self.source_path(path):
+            return known
+        path = path.strip("'\"").replace("\\", "/").removeprefix("file://").rstrip("/")
+        if len(path) > 500:
+            return None
+        return next((kind for kind, pattern in self._more_paths if pattern.search(path)), None)
+
+    def outside_tool(self, name: str) -> str | None:
+        return next((kind for kind, pattern in self._outside if pattern.search(name)), None)
+
     def source_tool(self, name: str) -> str | None:
         return next((kind for kind, pattern in self._tools if pattern.search(name)), None)
 
@@ -93,3 +121,8 @@ class Catalog(_Section):
 
     def is_external_remote(self, remote: str) -> bool:
         return not any(known.lower() in remote.lower() for known in self.internal_remotes)
+
+
+@lru_cache(maxsize=1)
+def _shipped() -> Catalog:
+    return Catalog.load()

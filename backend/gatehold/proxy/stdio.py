@@ -15,7 +15,9 @@ import sys
 import threading
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path, PurePath
+from typing import Any
 
 import httpx2
 import structlog
@@ -25,9 +27,10 @@ from gatehold.control import RequestState
 from gatehold.engine.analyze import Analyzer
 from gatehold.engine.catalog import Catalog
 from gatehold.events import Transport
-from gatehold.policy.guard import Check, Guard, Snapshot, Source, refuse
+from gatehold.policy.guard import Check, Guard, Snapshot, Source, refuse, subject
 from gatehold.policy.pins import observe_command
 from gatehold.policy.remote import RemotePolicies, UnknownPoliciesError
+from gatehold.policy.window import Later, window_of
 from gatehold.proxy.approval import Remote, Waiter, asked_for, hold, settle
 from gatehold.proxy.conversation import Conversation, make_id
 from gatehold.proxy.delivery import Delivery
@@ -106,6 +109,11 @@ def _cancelled(line: bytes) -> str | None:
         return None
 
 
+def _held_key(message: dict[str, Any]) -> str:
+    # The ids of the agent's requests and of the server's are not related.
+    return json.dumps(message.get("id")) if "method" in message else f"answer {message.get('id')}"
+
+
 def _hold(
     line: bytes,
     check: Check,
@@ -120,11 +128,11 @@ def _hold(
     ruling = check.held
     assert ruling is not None  # noqa: S101 (only held calls come here)
     message = json.loads(line)
-    key = json.dumps(message.get("id"))
+    key = _held_key(message)
     cancelled = holder.held.get(key) or threading.Event()
     try:
-        params = message["params"]
-        asked = asked_for(conversation, ruling, params["name"], params.get("arguments"), holder.key)
+        tool, arguments = subject(message, conversation) or ("", None)
+        asked = asked_for(conversation, ruling, tool, arguments, holder.key)
         outcome = hold(holder.waiter, asked, longest=holder.longest, cancelled=cancelled)
         stopped = guard.stopped(conversation) if outcome.state is RequestState.APPROVED else None
         final = settle(line, check, outcome, stopped)
@@ -138,7 +146,10 @@ def _hold(
     finally:
         holder.held.pop(key, None)
     if not final.blocked:
+        guard.passed(line, conversation, final)
         target.write(line)
+    elif final.instead:
+        target.write(final.instead + b"\n")
     elif final.reply and not cancelled.is_set():
         output.write(final.reply + b"\n")
     if recorder:
@@ -170,7 +181,7 @@ def _relay_agent(
                 check = refuse(line, replace(check.held, approval=None, message=unasked))
             else:
                 # Before the thread starts, so that a cancellation cannot come too early.
-                holder.held[json.dumps(json.loads(line).get("id"))] = threading.Event()
+                holder.held[_held_key(json.loads(line))] = threading.Event()
                 threading.Thread(
                     target=_hold,
                     args=(line, check, target, output, guard, recorder, conversation, holder),
@@ -180,6 +191,8 @@ def _relay_agent(
                 continue
         if not check.blocked:
             target.write(line)
+        elif check.instead:
+            target.write(check.instead + b"\n")
         elif check.reply:
             output.write(check.reply + b"\n")
         if recorder:
@@ -253,6 +266,14 @@ def _pin_refusal(
     )
 
 
+def _key(settings: Settings) -> bytes:
+    """The same for all wrappers of this computer, so that they recognise the same read."""
+    try:
+        return settings.load_ingest_token().encode()
+    except Exception:
+        return b""
+
+
 def _holder(settings: Settings) -> Holder | None:
     try:
         return Holder(
@@ -317,6 +338,7 @@ def wrap(settings: Settings, command: Sequence[str], name: str | None = None) ->
         client=f"process {os.getppid()}",
         workspace=workspace(),
         analyzer=Analyzer(Catalog.load(settings.catalog)),
+        window=Later(partial(window_of, settings.windows_dir, os.getppid(), _key(settings))),
     )
 
     if refusal := _pin_refusal(settings, conversation, command, executable):

@@ -18,7 +18,7 @@ _ADDRESS_KEYS = {"url", "uri", "endpoint", "webhook", "webhook_url", "href"}
 _IN_COMMAND = re.compile(r"\w+://[^\s\"'`<>|;)]+|(?<![\w.-])[\w.-]+@[\w.-]+(?=:)")
 
 
-def _clean(host: str) -> str:
+def clean_host(host: str) -> str:
     # What browsers do with full-width letters and the dots of other scripts.
     return unicodedata.normalize("NFKC", host).replace("。", ".").lower().strip("[].")
 
@@ -40,7 +40,7 @@ def hosts(text: str, *, bare: bool = False) -> list[str]:
             host = re.split(r"[/:?#\\]", token)[0]
         else:
             continue
-        if host := _clean(host):
+        if host := clean_host(host):
             found.append(host)
     return found
 

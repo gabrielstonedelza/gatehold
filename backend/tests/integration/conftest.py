@@ -118,6 +118,16 @@ BUSY_POLICIES = """
   conditions: {arg_matches: {text: {matches: "(secret|internal)-[0-9]+$"}}}
 """
 """Policies that make Gatehold look at everything."""
+CHAIN_POLICIES = """
+- name: sends-after-reads
+  mode: enforce
+  action: require_approval
+  conditions: {sends: possible, after: {tags: "source:*"}}
+- name: watch-all-sends
+  action: alert
+  conditions: {sends: possible, after: {tools: "*"}}
+"""
+"""The second one looks at every call, because every answer counts."""
 
 
 def use_policies(settings: Settings, content: str = BUSY_POLICIES) -> None:
@@ -127,11 +137,15 @@ def use_policies(settings: Settings, content: str = BUSY_POLICIES) -> None:
     settings.policies = path
 
 
-MANY_POLICIES = BUSY_POLICIES + "".join(
-    f"- {{name: tool-{n}, mode: enforce, action: block,"
-    f" scope: {{tools: [other_{n}, 'x{n}_*']}},"
-    f" conditions: {{arg_matches: {{query: {{matches: '^drop-{n}-[a-z]+$'}}}}}}}}\n"
-    for n in range(45)
+MANY_POLICIES = (
+    BUSY_POLICIES
+    + CHAIN_POLICIES
+    + "".join(
+        f"- {{name: tool-{n}, mode: enforce, action: block,"
+        f" scope: {{tools: [other_{n}, 'x{n}_*']}},"
+        f" conditions: {{arg_matches: {{query: {{matches: '^drop-{n}-[a-z]+$'}}}}}}}}\n"
+        for n in range(43)
+    )
 )
 """50 policies, which are all checked for every call."""
 

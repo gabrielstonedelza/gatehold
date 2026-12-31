@@ -23,6 +23,11 @@ WAIT_SECONDS = 25.0
 """How long the server holds an unchanged snapshot before saying so."""
 
 
+UNDERSTANDS = "chain"
+"""Tells the server that this version knows policies with ``after`` and ``sends``. An older one
+would reject all policies because of them, and with them the kill switches."""
+
+
 class UnknownPoliciesError(Exception):
     pass
 
@@ -83,7 +88,7 @@ class RemotePolicies:
         try:
             response = self._client.get(
                 self._url,
-                params={"server_id": self._server_id, "wait": wait},
+                params={"server_id": self._server_id, "wait": wait, "understands": UNDERSTANDS},
                 headers={"If-None-Match": self._etag},
                 timeout=httpx2.Timeout(wait + 10, connect=1)
                 if wait

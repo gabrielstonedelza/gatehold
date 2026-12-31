@@ -9,8 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
-from gatehold.api.auth import Admin, Principal, Viewer
-from gatehold.control import ProfileMode, RiskLevel, SwitchScope, ToolApprovalState
+from gatehold.api.auth import Admin, Principal, Viewer, check_step_up
+from gatehold.control import ProfileMode, Reach, RiskLevel, SwitchScope, ToolApprovalState
 from gatehold.events import Transport
 from gatehold.policy.model import ToolState
 from gatehold.store.inventory import ChangedError, Inventory, NotFoundError, revision
@@ -89,6 +89,8 @@ class ServerView(_View):
     transport: Transport
     command_or_url: str
     status: ServerStatus
+    reach: Reach | None = None
+    """Where it passes on what it is given. Nothing if no administrator said so."""
     first_seen: datetime
     last_seen: datetime
 
@@ -135,6 +137,10 @@ class StatusChange(BaseModel):
     status: ServerStatus
     revision: str | None = None
     """Required to approve: the server's ``revision`` as reviewed."""
+
+
+class ReachChange(BaseModel):
+    reach: Reach | None
 
 
 class ToolDecision(BaseModel):
@@ -264,6 +270,28 @@ def set_server_status(
             status.HTTP_409_CONFLICT,
             "The revision is missing or out of date. Review the server's tools again.",
         ) from None
+    return get_server(server_id, principal, db)
+
+
+@router.put("/servers/{server_id}/reach")
+def set_server_reach(
+    server_id: str,
+    change: ReachChange,
+    principal: Admin,
+    inventory: Changes,
+    db: Db,
+    request: Request,
+) -> ServerDetail:
+    """Say where a server passes on what it is given, for policies with ``sends``.
+
+    Saying that nothing leaves needs step-up: such policies then let more calls through."""
+    server = db.get(McpServer, server_id)
+    if server is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    if change.reach in (Reach.NOWHERE, Reach.OWN) and change.reach is not server.reach:
+        check_step_up(request, principal)
+    inventory.set_server_reach(server_id, change.reach, actor=principal.actor)
+    db.expire_all()
     return get_server(server_id, principal, db)
 
 

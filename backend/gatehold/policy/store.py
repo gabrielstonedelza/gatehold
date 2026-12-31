@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import time
 from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -73,6 +74,8 @@ class Policies:
         self._fingerprint: tuple[tuple[str, int, int], ...] | None = None
         self._version = 0
         self._snapshots: dict[str, Snapshot] = {}
+        self._old_wrappers: dict[str, float] = {}
+        """When a wrapper that does not know all policies last asked, by server."""
         self.switches: KillSwitches | None = None
         self.caps: UsageCaps | None = None
         self.profiles: Profiles | None = None
@@ -266,6 +269,18 @@ class Policies:
         """Changes whenever a snapshot may have changed."""
         return self._version
 
+    def heard_from(self, server_id: str, *, old: bool) -> None:
+        if old:
+            self._old_wrappers[server_id] = time.monotonic()
+
+    def outdated(self) -> list[str]:
+        """The names of servers that an old ``gatehold wrap`` runs now. It asks twice a minute."""
+        since = time.monotonic() - 60
+        ids = [server_id for server_id, at in list(self._old_wrappers.items()) if at > since]
+        with DbSession(self._database) as db:
+            servers = [db.get(McpServer, server_id) for server_id in ids]
+        return sorted({server.name for server in servers if server})
+
     def snapshot(self, server_id: str) -> Snapshot:
         if known := self._snapshots.get(server_id):
             return known
@@ -294,6 +309,7 @@ class Policies:
                 ],
                 policies=self.all(),
                 server_status=server.status if server else ServerStatus.UNAPPROVED,
+                reach=server.reach if server else None,
                 tools={
                     tool.name: ToolHashes(
                         current=tool.desc_hash,
