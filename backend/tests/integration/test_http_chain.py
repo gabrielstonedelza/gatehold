@@ -215,9 +215,68 @@ def test_who_opened_a_connection() -> None:
     with socket.create_server(("127.0.0.1", 0)) as server:
         with socket.create_connection(server.getsockname()) as client:
             port = client.getsockname()[1]
-            found = window_behind(port, json.loads(KNOWN_AGENTS))
+            to = server.getsockname()[1]
+            found = window_behind(port, to, json.loads(KNOWN_AGENTS))
             if sys.platform == "darwin":  # the quick way, and what it falls back to
-                assert _owner_macos(port) == _owner_lsof(port) == os.getpid()
+                assert _owner_macos(port, to) == _owner_lsof(port, to) == os.getpid()
         me = one_process(os.getpid())
         assert found and me and found.pid == os.getpid() and found.started == me.started
-    assert window_behind(1) is None
+    assert window_behind(1, 1) is None
+
+
+CONNECT = """
+import socket, sys
+for to in sys.argv[2:]:
+    client = socket.socket()
+    client.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    client.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+    client.bind(("127.0.0.1", int(sys.argv[1])))
+    client.connect(("127.0.0.1", int(to)))
+    client.recv(1)
+    client.close()
+"""
+
+
+def test_connections_from_the_same_port_are_told_apart() -> None:
+    """A port can have several at once, to different servers and of different programs."""
+    known = json.loads(KNOWN_AGENTS)
+    command = [sys.executable, "-c", CONNECT]
+    with (
+        socket.create_server(("127.0.0.1", 0)) as one,
+        socket.create_server(("127.0.0.1", 0)) as two,
+    ):
+        with socket.create_server(("127.0.0.1", 0)) as free:
+            port = free.getsockname()[1]
+        servers = [one, two]
+        ports = [server.getsockname()[1] for server in servers]
+        programs = [subprocess.Popen([*command, str(port), str(to)]) for to in ports]  # noqa: S603
+        accepted = [server.accept()[0] for server in servers]
+        try:
+            for program, to in zip(programs, ports, strict=True):
+                found = window_behind(port, to, known)
+                assert found and found.pid == program.pid
+        finally:
+            for connection in accepted:
+                connection.close()
+            assert [program.wait(10) for program in programs] == [0, 0]
+
+
+def test_a_finished_connection_hides_no_other() -> None:
+    known = json.loads(KNOWN_AGENTS)
+    with (
+        socket.create_server(("127.0.0.1", 0)) as one,
+        socket.create_server(("127.0.0.1", 0)) as two,
+    ):
+        for first, then in ((one, two), (two, one)):  # whichever the system lists first
+            with socket.create_server(("127.0.0.1", 0)) as free:
+                port = free.getsockname()[1]
+            order = [str(server.getsockname()[1]) for server in (first, then)]
+            command = [sys.executable, "-c", CONNECT, str(port), *order]
+            with subprocess.Popen(command) as program:  # noqa: S603
+                before = first.accept()[0]
+                before.send(b"x")  # the program closes first, so its end lingers
+                with then.accept()[0] as now:
+                    before.close()
+                    found = window_behind(port, int(order[1]), known)
+                    now.send(b"x")
+            assert found and found.pid == program.pid

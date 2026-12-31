@@ -44,24 +44,25 @@ class Windows:
         self._open: OrderedDict[str, Window] = OrderedDict()
         self._shared: OrderedDict[tuple[str, ...], Window] = OrderedDict()
 
-    def behind(self, host: str, port: int, *identity: str) -> Later:
-        """``identity`` is all that is known of an agent whose window is not."""
+    def behind(self, host: str, port: int, to: int, *identity: str) -> Later:
+        """``to`` is the port of this server. ``identity`` is all that is known of an agent whose
+        window is not."""
         who = (host, *identity)
         moment = time.monotonic()
         with self._lock:
             known = self._connections.pop(port, None) if is_loopback(host) else None
             if known is None or moment - known[0] > SAME_CONNECTION_S:
-                known = (moment, Later(lambda: self._look(host, port, who), self._key))
+                known = (moment, Later(lambda: self._look(host, port, to, who), self._key))
             if is_loopback(host):
                 self._connections[port] = (moment, known[1])
                 _trim(self._connections)
         return known[1]
 
-    def _look(self, host: str, port: int, who: tuple[str, ...]) -> Window:
+    def _look(self, host: str, port: int, to: int, who: tuple[str, ...]) -> Window:
         found = Found()
         if is_loopback(host) and port:
             try:
-                found = behind(port, self._agents)
+                found = behind(port, to, self._agents)
             except Exception as error:
                 log.warning("window_unknown", error=type(error).__name__)
         self._heard("this computer" if is_loopback(host) else host, found)

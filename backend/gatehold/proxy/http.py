@@ -416,6 +416,7 @@ async def proxy(name: str, request: Request) -> Response:
     window = state.windows.behind(
         who.host if who else "",
         who.port if who else 0,
+        (request.scope.get("server") or ("", 0))[1] or 0,
         request.headers.get("user-agent", ""),
         enrolled.agent_id if enrolled else "",
     )

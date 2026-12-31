@@ -316,25 +316,31 @@ def _from_macos(pid: int) -> Running | None:
 # --- Who is at the other end of a connection
 
 
-def _ports(listing: str) -> dict[int, str]:
-    """The sockets in one of Linux's lists, by their own port."""
+# Both ports count: a port can have several connections at once, to different servers and of
+# different programs, and finished ones linger.
+
+
+def _ports(listing: str) -> dict[tuple[int, int], str]:
+    """The sockets in one of Linux's lists, by their own port and the one at the other end."""
     found = {}
     for line in listing.splitlines()[1:]:
         words = line.split()
-        found[int(words[1].rpartition(":")[2], 16)] = words[9]
+        own, other = (int(word.rpartition(":")[2], 16) for word in words[1:3])
+        if words[9] != "0":  # finished
+            found[own, other] = words[9]
     return found
 
 
-def _owner_linux(port: int) -> int | None:
+def _owner_linux(port: int, to: int) -> int | None:
     for name in ("tcp", "tcp6"):
-        inode = _ports(Path("/proc/net", name).read_text()).get(port)
-        if inode is None or inode == "0":
+        inode = _ports(Path("/proc/net", name).read_text()).get((port, to))
+        if inode is None:
             continue
         wanted = f"socket:[{inode}]"
-        for entry in os.scandir("/proc"):
+        for entry in Path("/proc").iterdir():
             if entry.name.isdecimal():
                 try:
-                    files = list(Path(entry.path, "fd").iterdir())
+                    files = list(Path(entry, "fd").iterdir())
                     if any(str(one.readlink()) == wanted for one in files):
                         return int(entry.name)
                 except OSError:
@@ -342,7 +348,7 @@ def _owner_linux(port: int) -> int | None:
     return None
 
 
-def _owner_macos(port: int) -> int | None:
+def _owner_macos(port: int, to: int) -> int | None:
     """What ``lsof`` does, ten times as fast."""
     import ctypes
     import struct
@@ -361,13 +367,14 @@ def _owner_macos(port: int) -> int | None:
             if system.proc_pidfdinfo(pid, number, 3, socket, ctypes.sizeof(socket)) < 280:
                 continue
             (about,) = struct.unpack_from("i", socket, 256)
+            (other,) = struct.unpack_from("!H", socket, 264)
             (own,) = struct.unpack_from("!H", socket, 268)
-            if about == 2 and own == port:  # TCP
+            if about == 2 and (own, other) == (port, to):  # TCP
                 return int(pid)
     return None
 
 
-def _owner_lsof(port: int) -> int | None:
+def _owner_lsof(port: int, to: int) -> int | None:
     import subprocess
 
     listing = subprocess.run(  # noqa: S603
@@ -378,18 +385,21 @@ def _owner_lsof(port: int) -> int | None:
     for line in listing.splitlines():
         if line.startswith("p"):
             pid = int(line[1:])
-        elif line.startswith("n") and line.partition("->")[0].endswith(f":{port}"):
-            return pid
+        elif line.startswith("n"):
+            own, _, other = line.partition("->")
+            if own.endswith(f":{port}") and other.endswith(f":{to}"):
+                return pid
     return None
 
 
-def behind(port: int, known: Collection[str] = ()) -> Found:
-    """The window that opened a connection on this computer, by the port at its end. Without one
-    if that cannot be found out, such as for a connection that somebody passes on."""
+def behind(port: int, to: int, known: Collection[str] = ()) -> Found:
+    """The window that opened a connection on this computer, by the port at its end and the one
+    it leads to. Without one if that cannot be found out, such as for a connection that somebody
+    passes on."""
     if sys.platform == "linux":
-        owner = _owner_linux(port)
+        owner = _owner_linux(port, to)
     elif sys.platform == "darwin":
-        owner = _owner_macos(port) or _owner_lsof(port)
+        owner = _owner_macos(port, to) or _owner_lsof(port, to)
     else:
         owner = None
     if owner is None:
@@ -400,5 +410,5 @@ def behind(port: int, known: Collection[str] = ()) -> Found:
     return locate(one_process, owner, known)
 
 
-def window_behind(port: int, known: Collection[str] = ()) -> Process | None:
-    return behind(port, known).window
+def window_behind(port: int, to: int, known: Collection[str] = ()) -> Process | None:
+    return behind(port, to, known).window
