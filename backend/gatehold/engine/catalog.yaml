@@ -8,7 +8,8 @@
 internal_domains: [localhost, "*.localhost", "*.local", "*.internal", "*.lan", "*.test"]
 
 # Git remotes that belong to you, such as "github.com/your-org/". With none listed, pushing to a
-# remote that is given as a URL counts as external.
+# remote that is given as a URL counts as external. Host and owner have to be exactly the same, and
+# the name of the repository if it is given: "acme" alone matches nothing.
 internal_remotes: []
 
 sources:

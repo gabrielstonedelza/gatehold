@@ -37,7 +37,7 @@ from gatehold.control import (
     ToolApprovalState,
 )
 from gatehold.engine.analyze import Analysis, strings
-from gatehold.engine.flow import Sending
+from gatehold.engine.flow import Place, Sending
 from gatehold.events import (
     ApprovalNeed,
     Decision,
@@ -152,6 +152,26 @@ class Snapshot(BaseModel):
     """Caps for agents or everyone that the server counted as exceeded."""
     reach: Reach | None = None
     """Where this server passes on what it is given, if an administrator said so."""
+    code_host: str | None = None
+    """Where its tools look for repositories, such as ``github.com``."""
+    private_repositories: dict[str, datetime] = {}
+    """Which ones belong to the person and are private, and until when that counts."""
+
+    @property
+    def place(self) -> Place:
+        approved = self.server_status is ServerStatus.APPROVED
+        moment = datetime.now(UTC)
+        return Place(
+            approved=approved,
+            reach=self.reach if approved else None,
+            code_host=self.code_host if approved else None,
+            private={name for name, until in self.private_repositories.items() if until > moment},
+        )
+
+    @property
+    def strange(self) -> bool:
+        """Whether what this server answers can come from anybody."""
+        return self.place.reach not in (Reach.OWN, Reach.NOWHERE)
 
     @property
     def enforcing(self) -> bool:
@@ -321,6 +341,10 @@ def _granted(snapshot: Snapshot, agent_id: str, call: Call) -> GrantRule | None:
     return next((grant for grant in grants if grant.applies(call, snapshot.scopes, moment)), None)
 
 
+STRANGE = "outside:server"
+"""On answers from a server that nobody approved, or that gets what it says from others."""
+
+
 class Guard:
     def __init__(self, source: Source, on_failure: OnFailure) -> None:
         self._source = source
@@ -448,7 +472,7 @@ class Guard:
                 return ALLOWED
             # Only policies that are made for this: ``tools: "*"`` never meant these before.
             call = _call(conversation, snapshot, *other, ToolState.APPROVED)
-            return replace(_decide(snapshot.chained, call), ref=new_id())
+            return replace(decide(snapshot.chained, call), ref=new_id())
         if method == "tools/list" and "id" in item and snapshot.hides_tools:
             conversation.asked_for_tools.add(json.dumps(item["id"]))
         if method != "tools/call":
@@ -531,7 +555,7 @@ class Guard:
         ):
             message = "Gatehold blocked this call: it names the folder where Gatehold keeps notes."
             return replace(found, decision=Decision.BLOCK, message=message)
-        ruling = _decide(snapshot.policies, call)
+        ruling = decide(snapshot.policies, call)
         decision, message = ruling.decision, ruling.message
         if decision is Decision.ALLOW and alert:
             decision = Decision.ALERT
@@ -629,6 +653,8 @@ class Guard:
             if conversation.open:
                 notes = list(_all_open(conversation))
             log.debug("answer_not_understood", error=type(error).__name__)
+        if notes and self._strange(conversation):
+            notes = [replace(note, tags=(*note.tags, STRANGE)) for note in notes]
         window = conversation.window
         waits = isinstance(window, Later) and not window.ready
         if waits and not self.remembers(conversation):
@@ -654,6 +680,12 @@ class Guard:
             return b""
         end = raw[len(raw.rstrip()) :]
         return json.dumps(errors if len(errors) > 1 else errors[0]).encode() + end
+
+    def _strange(self, conversation: Conversation) -> bool:
+        try:
+            return self._source(conversation.server_id).strange
+        except Exception:
+            return True
 
     def remembers(self, conversation: Conversation) -> bool:
         """Whether a policy looks at what the agent read before."""
@@ -863,20 +895,6 @@ def _as_note(
     )
 
 
-def _decide(policies: list[Policy], call: Call) -> Ruling:
-    """An agent whose window is not known is not held for what another window may have read. It is
-    only reported."""
-    ruling = decide(policies, call)
-    held = ruling.decision is Decision.BLOCK or ruling.approval is not None
-    if held or "seen" not in vars(call) or not call.seen.maybe:
-        return ruling
-    seen = replace(call.seen, notes=(*call.seen.notes, *call.seen.maybe), maybe=())
-    other = decide(policies, replace(call, look_back=lambda: seen))
-    if other.decision is Decision.BLOCK or other.approval is not None:
-        return Ruling(Decision.ALERT, other.policy)
-    return ruling
-
-
 def _touches_notes(arguments: Any, conversation: Conversation) -> bool:
     folder = conversation.notes.folder
     if folder is None:
@@ -901,7 +919,7 @@ def _call(
 
     def send() -> Sending:
         found, _ = call.analysis
-        return conversation.analyzer.flow.sending(tool, arguments, snapshot.reach, found)
+        return conversation.analyzer.flow.sending(tool, arguments, snapshot.place, found)
 
     call = Call(
         agent=agent_names(name, client_type(name).value, conversation.agent_id),

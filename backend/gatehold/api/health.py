@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 
 from gatehold import __version__
+from gatehold.store.coverage import policies_everywhere
 from gatehold.store.store import Store
 
 router = APIRouter()
@@ -22,6 +23,8 @@ class Health(BaseModel):
     version: str
     components: dict[str, State | Literal["low"]]
     """Only the storage can be ``low``: it still works, but not for long."""
+    policies_everywhere: bool | None = None
+    """As in the overview."""
 
 
 def _probe(name: str, check: Callable[[], object]) -> State:
@@ -33,7 +36,7 @@ def _probe(name: str, check: Callable[[], object]) -> State:
     return "ok"
 
 
-@router.get("/health", responses={503: {"model": Health}})
+@router.get("/health", responses={503: {"model": Health}}, response_model_exclude_none=True)
 def health(request: Request, response: Response) -> Health:
     store: Store = request.app.state.store
 
@@ -54,4 +57,12 @@ def health(request: Request, response: Response) -> Health:
     if "error" in (components["database"], components["events"]):
         # Not for policies or profiles: restarting would lose the previous ones, which protect.
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-    return Health(status="ok" if healthy else "error", version=__version__, components=components)
+    everywhere: bool | None = None
+    if components["database"] == "ok":
+        everywhere = policies_everywhere(store)
+    return Health(
+        status="ok" if healthy else "error",
+        version=__version__,
+        components=components,
+        policies_everywhere=everywhere,
+    )

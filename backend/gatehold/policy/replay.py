@@ -12,7 +12,7 @@ from sqlmodel import select
 
 from gatehold.control import Effect
 from gatehold.engine.analyze import Analysis, Analyzer
-from gatehold.engine.flow import Flow, Sends
+from gatehold.engine.flow import Flow, Place, Sends
 from gatehold.events import (
     Decision,
     Direction,
@@ -77,8 +77,8 @@ class TestResult(BaseModel):
     held_per_day: float = 0
     """How often somebody would have been asked, on days with calls."""
     unclear: list[UnclearTool] = []
-    """Tools that were used after a sensitive read, on servers of which nobody has said where they
-    reach. Only for policies that look back."""
+    """Tools that were used after a sensitive read, and that only count as sending because nobody
+    said that their server keeps what it is given. Only for policies that look back."""
 
 
 def _arguments(event: Event) -> object:
@@ -94,6 +94,7 @@ class _Inventory:
             self.agents = {agent.id: agent for agent in db.exec(select(Agent))}
             self.servers = {server.id: server for server in db.exec(select(McpServer))}
             self.tools = {(tool.server_id, tool.name): tool for tool in db.exec(select(Tool))}
+        self.private = frozenset(store.options.private_repositories)
 
     def tool_state(self, event: Event) -> ToolState:
         tool = self.tools.get((event.server_id, event.tool_name or ""))
@@ -235,16 +236,28 @@ def _calls(
             examine=examine,
         )
         if reads:
-            _look_back(call, event, reads, analyzer.flow, server)
+            _look_back(call, event, reads, analyzer.flow, server, inventory.private)
         yield event, call
         if reads:
             reads.ask(event, arguments)
 
 
 def _look_back(
-    call: Call, event: Event, reads: _Reads, flow: Flow, server: McpServer | None
+    call: Call,
+    event: Event,
+    reads: _Reads,
+    flow: Flow,
+    server: McpServer | None,
+    private: frozenset[str],
 ) -> None:
     window = reads.window(event)
+    approved = server is not None and server.status is ServerStatus.APPROVED
+    place = Place(
+        approved=approved,
+        reach=server.reach if server and approved else None,
+        code_host=server.code_host if server and approved else None,
+        private=private,
+    )
     moment = event.ts.timestamp()
 
     def itself() -> Note | None:
@@ -257,9 +270,7 @@ def _look_back(
     call.moment = moment
     call.look_back = window.read
     call.itself = itself
-    call.send = lambda: flow.sending(
-        call.tool, call.arguments, server.reach if server else None, call.analysis[0]
-    )
+    call.send = lambda: flow.sending(call.tool, call.arguments, place, call.analysis[0])
 
 
 def test_policies(
@@ -301,7 +312,7 @@ def test_policies(
             continue
         server = inventory.servers.get(event.server_id)
         server_name = server.name if server else event.server_id
-        if reads and server and server.reach is None and _unclear(call):
+        if reads and _unclear(call):
             unclear[server_name, call.tool] += 1
         ruling = decide(active, call)
         if ruling.policy is None:
@@ -337,7 +348,8 @@ def test_policies(
 def _unclear(call: Call) -> bool:
     """Whether a call came after a sensitive read, and nobody has said if it sends anything."""
     read = any(tag.startswith("source:") for note in call.seen.notes for tag in note.tags)
-    return read and call.sending.level is Sends.POSSIBLE
+    sending = call.sending
+    return read and sending.itself is not Sends.LIKELY and sending.level is not Sends.NO
 
 
 class ProfileSample(BaseModel):

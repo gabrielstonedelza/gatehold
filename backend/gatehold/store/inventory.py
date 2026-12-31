@@ -230,12 +230,14 @@ class Inventory:
         db.flush()
         return change
 
-    def set_server_reach(self, server_id: str, reach: Reach | None, *, actor: str) -> None:
+    def set_server_reach(
+        self, server_id: str, reach: Reach | None, code_host: str | None = None, *, actor: str
+    ) -> None:
         with self._write() as db:
             server = db.get(McpServer, server_id)
             if server is None:
                 raise NotFoundError
-            server.reach = reach
+            server.reach, server.code_host = reach, code_host
             db.add(server)
             audit.record(
                 db,
@@ -244,6 +246,7 @@ class Inventory:
                 f"server:{server_id}",
                 name=server.name,
                 reach=reach.value if reach else None,
+                code_host=code_host,
             )
         self._changed()
 

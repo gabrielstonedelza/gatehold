@@ -8,7 +8,7 @@ import hashlib
 import os
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path, PurePath
 from typing import NamedTuple
 
@@ -30,21 +30,12 @@ def host() -> str:
     return hashlib.sha256(os.uname().nodename.encode()).hexdigest()[:8]
 
 
-def append(path: Path | str, line: bytes) -> None:
-    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
-    descriptor = os.open(path, flags, 0o600)
-    try:
-        # One write, so that lines of several processes cannot mix.
-        if os.write(descriptor, line) != len(line):
-            raise OSError("the note was cut off")
-    finally:
-        os.close(descriptor)
-
-
 class Running(NamedTuple):
     parent: int
     started: str
     command: str
+    words: tuple[str, ...] = ()
+    """The same with the borders between its words, if they are known: folders can have spaces."""
 
 
 _SHELLS = {"sh", "bash", "zsh", "dash", "fish", "ksh", "tcsh", "csh", "login"}
@@ -57,20 +48,35 @@ _INTERPRETERS = re.compile(r"^(?:node|bun|deno|python[\d.]*|ruby)$", re.IGNORECA
 _SCRIPT = re.compile(r"(?:\.(?:c|m)?js|\.py)$|-cli$")
 
 
-def is_helper(command: str) -> bool:
+def _parts(running: Running | str) -> tuple[str, str, str]:
+    """The program, how a command line without borders begins, and what an interpreter runs."""
+    text = running if isinstance(running, str) else running.command
+    words = [] if isinstance(running, str) else [word for word in running.words if word]
+    # A program can replace what is shown of it by a text of its own, such as "npm exec x".
+    exact = bool(words) and (
+        " -" not in words[0] if words[0].startswith("/") else " " not in words[0]
+    )
+    if not exact:
+        words = text.split() or [""]
+    # Programs in folders with spaces, such as ``/Applications/My App.app/...``.
+    program = text.split(" -")[0].strip() if not exact and text.startswith("/") else words[0]
+    script = ""
+    if _INTERPRETERS.match(PurePath(words[0]).name):
+        script = next((word for word in words[1:] if not word.startswith("-")), "")
+    return program, words[0], script
+
+
+def is_helper(running: Running | str) -> bool:
     """Whether a process only starts others. An agent installed with npm runs as ``node`` too, so
     what decides is the script."""
-    words = command.split()
-    if not words:
+    program, first, script = _parts(running)
+    if not first:
         return True
-    # Programs in folders with spaces, such as ``/Applications/My App.app/...``.
-    program = PurePath(command.split(" -")[0]).name if command.startswith("/") else words[0]
-    names = {PurePath(words[0].lstrip("-")).name, program.lstrip("-")}
+    names = {PurePath(first.lstrip("-")).name, PurePath(program).name.lstrip("-")}
     if names & (_SHELLS | _HELPERS):
         return True
     if not any(_INTERPRETERS.match(name) for name in names):
         return False
-    script = next((word for word in words[1:] if not word.startswith("-")), "")
     if script in ("run", "x", "exec"):  # bun and deno
         return False
     stem = PurePath(script).name
@@ -87,36 +93,137 @@ _FORWARDERS = {
 """They pass on what others send. Whose window it is, nobody can tell."""
 
 
-def forwards(command: str) -> bool:
-    program = PurePath(command.split(" -")[0]).name if command.startswith("/") else command
-    return bool(
-        {program, *(PurePath(word).name.rstrip(":") for word in command.split()[:1])} & _FORWARDERS
-    )
+def forwards(running: Running | str) -> bool:
+    program, first, _ = _parts(running)
+    return bool({PurePath(program).name, PurePath(first).name.rstrip(":")} & _FORWARDERS)
 
 
-def find_window(look: Callable[[int], Running | None], start: int) -> Process | None:
-    """The nearest process above ``start`` that is not only a helper."""
+# --- Agents
+
+CLAUDE_CODE, CLAUDE, CODEX, VS_CODE, CURSOR = "Claude Code", "Claude", "Codex", "VS Code", "Cursor"
+EDITORS = (VS_CODE, CURSOR)
+"""Their window is the process that runs extensions, which can start anew behind the same window."""
+_NAMED = {"claude": CLAUDE_CODE, "Claude": CLAUDE, "codex": CODEX}
+_AGENTS = [
+    (CLAUDE_CODE, re.compile(r"/claude/versions/[\w.-]+$|@anthropic-ai/claude-code/")),
+    (CODEX, re.compile(r"(?:^|/)codex-(?:aarch64|x86_64)[\w-]*$|@openai/codex/")),
+    (VS_CODE, re.compile(r"(?:^|/)Code(?: - \w+)? Helper \(Plugin\)$")),
+    (CURSOR, re.compile(r"(?:^|/)Cursor Helper \(Plugin\)$")),
+]
+_EXTENSIONS = re.compile(r"--type=(?:extensionHost|utility\b.*\bnode\.mojom\.NodeService)")
+"""On Linux, and where an editor works on another computer."""
+
+
+def program_name(running: Running | str) -> str:
+    """For people, without its arguments, which can be secret."""
+    program, _, script = _parts(running)
+    return PurePath(script or program).name[:100]
+
+
+def agent_kind(running: Running | str, known: Collection[str] = ()) -> str | None:
+    """Which agent this program is. ``known`` are names of programs that a person added."""
+    program, first, script = _parts(running)
+    command = running if isinstance(running, str) else running.command
+    if (name := _NAMED.get(PurePath(program).name)) and not script:
+        return name
+    if script and (name := _NAMED.get(PurePath(script).name)):
+        return name
+    for name, pattern in _AGENTS:
+        if pattern.search(program) or (script and pattern.search(script)):
+            return name
+    if _EXTENSIONS.search(command):
+        return CURSOR if "cursor" in command.lower() else VS_CODE
+    names = {PurePath(program).name, PurePath(first).name, PurePath(script).name}
+    return next((name for name in known if name in names), None)
+
+
+class Found(NamedTuple):
+    """What is above a program that belongs to an agent."""
+
+    window: Process | None = None
+    kind: str | None = None
+    """Of the window. Without one, of the nearest agent above."""
+    launcher: str | None = None
+    """The program because of which nobody can tell whose window it is."""
+    above: Process | None = None
+    """The nearest agent, if ``launcher`` is in between."""
+    parent: Process | None = None
+    """Of the window."""
+    ancestors: tuple[Process, ...] = ()
+
+
+def locate(look: Callable[[int], Running | None], start: int, known: Collection[str] = ()) -> Found:
+    """The nearest process above ``start`` that is not only a helper, if it is an agent. Anything
+    else, such as a tunnel, would be a window of its own without any notes."""
     pid = start
+    ancestors: list[Process] = []
+    window = above = parent = None
+    kind = launcher = None
     for _ in range(50):
         found = look(pid)
         if found is None or pid <= 1:
-            return None
-        if not is_helper(found.command):
-            return Process(pid, found.started)
+            break
+        here = Process(pid, found.started)
+        ancestors.append(here)
+        agent = agent_kind(found, known)
+        if window is None and above is None:
+            if agent and launcher is None:
+                window, kind = here, agent
+            elif agent:
+                above, kind = here, agent
+            elif launcher is None and not is_helper(found):
+                launcher = program_name(found)
+        elif window is not None and parent is None:
+            parent = here
         pid = found.parent
-    return None
+    return Found(window, kind, launcher, above, parent, tuple(ancestors))
+
+
+def find_window(
+    look: Callable[[int], Running | None], start: int, known: Collection[str] = ()
+) -> Process | None:
+    return locate(look, start, known).window
+
+
+def older_wrappers(
+    processes: dict[int, Running], window: Process, here: Collection[int]
+) -> set[int]:
+    """Running ``gatehold wrap`` processes of a window that do not say that they are there: from
+    before they did. ``here`` are the numbers of those that do."""
+    wrappers = {
+        pid
+        for pid, found in processes.items()
+        if re.search(r"(?:^|/|\s)gatehold wrap\s", f"{found.command} ")
+    }
+    fine = {window.pid}
+    for pid in here:
+        while pid in processes and pid not in fine:  # and what started it, such as ``uv run``
+            fine.add(pid)
+            pid = processes[pid].parent
+    old = set()
+    for pid in wrappers - fine:
+        above = processes[pid].parent
+        for _ in range(50):
+            if above == window.pid:
+                old.add(pid)
+                break
+            if above not in processes:
+                break
+            above = processes[above].parent
+    return old
 
 
 def _from_proc(pid: int, boot: str) -> Running | None:
     entry = f"/proc/{pid}"
     try:
         stat = Path(entry, "stat").read_text()
-        command = Path(entry, "cmdline").read_bytes().replace(b"\0", b" ")
+        words = Path(entry, "cmdline").read_bytes().decode(errors="replace").split("\0")
     except OSError:
         return None  # it ended meanwhile
     # The name, in brackets, can contain anything.
     fields = stat[stat.rfind(")") + 2 :].split()
-    return Running(int(fields[1]), f"{boot} {fields[19]}", command.decode(errors="replace").strip())
+    command = " ".join(words).strip()
+    return Running(int(fields[1]), f"{boot} {fields[19]}", command, tuple(words))
 
 
 def _boot() -> str:
@@ -153,6 +260,22 @@ def running_processes() -> dict[int, Running]:
     return found
 
 
+def among(processes: dict[int, Running]) -> Callable[[int], Running | None]:
+    """To look one up. ``ps`` does not tell where a word ends, so that is asked separately."""
+
+    def look(pid: int) -> Running | None:
+        found = processes.get(pid)
+        if found is None or found.words:
+            return found
+        try:
+            exact = _from_macos(pid)
+        except (OSError, ValueError):
+            return found
+        return exact if exact and exact.started == found.started else found
+
+    return look
+
+
 def one_process(pid: int) -> Running | None:
     """Much quicker than all of them."""
     if sys.platform == "linux":
@@ -183,10 +306,11 @@ def _from_macos(pid: int) -> Running | None:
         return None
     raw = text.raw[: size.value]
     (count,) = struct.unpack_from("i", raw)
-    words = raw[4 + raw[4:].index(b"\0") :].lstrip(b"\0").split(b"\0", count)[:count]
+    after = raw[4 + raw[4:].index(b"\0") :].lstrip(b"\0")
+    words = after.decode(errors="replace").split("\0", count)[:count]
     # Names of days and months in English, whatever the language is.
     when = time.asctime(time.gmtime(started)).split()
-    return Running(parent, " ".join(when), b" ".join(words).decode(errors="replace"))
+    return Running(parent, " ".join(when), " ".join(words), tuple(words))
 
 
 # --- Who is at the other end of a connection
@@ -259,9 +383,9 @@ def _owner_lsof(port: int) -> int | None:
     return None
 
 
-def window_behind(port: int) -> Process | None:
-    """The window that opened a connection on this computer, by the port at its end. None if that
-    cannot be found out, such as for a connection that somebody passes on."""
+def behind(port: int, known: Collection[str] = ()) -> Found:
+    """The window that opened a connection on this computer, by the port at its end. Without one
+    if that cannot be found out, such as for a connection that somebody passes on."""
     if sys.platform == "linux":
         owner = _owner_linux(port)
     elif sys.platform == "darwin":
@@ -269,8 +393,12 @@ def window_behind(port: int) -> Process | None:
     else:
         owner = None
     if owner is None:
-        return None
+        return Found()
     process = one_process(owner)
-    if process is None or forwards(process.command):
-        return None
-    return find_window(one_process, owner)
+    if process is None or forwards(process):
+        return Found(launcher=program_name(process) if process else None)
+    return locate(one_process, owner, known)
+
+
+def window_behind(port: int, known: Collection[str] = ()) -> Process | None:
+    return behind(port, known).window

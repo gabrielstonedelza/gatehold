@@ -86,8 +86,8 @@ class ApprovalNeed:
     rule_id: str | None = None
     policy: str | None = None
     bound: str | None = None
-    """If set, an approval only covers calls with the same value: to the same recipients, after the
-    same reads."""
+    """If set, an approval only covers calls with the same value: the same call, after the same
+    reads. It can only be approved once."""
     sends_to: tuple[str, ...] = ()
     """The recipients, for the person who decides."""
     earlier: tuple[Earlier, ...] = ()

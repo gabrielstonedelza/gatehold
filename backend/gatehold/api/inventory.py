@@ -5,12 +5,13 @@ from datetime import datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
 from gatehold.api.auth import Admin, Principal, Viewer, check_step_up
 from gatehold.control import ProfileMode, Reach, RiskLevel, SwitchScope, ToolApprovalState
+from gatehold.engine.repositories import listed
 from gatehold.events import Transport
 from gatehold.policy.model import ToolState
 from gatehold.store.inventory import ChangedError, Inventory, NotFoundError, revision
@@ -91,6 +92,7 @@ class ServerView(_View):
     status: ServerStatus
     reach: Reach | None = None
     """Where it passes on what it is given. Nothing if no administrator said so."""
+    code_host: str | None = None
     first_seen: datetime
     last_seen: datetime
 
@@ -137,10 +139,15 @@ class StatusChange(BaseModel):
     status: ServerStatus
     revision: str | None = None
     """Required to approve: the server's ``revision`` as reviewed."""
+    reach: Reach | None = None
+    """Where it passes on what it is given, which is asked together with the approval. If this is
+    left out, what was said before stays."""
 
 
 class ReachChange(BaseModel):
     reach: Reach | None
+    code_host: Annotated[str, StringConstraints(max_length=253)] | None = None
+    """Where its tools look for repositories, such as ``github.com``."""
 
 
 class ToolDecision(BaseModel):
@@ -252,17 +259,33 @@ def get_server(server_id: str, _: Viewer, db: Db) -> ServerDetail:
 
 @router.patch("/servers/{server_id}")
 def set_server_status(
-    server_id: str, change: StatusChange, principal: Admin, inventory: Changes, db: Db
+    server_id: str,
+    change: StatusChange,
+    principal: Admin,
+    inventory: Changes,
+    db: Db,
+    request: Request,
 ) -> ServerDetail:
     """Approve or block a server, or undo either.
+
+    With ``reach``, an approval also says where the server passes on what it is given. That it
+    keeps everything needs step-up, as for ``PUT /api/servers/{id}/reach``.
 
     Nothing reaches a blocked server any more. Running ``gatehold wrap`` processes follow within
     seconds.
     """
+    server = db.get(McpServer, server_id)
+    said = change.reach is not None and server is not None and change.reach is not server.reach
+    if said and change.reach in (Reach.NOWHERE, Reach.OWN):
+        check_step_up(request, principal)
     try:
         inventory.set_server_status(
             server_id, change.status, change.revision, actor=principal.actor
         )
+        if said and server is not None:
+            inventory.set_server_reach(
+                server_id, change.reach, server.code_host, actor=principal.actor
+            )
     except NotFoundError:
         raise HTTPException(status.HTTP_404_NOT_FOUND) from None
     except ChangedError:
@@ -270,6 +293,7 @@ def set_server_status(
             status.HTTP_409_CONFLICT,
             "The revision is missing or out of date. Review the server's tools again.",
         ) from None
+    db.expire_all()
     return get_server(server_id, principal, db)
 
 
@@ -288,9 +312,16 @@ def set_server_reach(
     server = db.get(McpServer, server_id)
     if server is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND)
-    if change.reach in (Reach.NOWHERE, Reach.OWN) and change.reach is not server.reach:
+    host = (change.code_host or "").strip().lower() or None
+    if host and ((known := listed(host)) is None or known.path):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Give only a host, such as github.com."
+        )
+    if (change.reach in (Reach.NOWHERE, Reach.OWN) and change.reach is not server.reach) or (
+        host and host != server.code_host
+    ):
         check_step_up(request, principal)
-    inventory.set_server_reach(server_id, change.reach, actor=principal.actor)
+    inventory.set_server_reach(server_id, change.reach, host, actor=principal.actor)
     db.expire_all()
     return get_server(server_id, principal, db)
 

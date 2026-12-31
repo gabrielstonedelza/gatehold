@@ -2,7 +2,7 @@
 
 A proxy asks; a person approves or denies; the proxy, which waits meanwhile, learns the state.
 Nobody deciding in time counts as a denial. An agent that stopped waiting can try the same call
-again within ten minutes of the approval, and it then goes through once.
+again within ten minutes of the approval. An approval lets one call out, whichever of the two it is.
 """
 
 import threading
@@ -41,7 +41,8 @@ class NoServerError(ValueError):
 
 
 class BoundError(ValueError):
-    """A grant for an hour would not get past the policy that holds this call."""
+    """What waits because of what the agent read before can only be approved once. Later calls
+    could carry it."""
 
 
 class Approvals:
@@ -160,6 +161,21 @@ class Approvals:
             self._changed()
         return created
 
+    def take(self, request_id: str) -> bool:
+        """Before a call that waited goes on: an approval lets one call out, and not also the next
+        one that is the same. False if another call was quicker, or nobody approved it."""
+        with self._write() as db:
+            request = db.get(ApprovalRequest, request_id)
+            if request is None or request.state is not RequestState.APPROVED:
+                return False
+            if request.for_session:
+                return True
+            if request.used_at is not None:
+                return False
+            request.used_at = now()
+            db.add(request)
+            return True
+
     # --- For Code Guard
 
     def ask_about_code(
@@ -267,7 +283,8 @@ class Approvals:
                 raise NotFoundError("grants")
             if decision is ApprovalDecision.APPROVE_HOUR and request.server_id is None:
                 raise NoServerError
-            if decision is ApprovalDecision.APPROVE_HOUR and request.bound is not None:
+            lasts = decision in (ApprovalDecision.APPROVE_HOUR, ApprovalDecision.APPROVE_SESSION)
+            if lasts and request.bound is not None:
                 raise BoundError
             server = db.get(McpServer, request.server_id) if request.server_id else None
             server_name = server.name if server else None

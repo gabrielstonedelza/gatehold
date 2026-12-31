@@ -4,7 +4,7 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from datetime import time as time_of_day
 from zoneinfo import ZoneInfo
 
@@ -12,6 +12,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session as DbSession
 
 from gatehold.control import QuarantineAction, QuarantineSetting, ToolApprovalMode
+from gatehold.engine.repositories import listed
 from gatehold.look import Look
 from gatehold.store import audit
 from gatehold.store.models import Option, now
@@ -32,6 +33,12 @@ DAILY_REPORT = "daily_report"
 """JSON: whether, when and in which time zone the daily report is made."""
 DAILY_REPORT_UNTIL = "daily_report_until"
 """Until when the last one went."""
+PRIVATE_REPOSITORIES = "private_repositories"
+"""JSON: since when each counts, by its address."""
+PRIVATE_FOR = timedelta(days=90)
+"""Nobody checks whether a repository is still private, so a person is asked again."""
+POLICY_TRIALS = "policy_trials"
+"""Since when each policy that looks back has watched as it is now, as JSON."""
 LOOK = "look"
 """JSON: how the console looks for everyone who chose nothing else."""
 
@@ -122,6 +129,59 @@ class Options:
             self._set(PACKAGE_CHECKS, "on" if checks else "off", actor)
         if private != self.private_packages:
             self._set(PRIVATE_PACKAGES, json.dumps(private), actor)
+
+    @property
+    def policy_trials(self) -> dict[str, tuple[str, datetime]]:
+        """By the name of the policy: what it did then, and since when."""
+        try:
+            stored = json.loads(self._get(POLICY_TRIALS, "{}"))
+            return {
+                str(name): (str(digest), datetime.fromisoformat(since))
+                for name, (digest, since) in stored.items()
+            }
+        except (ValueError, TypeError, AttributeError):
+            return {}
+
+    def note_trial(self, db: DbSession, name: str, digest: str | None) -> None:
+        """``digest`` is missing if the policy does not watch."""
+        trials = self.policy_trials
+        if digest is None:
+            trials.pop(name, None)
+        elif name not in trials or trials[name][0] != digest:
+            trials[name] = (digest, now())
+        stored = {name: (digest, since.isoformat()) for name, (digest, since) in trials.items()}
+        self.put(db, POLICY_TRIALS, json.dumps(stored))
+
+    @property
+    def listed_repositories(self) -> dict[str, datetime]:
+        """What an administrator said is private, with when that ends. Also what ended."""
+        try:
+            stored = json.loads(self._get(PRIVATE_REPOSITORIES, "{}"))
+            return {
+                str(name): datetime.fromisoformat(since) + PRIVATE_FOR
+                for name, since in sorted(stored.items())
+            }
+        except (ValueError, TypeError, AttributeError):
+            return {}
+
+    @property
+    def private_repositories(self) -> dict[str, datetime]:
+        moment = now()
+        return {name: until for name, until in self.listed_repositories.items() if until > moment}
+
+    def set_private_repository(self, address: str, private: bool, *, actor: str) -> None:
+        """Raises ``ValueError`` if the address does not name one repository."""
+        found = listed(address)
+        if found is None or len(found.path) < 2:
+            raise ValueError("Give host, owner and name, such as github.com/acme/api.")
+        kept = {
+            name: (until - PRIVATE_FOR).isoformat()
+            for name, until in self.listed_repositories.items()
+            if name != str(found)
+        }
+        if private:
+            kept[str(found)] = now().isoformat()
+        self._set(PRIVATE_REPOSITORIES, json.dumps(dict(sorted(kept.items()))), actor)
 
     @property
     def reviews_since(self) -> datetime | None:

@@ -8,6 +8,8 @@ passes the call on or answers the agent itself:
 - the agent stopped waiting, or the proxy may not hold it longer: the agent is told to try again
   once the call was approved. The same call then goes through once, within ten minutes.
 
+An approval lets one call out: whoever passes a call on uses it up first.
+
 ``gatehold wrap`` asks the server over HTTP; the HTTP proxy, which runs in the server, asks the
 store directly.
 """
@@ -17,9 +19,11 @@ import hmac
 import json
 import threading
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from itertools import islice
+from pathlib import PurePath
 from typing import Any, Protocol
 
 import anyio
@@ -29,6 +33,7 @@ from anyio import to_thread
 from gatehold.config import Settings
 from gatehold.control import RequestState
 from gatehold.events import Asked, Ruling
+from gatehold.policy.files import unseen_files
 from gatehold.policy.guard import Check, refuse
 from gatehold.proxy.conversation import Conversation
 from gatehold.proxy.redact import Redactor
@@ -50,6 +55,10 @@ class Waiter(Protocol):
 
     def wait(self, request_id: str, seconds: float) -> RequestState | None:
         """Its state once it is decided, or after this many seconds."""
+        ...
+
+    def take(self, request_id: str) -> bool:
+        """Use up the approval. False if another call did."""
         ...
 
 
@@ -88,23 +97,33 @@ def shown(arguments: Any) -> tuple[str, int]:
 
 
 def asked_for(
-    conversation: Conversation, ruling: Ruling, tool: str, arguments: Any, key: bytes
+    conversation: Conversation,
+    ruling: Ruling,
+    tool: str,
+    arguments: Any,
+    key: bytes,
+    files: dict[str, str] | None = None,
 ) -> Asked:
-    """What a person needs to know about a call that waits. Secrets are redacted."""
+    """What a person needs to know about a call that waits. Secrets are redacted. ``files`` are
+    those that the call names: with another content it is another call."""
     assert ruling.approval is not None  # noqa: S101 (the guard set it)
     redactor = Redactor()
     safe = redactor.value(arguments)
     analysis = conversation.analyzer.request("", tool, safe, redactor)
     tags = sorted({*redactor.tags, *analysis.tags})
     text, left_out = shown(safe)
-    canonical = json.dumps(arguments, sort_keys=True, ensure_ascii=False).encode()
+    what = [arguments, files] if files else arguments
+    canonical = json.dumps(what, sort_keys=True, ensure_ascii=False).encode("utf-8", "replace")
+    reason = ruling.approval.reason
+    if ruling.approval.bound:
+        reason += not_shown(arguments, files or {})
     return Asked(
         session=conversation.info,
         tool=tool,
         args_redacted=text,
         # Keyed, so that a short secret in the arguments cannot be found by trying.
         args_digest=hmac.new(key, canonical, hashlib.sha256).hexdigest(),
-        reason=ruling.approval.reason,
+        reason=reason[:1000],
         risk_summary=", ".join(tags),
         rule_id=ruling.approval.rule_id,
         policy=ruling.approval.policy,
@@ -114,6 +133,23 @@ def asked_for(
         sends_to=ruling.approval.sends_to,
         earlier=ruling.approval.earlier,
     )
+
+
+def not_shown(arguments: Any, files: dict[str, str]) -> str:
+    """What the person cannot see here."""
+
+    def names(paths: Iterable[str]) -> str:
+        every = dict.fromkeys(PurePath(path).name for path in paths)
+        return Redactor().text(", ".join(every))[:200]
+
+    text = ""
+    if files:
+        text = (
+            f" The content of {names(files)} is not shown here. If it changes, you are asked again."
+        )
+    if unseen := names(islice(unseen_files(arguments, files), 20)):
+        text += f" The content of {unseen} is not shown here, and can change."
+    return text
 
 
 @dataclass(frozen=True)
@@ -153,28 +189,42 @@ def hold(
     waiter: Waiter, asked: Asked, *, longest: float | None, cancelled: threading.Event
 ) -> Outcome:
     """Wait for a decision, in a thread of its own. ``cancelled`` ends the wait early."""
-    request_id, state, left = waiter.ask(asked)
-    deadline = time.monotonic() + (left if longest is None else min(left, longest))
-    while state is RequestState.PENDING and not cancelled.is_set():
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            break
-        state = waiter.wait(request_id, min(remaining, WAIT)) or state
-    return Outcome(request_id, state, left)
+    until = None if longest is None else time.monotonic() + longest
+    while True:
+        request_id, state, left = waiter.ask(asked)
+        waited = state is RequestState.PENDING
+        deadline = time.monotonic() + left
+        deadline = deadline if until is None else min(deadline, until)
+        while state is RequestState.PENDING and not cancelled.is_set():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            state = waiter.wait(request_id, min(remaining, WAIT)) or state
+        # What is approved when it is asked for is used up by that.
+        if not (waited and state is RequestState.APPROVED) or waiter.take(request_id):
+            return Outcome(request_id, state, left)
+        # The same call waited twice, and the other one went out. This one is asked about again.
 
 
 async def hold_here(
     waiter: Waiter, asked: Asked, *, longest: float | None, gone: Callable[[], Awaitable[bool]]
 ) -> Outcome:
     """The same, in the server's event loop, without holding a thread."""
-    request_id, state, left = await to_thread.run_sync(waiter.ask, asked)
-    deadline = time.monotonic() + (left if longest is None else min(left, longest))
-    while state is RequestState.PENDING and time.monotonic() < deadline:
-        if await gone():
-            break
-        await anyio.sleep(STEP)
-        state = waiter.wait(request_id, 0) or state
-    return Outcome(request_id, state, left)
+    until = None if longest is None else time.monotonic() + longest
+    while True:
+        request_id, state, left = await to_thread.run_sync(waiter.ask, asked)
+        waited = state is RequestState.PENDING
+        deadline = time.monotonic() + left
+        deadline = deadline if until is None else min(deadline, until)
+        while state is RequestState.PENDING and time.monotonic() < deadline:
+            if await gone():
+                break
+            await anyio.sleep(STEP)
+            state = waiter.wait(request_id, 0) or state
+        if not (waited and state is RequestState.APPROVED) or await to_thread.run_sync(
+            waiter.take, request_id
+        ):
+            return Outcome(request_id, state, left)
 
 
 class Local:
@@ -194,6 +244,9 @@ class Local:
             if state is not RequestState.PENDING or time.monotonic() >= deadline:
                 return state
             time.sleep(STEP)
+
+    def take(self, request_id: str) -> bool:
+        return bool(self._approvals.take(request_id))
 
 
 def _left(request: Any) -> float:
@@ -239,3 +292,9 @@ class Remote:
         except (httpx2.HTTPError, ValueError, KeyError):
             time.sleep(min(seconds, 1.0))  # the server may come back; the deadline still counts
             return None
+
+    def take(self, request_id: str) -> bool:
+        answer = self._client.post(f"/approval-requests/{request_id}/take")
+        if answer.status_code == 404:
+            return True  # a server that is older than this wrapper
+        return bool(answer.raise_for_status().json()["taken"])

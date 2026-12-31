@@ -1,12 +1,15 @@
 """Policies that look back: on recorded calls, for old wrappers, and where servers reach."""
 
+from datetime import timedelta
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
 from gatehold.config import Settings
+from gatehold.store import models, options
 from gatehold.store.models import Role
+from gatehold.store.store import Store
 from tests.unit.people import person
 from tests.unit.test_chain import ENV, LIKELY, OUT, POSSIBLE
 from tests.unit.test_inventory import Agent, client
@@ -25,6 +28,60 @@ def window(client: TestClient, process: str, *servers: str) -> list[Agent]:
     for agent in agents:
         agent.conversation.client = process
     return agents
+
+
+def approve(client: TestClient, server: str, **more: Any) -> Any:
+    revision = client.get(f"/api/servers/{server}").json()["revision"]
+    body = {"status": "approved", "revision": revision, **more}
+    return client.patch(f"/api/servers/{server}", json=body).json()
+
+
+def test_approving_says_where_a_server_reaches(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    Agent(client, server="files").list_tools({"name": "read_file", "inputSchema": {}})
+    found = approve(client, "files", reach="nowhere")
+    assert (found["status"], found["reach"]) == ("approved", "nowhere")
+    assert approve(client, "files")["reach"] == "nowhere"  # without an answer, nothing changes
+    assert approve(client, "files", reach="outside")["reach"] == "outside"
+    admin = person(client, Role.ADMIN)
+    monkeypatch.setattr(client.app.state.settings, "step_up_minutes", 0)  # type: ignore[attr-defined]
+    body = {"status": "approved", "revision": client.get("/api/servers/files").json()["revision"]}
+    refused = admin.patch("/api/servers/files", json={**body, "reach": "own"})
+    assert refused.status_code == 403
+    assert client.get("/api/servers/files").json()["reach"] == "outside"
+
+
+def test_private_repositories(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    url = "/api/policies/repositories"
+    assert client.get(url).json() == []
+    for vague in ("acme", "github.com/acme", "github.com/acme/*", "https://github.com"):
+        assert client.put(url, json={"address": vague}).status_code == 422, vague
+    (one,) = client.put(url, json={"address": "git@github.com:Acme/API.git"}).json()
+    assert one["address"] == "github.com/acme/api"
+    store: Store = client.app.state.store  # type: ignore[attr-defined]
+    place = store.policies.snapshot("x").place
+    assert set(place.private) == {"github.com/acme/api"}
+    assert client.get("/api/audit").json()[0]["target"] == "option:private_repositories"
+    # After 90 days somebody has to say it again.
+    later = models.now() + timedelta(days=91)
+    monkeypatch.setattr(options, "now", lambda: later)
+    assert store.options.private_repositories == {}
+    assert [one["address"] for one in client.get(url).json()] == ["github.com/acme/api"]
+    monkeypatch.undo()
+    assert client.put(url, json={"address": "github.com/acme/api", "private": False}).json() == []
+
+    admin = person(client, Role.ADMIN)
+    monkeypatch.setattr(client.app.state.settings, "step_up_minutes", 0)  # type: ignore[attr-defined]
+    assert admin.put(url, json={"address": "github.com/acme/api"}).status_code == 403
+
+
+def test_a_server_can_say_which_code_host_it_uses(client: TestClient) -> None:
+    Agent(client, server="github").list_tools({"name": "create_issue", "inputSchema": {}})
+    url = "/api/servers/github/reach"
+    answer = client.put(url, json={"reach": "outside", "code_host": "GitHub.com"}).json()
+    assert answer["code_host"] == "github.com"
+    assert client.put(url, json={"reach": None, "code_host": "github.com/acme"}).status_code == 422
 
 
 def test_recorded_calls_are_tried_in_order_and_by_window(client: TestClient) -> None:
@@ -56,13 +113,15 @@ def test_a_test_names_tools_of_which_nobody_knows_where_they_send(client: TestCl
     use(files, "read_file", {"path": "/app/.env"}, ENV, hour=1)
     for hour in (2, 3):
         use(notion, "notion_create_page", {"content": "a"}, hour=hour)
-    result = run_test(client, LIKELY).json()
-    assert result["held"] == 0
-    assert result["unclear"] == [{"server": "notion", "tool": "notion_create_page", "calls": 2}]
-    assert run_test(client, POSSIBLE).json()["held"] == 2
-    # Once somebody says where it goes, it is clear.
+    for policy in (LIKELY, POSSIBLE):
+        result = run_test(client, policy).json()
+        assert result["held"] == 2
+        assert result["unclear"] == [{"server": "notion", "tool": "notion_create_page", "calls": 2}]
+    # Once somebody says where it goes, it is clear. Without an approval that counts for nothing.
     answer = client.put("/api/servers/notion/reach", json={"reach": "own"})
     assert answer.status_code == 200 and answer.json()["reach"] == "own"
+    assert run_test(client, LIKELY).json()["held"] == 2
+    approve(client, "notion")
     result = run_test(client, POSSIBLE).json()
     assert (result["held"], result["unclear"]) == (0, [])
     assert client.put("/api/servers/nope/reach", json={"reach": "own"}).status_code == 404

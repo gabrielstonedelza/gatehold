@@ -18,6 +18,7 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path, PurePath
 from typing import Any
+from uuid import uuid4
 
 import httpx2
 import structlog
@@ -27,6 +28,7 @@ from gatehold.control import RequestState
 from gatehold.engine.analyze import Analyzer
 from gatehold.engine.catalog import Catalog
 from gatehold.events import Transport
+from gatehold.policy.files import named_files
 from gatehold.policy.guard import Check, Guard, Snapshot, Source, refuse, subject
 from gatehold.policy.pins import observe_command
 from gatehold.policy.remote import RemotePolicies, UnknownPoliciesError
@@ -132,9 +134,16 @@ def _hold(
     cancelled = holder.held.get(key) or threading.Event()
     try:
         tool, arguments = subject(message, conversation) or ("", None)
-        asked = asked_for(conversation, ruling, tool, arguments, holder.key)
+        folder = str(Path.cwd())  # the server's too
+        files = named_files(arguments, folder)
+        asked = asked_for(conversation, ruling, tool, arguments, holder.key, files)
         outcome = hold(holder.waiter, asked, longest=holder.longest, cancelled=cancelled)
         stopped = guard.stopped(conversation) if outcome.state is RequestState.APPROVED else None
+        if stopped is None and named_files(arguments, folder) != files:
+            stopped = (
+                "Gatehold blocked this call: a file that it names was changed while a person "
+                "looked at it. Make the call again, and they are asked again."
+            )
         final = settle(line, check, outcome, stopped)
     except Exception as error:
         log.error("approval_not_asked", problem=type(error).__name__)
@@ -228,9 +237,28 @@ def _unknown(server_id: str) -> Snapshot:
     raise UnknownPoliciesError
 
 
-def _policies(settings: Settings, server_id: str) -> Source:
+def _policies(settings: Settings, conversation: Conversation) -> Source:
+    me = uuid4().hex
+
+    def says() -> str:
+        about: dict[str, object] = {"id": me, "host": conversation.host,
+                                    "server": conversation.server_name,
+                                    "folder": conversation.workspace}  # fmt: skip
+        later = conversation.window
+        if isinstance(later, Later) and later.ready:
+            window = later()
+            about |= {
+                "looked": window.placed,
+                "window": None if window.path is None else window.id,
+                "kind": window.found.kind,
+                "launcher": window.found.launcher,
+                "above": window.found.above is not None,
+                "older": window.with_older,
+            }
+        return json.dumps(about)
+
     try:
-        return RemotePolicies(settings, server_id)
+        return RemotePolicies(settings, conversation.server_id, says)
     except Exception as error:
         log.error("policies_not_available", error=str(error))
         return _unknown
@@ -339,7 +367,10 @@ def wrap(settings: Settings, command: Sequence[str], name: str | None = None) ->
         workspace=workspace(),
         analyzer=Analyzer(Catalog.load(settings.catalog)),
         window=Later(
-            partial(window_of, settings.windows_dir, os.getppid(), _key(settings)), _key(settings)
+            partial(
+                window_of, settings.windows_dir, os.getppid(), _key(settings), settings.known_agents
+            ),
+            _key(settings),
         ),
     )
 
@@ -352,7 +383,7 @@ def wrap(settings: Settings, command: Sequence[str], name: str | None = None) ->
     environment = {k: v for k, v in os.environ.items() if k not in secret}
     recording = _start_recorder(settings)
     recorder = recording[0] if recording else None
-    guard = Guard(_policies(settings, conversation.server_id), settings.policy_on_failure)
+    guard = Guard(_policies(settings, conversation), settings.policy_on_failure)
     output = _Output(1)
 
     child = subprocess.Popen(  # noqa: S603 (running the given command is the purpose)
@@ -384,6 +415,8 @@ def wrap(settings: Settings, command: Sequence[str], name: str | None = None) ->
     except BrokenPipeError:
         child.terminate()  # nobody is left to read the answers
     status = child.wait()
+    if isinstance(conversation.window, Later) and conversation.window.ready:
+        conversation.window().close()
     if recording:
         recording[0].end(conversation)
         recording[0].close()

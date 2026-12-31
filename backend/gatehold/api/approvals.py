@@ -102,6 +102,13 @@ async def wait(
         await anyio.sleep(STEP)
 
 
+@router.post("/approval-requests/{request_id}/take", include_in_schema=False)
+def take(request_id: str, request: Request, store: Stored) -> dict[str, bool]:
+    """Before the call goes on. An approval lets one call out."""
+    check_bearer(request, request.app.state.ingest_token)
+    return {"taken": store.approvals.take(request_id)}
+
+
 # --- For people
 
 
@@ -134,8 +141,7 @@ class ApprovalView(BaseModel):
     left_out: int
     """Characters of the arguments that are not shown."""
     bound: bool
-    """An approval for the session covers only these recipients, until the agent reads something
-    else that is sensitive. It cannot be approved for an hour."""
+    """It waits because of what the agent read before, and can only be approved once."""
     sends_to: list[str]
     earlier: list[Earlier]
     """What the agent read before, which is why this call waits."""
@@ -226,8 +232,8 @@ async def decide(
     except BoundError:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
-            "This call waits because of what the agent read before. Approve it once, or for the "
-            "session.",
+            "This call waits because of what the agent read before. Approve it once: later calls "
+            "could carry that.",
         ) from None
     except DecidedError as error:
         raise HTTPException(status.HTTP_409_CONFLICT, f"It is {error} already.") from None

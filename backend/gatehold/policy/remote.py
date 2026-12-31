@@ -6,6 +6,7 @@ The last ones received are kept on disk, so that they stay in force while the se
 import os
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
 
@@ -33,8 +34,12 @@ class UnknownPoliciesError(Exception):
 
 
 class RemotePolicies:
-    def __init__(self, settings: Settings, server_id: str) -> None:
+    def __init__(
+        self, settings: Settings, server_id: str, says: Callable[[], str] = lambda: ""
+    ) -> None:
+        """``says`` is what this program tells of itself with each request."""
         self._server_id = server_id
+        self._says = says
         self._path: Path = settings.data_dir / "policies" / f"{server_id}.json"
         self._snapshot: Snapshot | None = None
         self._etag = ""
@@ -89,7 +94,7 @@ class RemotePolicies:
             response = self._client.get(
                 self._url,
                 params={"server_id": self._server_id, "wait": wait, "understands": UNDERSTANDS},
-                headers={"If-None-Match": self._etag},
+                headers={"If-None-Match": self._etag, "X-Gatehold-Wrapper": self._says()},
                 timeout=httpx2.Timeout(wait + 10, connect=1)
                 if wait
                 else httpx2.Timeout(3, connect=1),

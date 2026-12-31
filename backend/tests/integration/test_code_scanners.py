@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -52,7 +53,7 @@ def scanners(place: Place, tmp_path: Path) -> Place:
         (tmp_path / f"{name}.py").write_text(STAND_IN)
         program.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$0.py" "$@"\n')
         program.chmod(program.stat().st_mode | stat.S_IXUSR)
-    return Place(place.home, {**place.env, "PATH": f"{tmp_path}:{place.env['PATH']}"}, place.store)
+    return replace(place, env={**place.env, "PATH": f"{tmp_path}:{place.env['PATH']}"})
 
 
 def wait(check: Callable[[], bool], seconds: float = 30) -> None:

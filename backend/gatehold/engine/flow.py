@@ -9,7 +9,7 @@ import ipaddress
 import re
 import socket
 import stat
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 from enum import IntEnum
 from fnmatch import fnmatchcase
@@ -30,6 +30,7 @@ from gatehold.engine.analyze import (
     strings,
 )
 from gatehold.engine.catalog import Catalog
+from gatehold.engine.repositories import RUNS, is_private, parse
 from gatehold.policy.destinations import clean_host, hosts
 from gatehold.proxy.redact import Redactor, is_reference
 
@@ -161,15 +162,35 @@ class Sending:
     level: Sends
     to: tuple[str, ...] = ()
     """The recipients that could be recognised."""
-    covers: Any = None
-    """What an approval of this call covers: all that it says except its text. The whole call if it
-    is not clear where it goes."""
+    itself: Sends = Sends.NO
+    """The same without regard to where the server reaches."""
 
 
-_CONTENT_KEYS = {
-    "body", "text", "content", "subject", "message", "html", "title", "description", "summary",
-    "comment", "markdown", "blocks_text",
-}  # fmt: skip
+@dataclass(frozen=True)
+class Push:
+    """Where a ``git push`` goes, worked out as git does it."""
+
+    addresses: tuple[str, ...] = ()
+    runs: bool = False
+    """Whether it changes what a code host runs by itself, such as a workflow."""
+
+
+@dataclass(frozen=True)
+class Place:
+    """What people said about the server that gets a call."""
+
+    reach: Reach | None = None
+    """Nothing if nobody approved it."""
+    code_host: str | None = None
+    """Where a tool looks for a repository of which it only knows the owner and the name."""
+    private: Collection[str] = ()
+    """Repositories that belong to the person, and that nobody else can read."""
+    approved: bool = False
+    judged: bool = False
+    """Its tools are known, such as those of Claude Code. Each call says itself where it goes."""
+    push: Push | None = None
+
+
 _ADDRESS_KEYS = re.compile(
     r"(?:^|_)(?:ur[li]s?|endpoint|webhook|href|link|host|hostname|domain|remote|origin|site)$",
     re.IGNORECASE,
@@ -192,6 +213,19 @@ _URL = re.compile(r"\b(?:https?|wss?|ftp)://[^\s\"'<>\\`]{3,2000}", re.IGNORECAS
 _EMAIL = re.compile(r"[\w.+-]{1,64}@(?:[\w-]{1,63}\.){1,5}[A-Za-z]{2,24}\b")
 _GIT_PUSH = re.compile(r"git\w*push|^push(?:_branch|_commits?)?$", re.IGNORECASE)
 _GIT_REMOTE = re.compile(r"remote", re.IGNORECASE)
+_OPENS_UP = re.compile(
+    r"visib|collaborat|fork|deploy_?key|webhook|(?:add|invite)\w*_member|transfer|make_?public",
+    re.IGNORECASE,
+)
+"""Tools that let others see a repository."""
+_LINK = re.compile(r"\b(?:[\w-]{1,63}\.){1,5}[a-z]{2,24}/[^\s\"'<>]+", re.IGNORECASE)
+_PLAIN_PUSH = re.compile(r"[ \t]*git[ \t]+push(?:[ \t]+(?!-)[\w./-]+){0,2}[ \t]*", re.ASCII)
+"""With or without a remote and a branch, and nothing else. Anything more can lead elsewhere."""
+_NOT_A_PUSH = {
+    "add", "branch", "checkout", "commit", "config", "diff", "fetch", "grep", "help", "log",
+    "merge", "notes", "pull", "rebase", "reset", "restore", "show", "stash", "status", "switch",
+    "tag",
+}  # fmt: skip
 _FETCH_ONLY = {"method", "timeout", "timeout_ms", "max_length", "start_index", "raw", "format"}
 _NETWORK = {
     "aws", "az", "curl", "dig", "docker", "ftp", "gcloud", "gh", "glab", "gsutil", "heroku", "host",
@@ -205,8 +239,23 @@ _LOCAL_USE = re.compile(
     r"|^(?:aws|gcloud|az|gh|glab) (?:--version|help|configure list)"
     r"|(?:localhost|127\.0\.0\.1|\[::1\])",
 )
+_WRITES_THERE = (
+    r"create|new|edit|update|comment|note|review|approve|merge|upload|set|add|fork|rename|sync"
+    r"|transfer|run|publish|close|reopen|deploy-key|link"
+)
+_CODE_HOST = re.compile(
+    r"(?:^|\s)(?:pr|mr|issue|incident|release|gist|snippet|repo|project|secret|variable|workflow"
+    r"|ci|discussion|label|milestone|wiki|ssh-key|deploy-key|gpg-key|codespace|cache)"
+    rf"\s(?:-R\s?\S+\s|--repo[ =]\S+\s)?(?:{_WRITES_THERE})\b"
+    r"|(?:^|\s)api\b.*\s(?:-X|--method|-[fF]|--field|--raw-field|--input)"
+)
+"""What ``gh`` and ``glab`` write to a code host, or open up there."""
 _PUBLISHES = [
-    ("gh", re.compile(r"^gist (?:create|edit)\b")),
+    ("gh", _CODE_HOST),
+    ("glab", _CODE_HOST),
+    ("hub", re.compile(r"^(?:push|pull-request|gist|release|issue|fork)\b")),
+    ("hg", re.compile(r"^push\b")),
+    ("jj", re.compile(r"\bpush\b")),
     ("aws", re.compile(r"^s3 (?:cp|sync|mv)\b.*\ss3://\S*\s*(?:--.*)?$|^s3api put-object\b")),
     ("gsutil", re.compile(r"\b(?:cp|rsync|mv)\b.*\bgs://\S*$")),
     ("npm", re.compile(r"^publish\b")),
@@ -392,7 +441,7 @@ class Flow:
 
     # --- Sending
 
-    def sending(self, tool: str, args: Any, reach: Reach | None, found: Analysis) -> Sending:
+    def sending(self, tool: str, args: Any, place: Place, found: Analysis) -> Sending:
         """Whether a call sends something outside. ``found`` is what the analyzer says about it."""
         places = self._places(args)
         commands = [
@@ -400,64 +449,126 @@ class Flow:
             for key, text in strings(args)
             if key.lower() in COMMAND_KEYS or _is_command(tool, key.lower())
         ]
+        private = False
         if commands:
             # A shell reaches everywhere, so the command decides.
-            level = max(self._command_sends(command, found) for command in commands)
-            return Sending(level, tuple(places.outside), args)
+            itself = max(self._command_sends(command, found, place) for command in commands)
+            to: tuple[str, ...] = tuple(places.outside)
+            if place.push and any("push" in command for command in commands):
+                to = place.push.addresses
+        else:
+            repository = _repository(args)
+            private = self._stays_private(tool, args, repository, place)
+            itself = self._level(tool, args, place, found, places, repository, private)
+            every = [*places.people, *places.outside, *([repository] if repository else [])]
+            every += [
+                text for key, text in strings(args) if _PLACE_KEYS.search(key) and len(text) <= 200
+            ]
+            to = tuple([one[:300] for one in dict.fromkeys(every)][:20])
+        level = itself
+        keeps = place.judged or place.reach in (Reach.OWN, Reach.NOWHERE) or private
+        if not keeps and not (place.approved and self._only_looks_inside(args, places)):
+            # It gets all that it is given, whatever its tools are called.
+            level = Sends.LIKELY
+        return Sending(level, to, itself)
 
-        repository = _repository(args)
-        level = self._level(tool, args, reach, found, places, repository)
-        to = [*places.people, *places.outside, *([repository] if repository else [])]
-        to += [text for key, text in strings(args) if _PLACE_KEYS.search(key) and len(text) <= 200]
-        to = [place[:300] for place in dict.fromkeys(to)][:20]
-        return Sending(level, tuple(to), _without_text(args) if to else args)
+    @staticmethod
+    def _only_looks_inside(args: Any, places: _Places) -> bool:
+        """``http://localhost:3000/health``, with no room for more in it."""
+        return (
+            _looks_inside(args, places)
+            and not places.outside
+            and not any(
+                "?" in address or "@" in address or _carries(f"http://{address.split('://')[-1]}")
+                for address in places.inside
+            )
+        )
+
+    def _stays_private(self, tool: str, args: Any, repository: str | None, place: Place) -> bool:
+        """Whether a call only writes to a repository that nobody else can read."""
+        if repository is None or _opens_up(tool, args) or _GIT_PUSH.fullmatch(tool):
+            return False
+        if parse(repository) is None:
+            if place.code_host is None:
+                return False  # the same names can be somebody else's on another host
+            repository = f"https://{place.code_host}/{repository}"
+        if not is_private(repository, place.private):
+            return False
+        # A preview or a build sends on what it finds.
+        return not any(RUNS.search(text[:1000]) for _, text in strings(args)) and not (
+            self._links_outside(args, but=repository)
+        )
+
+    def _links_outside(self, args: Any, but: str = "") -> bool:
+        """Programs open the links in a message by themselves, to show a preview."""
+        own = parse(but) if but else None
+        for _, text in strings(args):
+            if own and parse(text) == own:
+                continue
+            for pattern in (_URL, _LINK):
+                for match in pattern.finditer(text[:ARGUMENT_LIMIT]):
+                    address = match[0] if "://" in match[0] else f"https://{match[0]}"
+                    if any(
+                        self._external(host) and not (own and host == own.host)
+                        for host in hosts(address)
+                    ):
+                        return True
+        return False
 
     def _level(
         self,
         tool: str,
         args: Any,
-        reach: Reach | None,
+        place: Place,
         found: Analysis,
         places: _Places,
         repository: str | None,
+        private: bool,
     ) -> Sends:
+        reach = place.reach
         named = {tag.removeprefix("sink:") for tag in found.tags if tag.startswith("sink:")}
-        if reach in (Reach.OWN, Reach.NOWHERE):
+        if reach is Reach.NOWHERE:
             named -= {"chat", "paste", "repository"}
-        own_repository = repository is not None and self._own_repository(repository)
-        if own_repository:
+        elif reach is Reach.OWN and not (named & {"chat", "paste"} and self._links_outside(args)):
+            named -= {"chat", "paste"}
+        if private:
             named.discard("repository")
         if named:
+            return Sends.LIKELY
+        if repository is not None and _opens_up(tool, args):
             return Sends.LIKELY
         secret = any(tag.startswith("secret:") for tag in found.tags)
         if places.outside and (places.carries or secret or _writes(args)):
             return Sends.LIKELY
         if places.people and _TO_PEOPLE.search(tool) and not _DRAFT.search(tool):
             return Sends.LIKELY
-        if _GIT_PUSH.search(tool) or _GIT_REMOTE.search(tool):
-            far = any(
-                re.match(r"\w+://|[\w.-]+@[\w.-]+:", text)
-                and self._catalog.is_external_remote(text)
-                for _, text in strings(args)
-            )
-            return Sends.LIKELY if far and _GIT_PUSH.search(tool) else Sends.POSSIBLE
-        near = places.inside or places.colleagues or own_repository
+        if _GIT_PUSH.search(tool) and not private:
+            return Sends.LIKELY  # nobody can tell where ``origin`` leads
+        if _GIT_REMOTE.search(tool):
+            return Sends.POSSIBLE
+        near = places.inside or places.colleagues or private
         by_name = _SENDER.search(tool) and not _DRAFT.search(tool)
         if by_name and not near and reach in (None, Reach.OUTSIDE):
             return Sends.LIKELY  # its name says that it sends, only not to whom
         if places.outside or places.people or reach is Reach.OUTSIDE:
             return Sends.POSSIBLE
         # Nobody has said where this server passes on what it is given.
-        unknown = reach is None and not own_repository and not _looks_inside(args, places)
+        unknown = reach is None and not private and not _looks_inside(args, places)
         return Sends.POSSIBLE if unknown else Sends.NO
 
-    def _command_sends(self, command: str, found: Analysis) -> Sends:
+    def _command_sends(self, command: str, found: Analysis, place: Place) -> Sends:
+        push = place.push
+        if push and push.addresses and _PLAIN_PUSH.fullmatch(command) and not push.runs:
+            private = all(is_private(address, place.private) for address in push.addresses)
+            return Sends.NO if private else Sends.LIKELY
         if any(tag.startswith(("sink:", "chain:")) for tag in found.tags):
             return Sends.LIKELY
         level = Sends.NO
         for pipeline in shell.split(command):
             for name, args in pipeline:
                 text = " ".join(args)
+                if name == "git" and "push" in args and _subcommand(args) not in _NOT_A_PUSH:
+                    return Sends.LIKELY
                 if any(name == program and rule.search(text) for program, rule in _PUBLISHES):
                     return Sends.LIKELY
                 if name == "ssh" and any(
@@ -469,7 +580,7 @@ class Flow:
                 far = [m[0] for m in _URL.finditer(text) if self._external_url(m[0])]
                 if any(map(_carries, far)):
                     return Sends.LIKELY
-                git = name == "git" and ("push" in args or {"remote", "add"} <= {*args})
+                git = name == "git" and "remote" in args and bool({"add", "set-url"} & {*args})
                 if far or git or (name in _NETWORK and not _LOCAL_USE.search(f"{name} {text}")):
                     level = Sends.POSSIBLE
         return level
@@ -515,14 +626,16 @@ class Flow:
                 return False
         return self._catalog.is_external(host)
 
-    def _own_repository(self, repository: str) -> bool:
-        for known in self._catalog.internal_remotes:
-            path = known.lower().split("://")[-1]
-            host, slash, rest = path.partition("/")
-            path = rest if slash and "." in host else path
-            if path and f"{repository.lower()}/".startswith(path.rstrip("/") + "/"):
-                return True
-        return False
+
+def _subcommand(args: list[str]) -> str:
+    """Of git, whose own options come first: ``git -C folder push``."""
+    rest = iter(args)
+    for word in rest:
+        if word in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"):
+            next(rest, None)
+        elif not word.startswith("-"):
+            return word
+    return ""
 
 
 _PRINTS = {
@@ -603,6 +716,12 @@ def _writes(args: Any) -> bool:
     return method in ("POST", "PUT", "PATCH")
 
 
+def _opens_up(tool: str, args: Any) -> bool:
+    return bool(_OPENS_UP.search(tool)) or (
+        isinstance(args, dict) and not {"visibility", "private"}.isdisjoint(map(str.lower, args))
+    )
+
+
 def _repository(args: Any) -> str | None:
     if not isinstance(args, dict):
         return None
@@ -617,15 +736,3 @@ def _looks_inside(args: Any, places: _Places) -> bool:
     if not places.inside or not isinstance(args, dict) or _writes(args):
         return False
     return all(_ADDRESS_KEYS.search(key) or key.lower() in _FETCH_ONLY for key in args)
-
-
-def _without_text(args: Any) -> Any:
-    """Only plain text at the top is left out: a person approves recipients, not wording. All else
-    stays, because a name that is not known could be one more recipient."""
-    if not isinstance(args, dict):
-        return args
-    return {
-        key: value
-        for key, value in args.items()
-        if not (key.lower() in _CONTENT_KEYS and isinstance(value, str))
-    }

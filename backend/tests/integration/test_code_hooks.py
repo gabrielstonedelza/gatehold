@@ -24,9 +24,10 @@ from gatehold.codeguard import install
 from gatehold.codeguard.names import CapturePoint, CodeDecision, CodeMode
 from gatehold.config import Settings
 from gatehold.control import ApprovalDecision, RequestState
+from gatehold.store.coverage import Coverage
 from gatehold.store.models import CodeChange, Detection, TaskPrompt
 from gatehold.store.store import Store
-from tests.integration.conftest import free_port, wait_for_port
+from tests.integration.conftest import KNOWN_AGENTS, free_port, wait_for_port
 
 HOOK = Path(sys.executable).parent / "gatehold-hook"
 GATEHOLD = Path(sys.executable).parent / "gatehold"
@@ -39,6 +40,7 @@ class Place:
     home: Path
     env: dict[str, str]
     store: Store
+    coverage: Coverage
     count: int = field(default=0)
 
     def run(
@@ -123,6 +125,7 @@ def place(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Place]:
         "GATEHOLD_DATA_DIR": str(home / "data"),
         "GATEHOLD_PORT": str(free_port()),
         "GATEHOLD_ENCRYPTION_KEY": "only-for-these-tests-" * 2,
+        "GATEHOLD_KNOWN_AGENTS": KNOWN_AGENTS,
         "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
         "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com",
         "GIT_CONFIG_NOSYSTEM": "1",
@@ -142,7 +145,7 @@ def place(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Place]:
         thread.start()
         wait_for_port(settings.port)
         install.connect(settings)
-        yield Place(home, env, app.state.store)
+        yield Place(home, env, app.state.store, app.state.coverage)
         server.should_exit = True
         thread.join()
 
@@ -556,8 +559,7 @@ def test_the_commands(place: Place) -> None:
         after = json.loads(settings.read_text())
         assert after["model"] == "opus"
         assert after["hooks"]["PostToolUse"][0]["hooks"] == [own]
-        assert len(after["hooks"]["PreToolUse"]) == 1
-        (hook,) = after["hooks"]["PreToolUse"][0]["hooks"]
+        (hook,), (_,) = (entry["hooks"] for entry in after["hooks"]["PreToolUse"])
         given = json.dumps(
             {
                 "session_id": "s", "cwd": str(repo), "hook_event_name": "PreToolUse",

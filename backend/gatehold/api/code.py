@@ -23,6 +23,7 @@ from gatehold.analyst.analyst import OffError
 from gatehold.api.auth import Admin, Analyst, StepUp, Viewer, check_bearer
 from gatehold.api.body import read_body
 from gatehold.api.ingest import refuse_enrolled, token_of
+from gatehold.codeguard import tools
 from gatehold.codeguard.catalog import ALL
 from gatehold.codeguard.diff import DiffError
 from gatehold.codeguard.names import (
@@ -46,6 +47,7 @@ from gatehold.codeguard.report import (
     ScanReport,
     ScanStart,
     SessionId,
+    SessionStart,
 )
 from gatehold.codeguard.rules import Action
 from gatehold.codeguard.snapshots import Snapshots
@@ -53,6 +55,7 @@ from gatehold.config import Settings
 from gatehold.events import Confidence, Severity
 from gatehold.exporters.formats import to_json
 from gatehold.store.code import NotStoppedError, StillWaitingError, Who
+from gatehold.store.coverage import Coverage
 from gatehold.store.inventory import NotFoundError
 from gatehold.store.models import CodeChange, CodeGuardConfig, ProjectCheck, Repo, Role, now
 from gatehold.store.reviews import MOST_A_DAY
@@ -61,6 +64,8 @@ from gatehold.store.store import Store
 router = APIRouter(prefix="/code")
 
 MAX_REPORT_BYTES = 32_000_000
+TRIAL = "installation"
+"""The session that ``gatehold install`` names when it tries the connection."""
 _STOPS = (CodeDecision.BLOCKED, CodeDecision.WAITING)
 LONGEST_SUPPRESSION = timedelta(days=366)
 LEDGER_PAGE = 500
@@ -124,6 +129,8 @@ class Verdict(BaseModel):
 
 class Warned(BaseModel):
     message: str
+    policies: list[dict[str, Any]] = []
+    """As in ``CallVerdict``."""
     tags: list[str] | None = None
     """What kind of thing the agent read, if the hook asked for that."""
     nothing: bool = False
@@ -139,6 +146,14 @@ class CallVerdict(BaseModel):
     server."""
 
 
+class Begun(BaseModel):
+    policies: list[dict[str, Any]]
+
+
+def _chained(store: Store) -> list[dict[str, Any]]:
+    return [policy.model_dump(mode="json", exclude_unset=True) for policy in store.code.chained()]
+
+
 async def _read[T: BaseModel](request: Request, model: type[T]) -> T:
     """Without the details of what is wrong, which quote the code."""
     check_bearer(request, request.app.state.ingest_token)
@@ -151,6 +166,9 @@ async def _read[T: BaseModel](request: Request, model: type[T]) -> T:
 async def _who(request: Request, store: Store, session: SessionId, host: str) -> Who:
     settings: Settings = request.app.state.settings
     token = await token_of(request)
+    coverage: Coverage = request.app.state.coverage
+    if request.headers.get("user-agent") == "gatehold-hook" and session.client_session != TRIAL:
+        coverage.hook(host, request.headers.get("x-gatehold-hook"))
     who = Who.of(session, host, token, settings.unenrolled_clients != "allow")
     if token is None:
         refuse_enrolled(store, {who.agent_id})
@@ -197,9 +215,10 @@ async def report_call(request: Request, store: Stored) -> CallVerdict:
     """A call that can send something, before it is made."""
     report = await _read(request, CallReport)
     who = await _who(request, store, report.session, report.repo.host)
-    policies = [
-        policy.model_dump(mode="json", exclude_unset=True) for policy in store.code.chained()
-    ]
+    if not tools.known(report.tool):
+        coverage: Coverage = request.app.state.coverage
+        coverage.strange_tool(report.tool)
+    policies = _chained(store)
     judged = await to_thread.run_sync(store.code.call, report, who)
     if judged is None:
         return CallVerdict(policies=policies)
@@ -209,6 +228,14 @@ async def report_call(request: Request, store: Stored) -> CallVerdict:
         message=verdict.message if verdict.blocked else "",
         policies=policies,
     )
+
+
+@router.post("/sessions")
+async def report_session(request: Request, store: Stored) -> Begun:
+    """Claude Code begins a session. Its hook learns which policies depend on it."""
+    report = await _read(request, SessionStart)
+    await _who(request, store, report.session, report.host)
+    return Begun(policies=_chained(store))
 
 
 @router.post("/commands/done")
@@ -264,12 +291,13 @@ async def report_reading(request: Request, store: Stored) -> Warned:
     report = await _read(request, ReadingReport)
     who = await _who(request, store, report.session, report.host)
     message = await to_thread.run_sync(store.code.reading, report, who) or ""
+    policies = _chained(store)
     if report.given is None:
-        return Warned(message=message)
+        return Warned(message=message, policies=policies)
     learned = await to_thread.run_sync(store.code.learned, report)
     if learned is None:
-        return Warned(message=message, nothing=True, tags=[])
-    return Warned(message=message, tags=learned[0], partial=learned[1])
+        return Warned(message=message, policies=policies, nothing=True, tags=[])
+    return Warned(message=message, policies=policies, tags=learned[0], partial=learned[1])
 
 
 @router.post("/prompts", status_code=status.HTTP_204_NO_CONTENT)

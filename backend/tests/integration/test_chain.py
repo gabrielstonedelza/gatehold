@@ -4,11 +4,13 @@ import json
 import subprocess
 import sys
 import textwrap
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
 
 from gatehold.config import Settings
@@ -85,6 +87,37 @@ def test_the_send_after_the_read_is_stopped(live_settings: Settings, run_gatehol
         assert "no-sends-after-reads" in mail.call(*SEND)
         with wrapped(("mail2",)) as (late,):
             assert "no-sends-after-reads" in late.call(*SEND)
+
+
+def test_the_console_knows_what_is_connected(
+    live_settings: Settings, run_gatehold: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Wrappers say with their real requests whose window they are in."""
+    use_policies(live_settings, POLICY)
+    run_gatehold(live_settings)
+    token = live_settings.load_admin_token()
+
+    def gap(says: str) -> None:
+        """Waits for it: wrappers ask again every few seconds."""
+        until = time.monotonic() + 20
+        while time.monotonic() < until:
+            answer = httpx2.get(
+                f"http://127.0.0.1:{live_settings.port}/api/policies",
+                headers={"Authorization": f"Bearer {token}"},
+            ).json()["coverage"]
+            if any(says in one["says"] for one in answer["agents"]):
+                assert answer["everywhere"] is False
+                return
+            time.sleep(0.3)
+        raise AssertionError(answer)
+
+    with wrapped(("files",)) as (files,):
+        assert files.call(*READ) == "sent"
+        gap("not its own tools")
+    monkeypatch.setenv("GATEHOLD_KNOWN_AGENTS", "[]")
+    with wrapped(("mail",)) as (mail,):
+        assert "no-sends-after-reads" in mail.call(*SEND)  # nobody knows whose window it is
+        gap("mail")  # and what is in front of it
 
 
 def test_it_needs_no_server(

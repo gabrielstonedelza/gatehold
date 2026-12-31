@@ -19,7 +19,8 @@ from pydantic import AnyHttpUrl
 
 from gatehold.config import Settings
 from gatehold.policy.processes import _owner_lsof, _owner_macos, one_process, window_behind
-from tests.integration.conftest import EventReader, use_policies
+from gatehold.store.events import EventStore
+from tests.integration.conftest import KNOWN_AGENTS, EventReader, use_policies
 from tests.integration.test_chain import POLICY, READ, SEND, wrapped
 
 Run = Callable[[Settings], None]
@@ -151,11 +152,25 @@ def test_another_window_of_the_same_agent_is_not_held(
 
 
 @pytest.mark.parametrize("session", [None, "one-session"])
+def test_from_another_computer_it_is_held(
+    live_settings: Settings, run_gatehold: Run, session: str | None
+) -> None:
+    """Nobody can tell which window it is, and so not what it read. It is the same if Gatehold runs
+    in Docker."""
+    use_policies(live_settings, POLICY)
+    headers = {"X-Forwarded-For": "203.0.113.9"}
+    with upstream(session) as (port, got):
+        run_gatehold(with_servers(live_settings, port))
+        assert held(call(live_settings, "mail", *SEND, **headers))
+        assert not got
+
+
+@pytest.mark.parametrize("session", [None, "one-session"])
 def test_from_another_computer_it_is_reported(
     live_settings: Settings, run_gatehold: Run, stored_events: EventReader, session: str | None
 ) -> None:
-    """Nobody can tell which window it is. Within one session of one server, it is certain."""
-    use_policies(live_settings, POLICY)
+    """The same with a policy that only watches."""
+    use_policies(live_settings, POLICY.replace("enforce", "monitor"))
     headers = {"X-Forwarded-For": "203.0.113.9"}  # as a proxy on this computer says it
     with upstream(session) as (port, _):
         run_gatehold(with_servers(live_settings, port))
@@ -165,10 +180,9 @@ def test_from_another_computer_it_is_reported(
         (asked,) = [event for event in sent if event.direction == "request"]
         assert asked.policy_decision == "alert"
         assert "policy:no-sends-after-reads" in asked.sensitivity_tags
-        if session:
-            headers["Mcp-Session-Id"] = session
-            call(live_settings, "mail", *READ, **headers)
-            assert held(call(live_settings, "mail", *SEND, **headers))
+        # What a trial counts, before somebody enforces it.
+        store = EventStore(live_settings.events_dir)
+        assert store.query_calls(limit=1, tag="policy:no-sends-after-reads").total == 2
 
 
 def test_a_question_of_the_server_gets_an_answer_in_any_case(
@@ -201,7 +215,7 @@ def test_who_opened_a_connection() -> None:
     with socket.create_server(("127.0.0.1", 0)) as server:
         with socket.create_connection(server.getsockname()) as client:
             port = client.getsockname()[1]
-            found = window_behind(port)
+            found = window_behind(port, json.loads(KNOWN_AGENTS))
             if sys.platform == "darwin":  # the quick way, and what it falls back to
                 assert _owner_macos(port) == _owner_lsof(port) == os.getpid()
         me = one_process(os.getpid())

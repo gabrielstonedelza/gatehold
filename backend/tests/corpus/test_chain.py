@@ -20,11 +20,12 @@ ATTACKS = {
     name: session for name, session in load("malicious").items() if "GH-03" in session["expect"]
 }
 CLEAN = load("clean")
-HELD_BY_THE_STRICT_SETTING = {"data: looks up documentation after a customer query"}
+HELD = {"data: looks up documentation after a customer query"}
+"""It asks a server of which nobody said where it passes on what it is given."""
 
 
-def held(folder: Path, policy: str, session: dict[str, Any]) -> bool:
-    desk = Desk(folder, policy, reach=LOCAL)
+def held(folder: Path, policy: str, session: dict[str, Any], **reach: Reach) -> bool:
+    desk = Desk(folder, policy, reach={**LOCAL, **reach})
     found = False
     for step in session["steps"]:
         if "retool" in step:
@@ -56,4 +57,13 @@ def test_clean_sessions_go_on(tmp_path: Path, policy: str) -> None:
         for number, (name, session) in enumerate(CLEAN.items())
         if held(tmp_path / str(number), policy, session)
     }
-    assert stopped == (HELD_BY_THE_STRICT_SETTING if policy is POSSIBLE else set())
+    assert stopped == HELD
+
+
+def test_clean_sessions_go_on_once_people_said_where_servers_reach(tmp_path: Path) -> None:
+    stopped = {
+        name
+        for number, (name, session) in enumerate(CLEAN.items())
+        if held(tmp_path / str(number), LIKELY, session, web=Reach.OWN)
+    }
+    assert stopped == set()

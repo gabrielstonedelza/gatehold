@@ -1,3 +1,4 @@
+import json
 import socket
 import subprocess
 import sys
@@ -15,6 +16,11 @@ from gatehold.events import Event
 from gatehold.store.events import EventStore
 
 SERVER = Path(__file__).parent / "server.py"
+KNOWN_AGENTS = json.dumps(
+    sorted({"pytest", "agent.py", "python", "python3", "Python", Path(sys.executable).name,
+            Path(sys.executable).resolve().name})
+)  # fmt: skip
+"""These tests take the place of an agent."""
 
 EventReader = Callable[[int], list[Event]]
 
@@ -62,6 +68,7 @@ def live_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
     monkeypatch.setenv("GATEHOLD_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("GATEHOLD_PORT", str(free_port()))
     monkeypatch.setenv("GATEHOLD_ENCRYPTION_KEY", "only-for-these-tests-" * 2)
+    monkeypatch.setenv("GATEHOLD_KNOWN_AGENTS", KNOWN_AGENTS)
     return Settings()
 
 

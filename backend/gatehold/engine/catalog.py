@@ -11,6 +11,8 @@ from typing import Annotated, Self
 import yaml
 from pydantic import AfterValidator, BaseModel, ConfigDict
 
+from gatehold.engine.repositories import belongs, listed
+
 
 def _pattern(value: str) -> str:
     re.compile(value)
@@ -120,7 +122,12 @@ class Catalog(_Section):
             return "." in host and not any(fnmatch(host, name) for name in self.internal_domains)
 
     def is_external_remote(self, remote: str) -> bool:
-        return not any(known.lower() in remote.lower() for known in self.internal_remotes)
+        return not belongs(remote, self.internal_remotes)
+
+    @cached_property
+    def unclear_remotes(self) -> list[str]:
+        """Entries that name no address, such as ``acme``. They match nothing."""
+        return [known for known in self.internal_remotes if listed(known) is None]
 
 
 @lru_cache(maxsize=1)

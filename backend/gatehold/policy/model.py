@@ -350,9 +350,9 @@ class Policy(_Part):
             # And only if it surely sends, or each read through a server of which nobody has said
             # where it reaches would be held.
             alone = after.tags and not (after.servers or after.tools)
-            if alone and call.sending.level is Sends.LIKELY and call.own:
+            if alone and call.sending.itself is Sends.LIKELY and call.own:
                 fitting += [call.own] if after.fits(call.own, moment=call.moment) else []
-            if not fitting and not (holds and call.seen.lost):
+            if not fitting and not (holds and (call.seen.lost or call.seen.unknown)):
                 return None
             found |= {id(note): note for note in fitting}
         return sorted(found.values(), key=lambda note: note.ts, reverse=True)
@@ -424,13 +424,17 @@ MAX_EARLIER = 10
 
 
 def _bind(need: ApprovalNeed, policies: list[Policy], call: Call) -> ApprovalNeed:
-    """An approval covers these recipients, until the agent reads something else that counts."""
+    """An approval covers exactly this call, after exactly these reads."""
     reads: dict[int, Note] = {}
     for policy in policies:
         reads |= {id(note): note for note in policy.reads_that_count(call) or []}
     notes = sorted(reads.values(), key=lambda note: note.ts, reverse=True)
-    to = call.sending.to
     reason = need.reason
+    if call.seen.unknown:
+        reason += (
+            " Gatehold cannot tell which window of the agent this is, so it may have read "
+            "something sensitive before."
+        )
     if call.seen.lost:
         reason += (
             " Gatehold cannot tell what the agent read before: its notes were changed or cannot "
@@ -441,14 +445,14 @@ def _bind(need: ApprovalNeed, policies: list[Policy], call: Call) -> ApprovalNee
         call.seen.lost,
         sorted(call.server),
         call.tool,
-        call.sending.covers if to else call.arguments,
+        call.arguments,
         sorted({f"{note.server_id} {note.of[:16]}" for note in notes}),
     ]
     return replace(
         need,
         reason=reason,
         bound=call.digest(*about) if call.digest else None,
-        sends_to=to,
+        sends_to=call.sending.to,
         earlier=tuple(note.earlier for note in notes[:MAX_EARLIER]),
     )
 

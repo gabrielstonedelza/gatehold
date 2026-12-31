@@ -148,6 +148,22 @@ class Reading(_Given):
     partial: bool = False
 
 
+class PushTo(_Given):
+    """Worked out as git does it."""
+
+    addresses: list[Name] = Field(max_length=20)
+    commits: list[Name] = Field(max_length=20)
+    runs: bool = False
+    """Whether it changes what a code host runs by itself, such as a workflow."""
+
+
+class SessionStart(_Given):
+    """Claude Code begins, or goes on with, a session."""
+
+    host: Name
+    session: SessionId
+
+
 class CallReport(_Given):
     """A call of one of the agent's own tools that can send something, before it is made."""
 
@@ -160,8 +176,14 @@ class CallReport(_Given):
     before: list[Reading] = Field(default=[], max_length=20_000)
     lost: bool = False
     """The notes were changed or cannot be read."""
+    unknown: bool = False
+    """Nobody can tell which window this is."""
     folder: Annotated[str, StringConstraints(max_length=4_096)] = ""
     """Where the notes are."""
+    files: dict[Name, Name] = Field(default={}, max_length=100)
+    """That the call names, with a digest of what is in them."""
+    push: PushTo | None = None
+    """Where a ``git push`` goes. Missing if the hook cannot tell."""
 
 
 class AfterFile(_Given):

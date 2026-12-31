@@ -381,6 +381,33 @@ def runs(text: str, cwd: str, home: str | None) -> Iterator[_Run]:
     return _Reader(plain(cwd), home).read(text[:LONGEST])
 
 
+def changed(text: str, cwd: str, home: str | None) -> Iterator[tuple[str, bool]]:
+    """The full names of the files that a command line changes, as far as that can be told, and
+    whether it takes away what is there."""
+    reader = _Reader(plain(cwd), home)
+
+    def full(path: str) -> str:
+        if home and (path == "~" or path.startswith("~/")):
+            path = home + path[1:]
+        return plain(path if path.startswith("/") else f"{cwd}/{path}")
+
+    for run in reader.read(text[:LONGEST]):
+        removes = run.name in ("rm", "mv", "rmdir", "shred", "unlink")
+        for path in _written(run, reader):
+            yield full(path), removes
+        if run.name == "find" and {"-delete", "-exec", "-execdir"} & set(run.arguments):
+            for word in run.arguments:
+                if word.startswith("-"):
+                    break
+                yield full(reader.path(word)), True
+        if run.name in _INTERPRETERS:
+            for i, word in enumerate(run.arguments[:-1]):
+                code = run.arguments[i + 1]
+                if re.fullmatch(r"-\w*[ce]|--eval", word) and _CHANGES_IN_CODE.search(code):
+                    for match in _QUOTED_PATH.finditer(code):
+                        yield full(reader.path(match[1])), True
+
+
 def check_command(text: str, cwd: str, root: str, home: str | None) -> list[Found]:
     """Everything objectionable in a command line, the worst first."""
     found: dict[tuple[str, str], Found] = {}
@@ -411,6 +438,7 @@ def check_command(text: str, cwd: str, root: str, home: str | None) -> list[Foun
 
 
 _QUOTED_PATH = re.compile(r"[\"']([^\"'\n]{2,300})[\"']")
+_CHANGES_IN_CODE = re.compile(r"write|['\"][wax]b?\+?['\"]|unlink|remove|rename|rmtree|move|>")
 _WRITES_IN_CODE = re.compile(
     r"write|['\"][wax]b?\+?['\"]|unlink|remove|rename|replace|copy|move|append|>|symlink|chmod"
 )

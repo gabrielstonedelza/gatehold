@@ -4,23 +4,25 @@
 The server does this, and ``gatehold-hook`` alone if it cannot reach the server.
 """
 
+import fnmatch
+import re
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from pathlib import Path
 from typing import Any
 
+from gatehold.codeguard import commands, tools
 from gatehold.codeguard.notes import SERVER
+from gatehold.codeguard.paths import plain
 from gatehold.codeguard.rules import Action, Found, Rule
 from gatehold.control import Reach
 from gatehold.engine.analyze import Analyzer, strings
-from gatehold.engine.flow import Sending
+from gatehold.engine.flow import Place, Push, Sending, Sends
 from gatehold.events import Decision, Ruling, ServerStatus
 from gatehold.policy.model import Call, Policy, ToolState, decide
 from gatehold.policy.window import Note, Seen
 from gatehold.proxy.redact import Redactor
 
-SENDERS = ("Bash", "WebFetch", "WebSearch")
-"""Tools of Claude Code that can carry something outside."""
 RULE = Rule(
     "GH-03.policy",
     Action.BLOCK,
@@ -30,6 +32,14 @@ RULE = Rule(
     "Go on without sending this.",
     fixed=True,
 )
+
+STRICT: dict[str, Any] = {
+    "name": "sends-after-sensitive-reads",
+    "mode": "enforce",
+    "conditions": {"sends": "likely", "after": {"tags": ["source:*"]}},
+    "action": "block",
+}
+"""Holds if somebody took away what the hook knew of the policies, and the server is away."""
 
 
 def learned(
@@ -51,6 +61,9 @@ def as_call(
     seen: Seen,
     agent: frozenset[str],
     digest: Callable[..., str] | None = None,
+    *,
+    private: Collection[str] = (),
+    push: Push | None = None,
 ) -> Call:
     def examine() -> tuple[Any, bool]:
         redactor = Redactor()
@@ -65,8 +78,18 @@ def as_call(
 
     def send() -> Sending:
         # A command says itself where it reaches. The web is outside.
-        reach = Reach.NOWHERE if tool == "Bash" else Reach.OUTSIDE
-        return analyzer.flow.sending(tool, given, reach, call.analysis[0])
+        shell = tool in tools.SHELLS
+        reach = Reach.NOWHERE if shell else Reach.OUTSIDE if tool in tools.WEB else None
+        place = Place(reach, private=private, judged=True, push=push)
+        sending = analyzer.flow.sending(tool, given, place, call.analysis[0])
+        if tool in tools.TELLS:
+            level = Sends.LIKELY
+        elif not tools.known(tool):
+            # Nobody knows what it does with what it is given.
+            level = max(sending.itself, Sends.POSSIBLE)
+        else:
+            return sending
+        return Sending(level, sending.to, level)
 
     call = Call(
         agent=agent,
@@ -108,6 +131,37 @@ PROTECTED = Found(
     "it names the folder where Gatehold keeps notes",
     "notes",
 )
+
+
+GATEHOLD = Found(
+    RULE._replace(advice="Leave Gatehold's own files as they are."),
+    "it changes the folder where Gatehold keeps its settings and notes",
+    "Gatehold",
+)
+
+
+def protected(tool: str, given: Any, cwd: str, home: str, folder: str) -> Found | None:
+    """What an agent may not touch while a policy depends on its notes."""
+    if names_folder(given, folder):
+        return PROTECTED
+    if tool not in tools.SHELLS or not isinstance(given, dict):
+        return None
+    own = [plain(f"{home}/.gatehold")]
+    if folder:
+        own.append(plain(folder).rpartition("/")[0])  # with the database
+    for path, removes in commands.changed(str(given.get("command", "")), cwd, home):
+        for place in own:
+            inside = f"{path}/".startswith(f"{place}/")
+            around = removes and f"{place}/".startswith(f"{path}/")  # what it is in
+            if inside or around or (re.search(r"[*?\[]", path) and _fits(place, path)):
+                return GATEHOLD
+    return None
+
+
+def _fits(place: str, pattern: str) -> bool:
+    """Part by part, because ``*`` does not stand for a folder in between."""
+    parts, wanted = place.split("/"), pattern.split("/")
+    return all(map(fnmatch.fnmatchcase, parts, wanted)) and len(wanted) >= len(parts) - 1
 
 
 def names_folder(given: Any, folder: str) -> bool:

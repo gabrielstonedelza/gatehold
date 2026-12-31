@@ -163,6 +163,8 @@ class McpServer(SQLModel, table=True):
     status: ServerStatus = Field(default=ServerStatus.UNAPPROVED, sa_type=StrEnumType(ServerStatus))
     reach: Reach | None = Field(default=None, sa_type=StrEnumType(Reach))
     """Where it passes on what it is given. Nothing until an administrator says so."""
+    code_host: str | None = None
+    """Where its tools look for repositories, if an administrator said so: ``github.com``."""
     first_seen: datetime = Field(default_factory=now, sa_type=UTCDateTime)
     last_seen: datetime = Field(default_factory=now, sa_type=UTCDateTime)
 
