@@ -96,17 +96,18 @@ export function StatusChip({ status }: { status: Status }) {
   return <Chip icon={icon} className={cn(PLAIN, className)}>{words(status)}</Chip>;
 }
 
-export function ModeChip({ mode }: { mode: Mode }) {
+/** ``partly``: enforced, but not for everything that is connected. */
+export function ModeChip({ mode, partly }: { mode: Mode; partly?: boolean }) {
   return (
     <span
       className={cn(
         CHIP,
         "border border-current font-mono tracking-wide",
-        mode === "enforce" ? "lit text-accent" : "text-severity-medium",
+        mode === "enforce" && !partly ? "lit text-accent" : "text-severity-medium",
       )}
     >
       <span aria-hidden className="size-1.5 rounded-full bg-current shadow-[0_0_8px_currentColor]" />
-      {mode.toUpperCase()}
+      {mode === "enforce" && partly ? "NOT EVERYWHERE YET" : mode.toUpperCase()}
     </span>
   );
 }

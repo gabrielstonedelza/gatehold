@@ -25,7 +25,7 @@ export function StatusBar() {
             <span aria-hidden className="size-2 bg-current" />
             {posture.word}
           </Link>
-          <Item name="mode">{data.mode}</Item>
+          <Item name="mode">{data.policies_everywhere === false ? "not everywhere yet" : data.mode}</Item>
           <Item name="critical" href="/detections?severity=critical" loud={data.open_detections.critical > 0 && "text-severity-critical"}>{count(data.open_detections.critical)}</Item>
           <Item name="high" href="/detections?severity=high" loud={data.open_detections.high > 0 && "text-severity-high"}>{count(data.open_detections.high)}</Item>
           <Item name="to approve" href="/approvals" loud={data.pending_approvals > 0 && "text-decision-alert"}>{count(data.pending_approvals)}</Item>

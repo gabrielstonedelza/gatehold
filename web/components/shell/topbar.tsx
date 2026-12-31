@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, Tooltip } from "@/components/ui/overlay";
 import { count, useAlerts } from "@/lib/alerts";
 import { useApi } from "@/lib/api";
+import { notEverywhere } from "@/lib/coverage";
 import { cn } from "@/lib/cn";
 import { useLive } from "@/lib/live";
 import { useMe } from "@/lib/me";
@@ -79,7 +80,9 @@ function Notifications() {
 export function Topbar({ onSearch }: { onSearch: () => void }) {
   const { connected } = useLive();
   const operator = useMe().email?.split("@")[0];
-  const mode = useApi<PolicyList>("policies").data?.mode;
+  const found = useApi<PolicyList>("policies").data;
+  const mode = found?.mode;
+  const partly = found && notEverywhere(found);
   return (
     <header className="no-print sticky top-0 z-20 flex h-14 items-center gap-4 border-b border-subtle bg-surface px-6 max-sm:gap-2 max-sm:px-4">
       <button
@@ -99,12 +102,14 @@ export function Topbar({ onSearch }: { onSearch: () => void }) {
         {mode && (
           <Tooltip
             text={
-              mode === "enforce"
+              partly
+                ? "Policies about what was read before are enforced, but do not see everything that is connected. Open policies."
+                : mode === "enforce"
                 ? "Calls can be blocked: by a policy, by tool approval or by an agent's profile. Open policies."
                 : "Calls are recorded and checked, but nothing blocks them. Open policies."
             }
           >
-            <Link href="/policies" data-tour="mode" className="rounded-full"><ModeChip mode={mode} /></Link>
+            <Link href="/policies" data-tour="mode" className="rounded-full"><ModeChip mode={mode} partly={partly} /></Link>
           </Tooltip>
         )}
         <span role="status" data-tour="live" className="flex items-center gap-2 text-table">

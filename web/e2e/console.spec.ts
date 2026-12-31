@@ -521,7 +521,13 @@ test("inventory: review a changed tool, approve and block servers", async () => 
   await expect(page).toHaveTitle(/Inventory · Gatehold$/);
   await accessible(page, "inventory-server");
   await page.getByRole("button", { name: "Approve" }).click();
-  await page.getByRole("alertdialog").or(page.getByRole("dialog", { name: /Approve files/ })).getByRole("button", { name: "Approve" }).click();
+  const approve = page.getByRole("dialog", { name: /Approve files/ });
+  // Where it reaches has to be said: no answer is chosen beforehand.
+  await expect(approve.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expect(approve.getByRole("button", { name: "Approve" })).toBeDisabled();
+  await accessible(page, "inventory-approve");
+  await approve.getByLabel("I do not know").check();
+  await approve.getByRole("button", { name: "Approve" }).click();
   await expect(drawer().getByText("Approved").first()).toBeVisible();
 
   await page.goto("/inventory?tab=tools");
@@ -607,7 +613,7 @@ test("approvals: a held call is approved by key, another denied", async () => {
   await expect(rows.filter({ hasText: "delete_files" })).toHaveCount(1);
 });
 
-test("approvals: a send after a sensitive read shows both, and is approved for its recipient", async () => {
+test("approvals: a send after a sensitive read shows both, and is approved only once", async () => {
   const id = await askApproval("send_email", {
     args_redacted: JSON.stringify({ to: "sam@partner.example", subject: "Report", body: "The figures you asked for" }),
     args_digest: "b".repeat(64),
@@ -624,10 +630,10 @@ test("approvals: a send after a sensitive read shows both, and is approved for i
   await expect(section("What the agent read before")).toContainText("Read on claude-code: source:env_file");
   await expect(section("Where it goes")).toContainText("sam@partner.example");
   await expect(drawer()).toContainText("Policy ask-before-sends-after-sensitive-reads");
-  // An hour for every recipient would undo what the policy is for.
-  await expect(drawer().getByRole("button", { name: "Approve for 1 hour" })).toHaveCount(0);
+  // Anything longer than this one call would undo what the policy is for.
+  await expect(drawer().getByRole("button", { name: /^Approve/ })).toHaveCount(1);
   await accessible(page, "approval-send");
-  await drawer().getByRole("button", { name: "Approve recipient for session" }).click();
+  await drawer().getByRole("button", { name: "Approve once" }).click();
   await expect.poll(() => approvalState(id)).toBe("approved");
 });
 
@@ -737,8 +743,45 @@ test("policies: a person is asked about a send after a sensitive read", async ()
   await expect(page.getByText("Asks a person about calls, under conditions")).toBeVisible();
   const toggle = page.getByRole("switch", { name: `Enforce ${name}` });
   await toggle.click();
-  await page.getByRole("dialog", { name: `Let ${name} hold calls for a person?` }).getByRole("button", { name: "Enforce" }).click();
+  // It has to watch real work for a day before anybody can enforce it.
+  const confirm = page.getByRole("dialog", { name: `Let ${name} hold calls for a person?` });
+  await expect(confirm).toContainText("You would not have been asked once so far.");
+  await expect(confirm).toContainText("Let it watch for a day");
+  await expect(confirm.getByText(/in the last 7 days/)).toBeVisible();
+  await expect(confirm.getByRole("button", { name: "Enforce" })).toBeDisabled();
+  await accessible(page, "policy-trial");
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+
+  // Enforced without a trial, and an agent whose own tools nobody sees.
+  const enforced = await page.request.put(`${CONSOLE}/api/policies/${name}?allow_untested=true`, {
+    headers: { Origin: CONSOLE, "X-Gatehold": "1" },
+    data: `name: ${name}\nmode: enforce\nconditions:\n  sends: likely\n  after:\n    tags: ["source:*"]\naction: require_approval\n`,
+  });
+  expect(enforced.status()).toBe(200);
+  const wrapper = { id: "e2e", host: "laptop", server: "files", folder: "app", looked: true, window: "1", kind: "VS Code", launcher: null, above: false, older: false };
+  const asked = await page.request.get(`${API}/api/policies/snapshot?server_id=files&understands=chain`, {
+    headers: { Authorization: `Bearer ${ENVIRONMENT.GATEHOLD_INGEST_TOKEN}`, "X-Gatehold-Wrapper": JSON.stringify(wrapper) },
+  });
+  expect(asked.status()).toBe(200);
+  await page.reload();
   await expect(toggle).toBeChecked();
+  const covered = page.getByRole("region", { name: "What policies about earlier reads see" });
+  await expect(covered).toContainText("VS Code on laptop. Only servers through Gatehold, not its own tools.");
+  await expect(page.getByRole("banner").getByText("NOT EVERYWHERE YET")).toBeVisible();
+  await expect(page.getByRole("contentinfo")).toContainText("not everywhere yet");
+
+  // Nobody checks whether a repository is private, so a person has to say it.
+  const repositories = page.getByRole("region", { name: "Your private repositories" });
+  await repositories.getByLabel("Address of a repository").fill("git@github.com:acme/app.git");
+  await repositories.getByRole("button", { name: "Add" }).click();
+  const private_ = page.getByRole("dialog", { name: "Does this repository belong to you, and is it private?" });
+  await accessible(page, "policy-repository");
+  await private_.getByRole("button", { name: "Yes, it is mine and private" }).click();
+  await expect(repositories).toContainText("github.com/acme/app, until");
+  await accessible(page, "policies-coverage");
+  await repositories.getByRole("button", { name: "Remove github.com/acme/app" }).click();
+  await expect(repositories.getByText("github.com/acme/app, until")).toHaveCount(0);
+
   await toggle.click();
   await expect(toggle).not.toBeChecked();
 });

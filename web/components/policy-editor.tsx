@@ -6,10 +6,10 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { stringify } from "yaml";
 
-import { call, useAction } from "@/lib/api";
-import { count, plural, time, visible } from "@/lib/format";
+import { call, useAction, useApi } from "@/lib/api";
+import { count, fullTime, plural, time, visible } from "@/lib/format";
 import { useCan } from "@/lib/me";
-import type { Policy, PolicyView, TestResult, TestSample } from "@/lib/types";
+import type { Policy, PolicyView, TestResult, TestSample, Trial } from "@/lib/types";
 
 import { Button } from "./ui/button";
 import { Select, Textarea } from "./ui/field";
@@ -35,22 +35,17 @@ conditions:
 action: require_approval
 message: "This agent read something sensitive before. Check what it sends, and to whom."
 `,
-  "Block sending after a sensitive read and content from outside": `name: block-sends-after-outside-content-and-sensitive-reads
-mode: monitor        # monitor or enforce
-conditions:
-  sends: likely
-  after:             # both, in any order
-    - tags: ["source:*"]
-    - tags: ["outside:*"]
-action: block
-message: "This agent read something sensitive, and also content that a stranger may have written."
-`,
 };
 const TEMPLATE = STARTS["Block email to other domains"];
 
 /** Blocks or holds calls, now or as soon as it is saved. */
 export function blocks({ enabled, mode, action }: Policy): boolean {
   return enabled && mode === "enforce" && (action === "block" || action === "require_approval");
+}
+
+/** Depends on what was read before or on what is sent, so it needs to see all that an agent does. */
+export function looksBack({ conditions }: Policy): boolean {
+  return "after" in conditions || "sends" in conditions;
 }
 
 export function toYaml(policy: Policy): string {
@@ -136,6 +131,9 @@ export function EnforceDialog({ policy, onClose }: { policy: Policy; onClose: ()
     gcTime: 0,
     refetchOnWindowFocus: false,
   });
+  const watches = "after" in policy.conditions;
+  const trial = useApi<Trial>(watches ? `policies/${policy.name}/trial` : null);
+  const waits = watches && !trial.data?.ready;
   const enforce = useAction(() => save(wanted), { said: `${policy.name} ${holds ? "now holds calls for a person" : "now blocks calls"}.`, done: onClose });
   return (
     <Confirm
@@ -145,13 +143,29 @@ export function EnforceDialog({ policy, onClose }: { policy: Policy; onClose: ()
       title={holds ? `Let ${policy.name} hold calls for a person?` : `Let ${policy.name} block calls?`}
       description="This is what it would have done."
       action="Enforce"
-      pending={!result.data || enforce.isPending}
+      pending={!result.data || waits || enforce.isPending}
       onConfirm={() => enforce.mutate()}
     >
+      {trial.data && <TrialResult trial={trial.data} holds={holds} />}
+      {trial.error && <p role="alert" className="text-primary">{trial.error.message}</p>}
       {result.data && <TestResults result={result.data} />}
       {result.isLoading && <p role="status">Testing on the calls of the last 7 days</p>}
       {result.error && <p role="alert" className="text-primary">{result.error.message}</p>}
     </Confirm>
+  );
+}
+
+/** What really happened while it watched. Recorded calls do not have what agents do with their own tools. */
+function TrialResult({ trial, holds }: { trial: Trial; holds: boolean }) {
+  const none = holds ? "You would not have been asked once" : "It would not have blocked anything";
+  const some = holds ? "You would have been asked" : "It would have blocked calls";
+  const often = trial.asked_per_day < 1 ? "less than once a day" : `${plural(Math.round(trial.asked_per_day), "time")} a day`;
+  return (
+    <div className="space-y-1 rounded-control border border-subtle bg-base p-4">
+      {trial.since && <p className="font-medium text-primary">{trial.asked === 0 ? none : `${some} ${often}`}{trial.ready ? "" : " so far"}.</p>}
+      {trial.since && <p>It has watched since {fullTime(trial.since)}, also what Claude Code does with its own tools.</p>}
+      {!trial.ready && <p className="text-primary">Let it watch for a day in monitor mode first, while you work as usual. Then you can enforce it.</p>}
+    </div>
   );
 }
 

@@ -302,6 +302,8 @@ export type Server = {
   status: ServerStatus;
   /** Where it passes on what it is given, if an administrator said so. */
   reach: Reach | null;
+  /** The code host that it works with, such as github.com. */
+  code_host: string | null;
   first_seen: string;
   last_seen: string;
 };
@@ -433,7 +435,19 @@ export type Policy = {
   message: string;
 };
 export type PolicyView = { policy: Policy; from_file: boolean; tested: boolean };
-export type PolicyList = { mode: Mode; problem?: string; policies: PolicyView[]; outdated?: string[] | null };
+export type AgentCoverage = { name: string; host: string; covered: boolean; says: string };
+export type PolicyList = {
+  mode: Mode;
+  problem?: string;
+  policies: PolicyView[];
+  outdated?: string[] | null;
+  /** Where policies apply that look at what was read before. Missing if there are none. */
+  coverage?: { everywhere: boolean; agents: AgentCoverage[]; strange_tools: string[] } | null;
+  unclear_remotes?: string[] | null;
+};
+export type Trial = { since: string | null; ready: boolean; asked: number; asked_per_day: number };
+export type PrivateRepository = { address: string; until: string };
+export type LostNotes = { id: string; agent: string | null; changed_at: string; reads: number };
 export type TestSample = {
   event_id: string;
   ts: string;
@@ -463,6 +477,8 @@ export type TestResult = {
 export type Overview = {
   since: string;
   mode: Mode;
+  /** Whether policies in force that look at what was read before see every connected agent. */
+  policies_everywhere: boolean | null;
   open_detections: Record<Severity, number>;
   active_agents: number;
   calls: number;

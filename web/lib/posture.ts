@@ -11,6 +11,7 @@ export function postureOf(data: Overview, storage?: string): Posture {
   if (high) return { level: "elevated", word: "Elevated", why: `${some(high, "high detection is", "high detections are")} open.` };
   if (data.pending_approvals) return { level: "waiting", word: "Waiting for you", why: `${some(data.pending_approvals, "action waits", "actions wait")} for a person.` };
   if (data.mode === "monitor") return { level: "watching", word: "Watching", why: "Nothing serious is open. Calls are recorded, and no policy blocks them." };
+  if (data.policies_everywhere === false) return { level: "watching", word: "Not everywhere yet", why: "Nothing serious is open. Policies about what was read before are enforced, but do not see everything that is connected. Open Policies to see what is missing." };
   return { level: "guarded", word: "Guarded", why: "Nothing serious is open, and policies can block calls." };
 }
 
