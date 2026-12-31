@@ -9,26 +9,48 @@ import { stringify } from "yaml";
 import { call, useAction } from "@/lib/api";
 import { count, plural, time, visible } from "@/lib/format";
 import { useCan } from "@/lib/me";
-import type { Policy, PolicyView, TestResult } from "@/lib/types";
+import type { Policy, PolicyView, TestResult, TestSample } from "@/lib/types";
 
 import { Button } from "./ui/button";
-import { Textarea } from "./ui/field";
+import { Select, Textarea } from "./ui/field";
 import { Confirm, Dialog } from "./ui/overlay";
 
-const TEMPLATE = `name: block-external-email
+const STARTS = {
+  "Block email to other domains": `name: block-external-email
 mode: monitor        # monitor or enforce
 scope:
   tools: ["*send*email*"]
 conditions:
   destination:
     not_domain: [example.com]
-action: block        # allow, alert or block
+action: block        # allow, alert, require_approval or block
 message: "External recipients need approval."
-`;
+`,
+  "Ask before sending after a sensitive read": `name: ask-before-sends-after-sensitive-reads
+mode: monitor        # monitor or enforce
+conditions:
+  sends: likely      # likely: known to send something outside. possible: also whatever could
+  after:             # what the agent read before, in the same window
+    tags: ["source:*"]
+action: require_approval
+message: "This agent read something sensitive before. Check what it sends, and to whom."
+`,
+  "Block sending after a sensitive read and content from outside": `name: block-sends-after-outside-content-and-sensitive-reads
+mode: monitor        # monitor or enforce
+conditions:
+  sends: likely
+  after:             # both, in any order
+    - tags: ["source:*"]
+    - tags: ["outside:*"]
+action: block
+message: "This agent read something sensitive, and also content that a stranger may have written."
+`,
+};
+const TEMPLATE = STARTS["Block email to other domains"];
 
-/** Blocks calls, now or as soon as it is saved. */
+/** Blocks or holds calls, now or as soon as it is saved. */
 export function blocks({ enabled, mode, action }: Policy): boolean {
-  return enabled && mode === "enforce" && action === "block";
+  return enabled && mode === "enforce" && (action === "block" || action === "require_approval");
 }
 
 export function toYaml(policy: Policy): string {
@@ -60,34 +82,53 @@ export function TestResults({ result }: { result: TestResult }) {
       ) : (
         <p className="text-primary">
           Of {plural(result.calls, "call")} in the last 7 days, it would have blocked {count(result.blocked)} and raised an alert for {count(result.alerted)}.
+          {result.held > 0 && ` It would have asked a person about ${count(result.held)}, or about ${result.held_per_day < 1 ? "less than one" : count(Math.round(result.held_per_day))} a day.`}
+        </p>
+      )}
+      {result.unclear.length > 0 && (
+        <p className="break-words">
+          These tools were used after a sensitive read, and Gatehold does not know whether they send anything: <span className="font-mono text-primary">{result.unclear.map((one) => `${one.tool} on ${one.server}`).join(", ")}</span>. Say where their servers reach in the <Link href="/inventory" target="_blank" className="rounded-control text-accent underline">inventory</Link>.
         </p>
       )}
       {result.not_checked > 0 && <p>{plural(result.not_checked, "call was", "calls were")} too long to have been recorded completely, and could not be checked.</p>}
       {result.truncated && <p>There were more calls than can be tested at once. Only the newest were.</p>}
-      {result.samples.length > 0 && (
-        <div tabIndex={0} role="region" aria-label="Calls that would have been blocked" className="max-h-56 overflow-auto">
+      <Samples label="Calls that would have been blocked" rows={result.samples} />
+      <Samples label="Calls that would have waited for a person" rows={result.held_samples} />
+    </div>
+  );
+}
+
+function Samples({ label, rows }: { label: string; rows: TestSample[] }) {
+  const looksBack = rows.some((one) => one.earlier.length > 0);
+  if (rows.length === 0) return null;
+  return (
+        <div tabIndex={0} role="region" aria-label={label} className="max-h-56 overflow-auto">
           <table className="w-full text-left text-table">
-            <thead className="text-xs text-muted"><tr>{["Time", "Agent", "Tool", "Arguments"].map((name) => <th key={name} scope="col" className="pr-4 pb-1 font-medium">{name}</th>)}</tr></thead>
+            <thead className="text-xs text-muted"><tr>{["Time", "Agent", "Tool", ...(looksBack ? ["After reading"] : []), "Arguments"].map((name) => <th key={name} scope="col" className="pr-4 pb-1 font-medium">{name}</th>)}</tr></thead>
             <tbody>
-              {result.samples.map((one) => (
+              {rows.map((one) => (
                 <tr key={one.event_id} className="border-t border-subtle">
                   <td className="py-1 pr-4 whitespace-nowrap tabular-nums">{time(one.ts)}</td>
                   <td className="pr-4">{one.agent}</td>
                   <td className="pr-4"><Link href={`/activity?open=${one.event_id}`} target="_blank" className="rounded-control font-mono text-primary hover:underline">{one.tool}</Link></td>
+                  {looksBack && <td className="pr-4"><span className="block max-w-48 truncate" title={one.earlier.map(readBefore).join("\n")}>{one.earlier[0] ? readBefore(one.earlier[0]) : ""}</span></td>}
                   <td><span className="block max-w-sm truncate font-mono text-xs">{visible(one.arguments)}</span></td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-      )}
-    </div>
   );
+}
+
+function readBefore({ tool, server, tags }: TestSample["earlier"][number]): string {
+  return visible(`${tool} on ${server}${tags.length ? `: ${tags.join(", ")}` : ""}`);
 }
 
 /** Shows what a policy would have blocked before it is allowed to. */
 export function EnforceDialog({ policy, onClose }: { policy: Policy; onClose: () => void }) {
   const wanted: Policy = { ...policy, enabled: true, mode: "enforce" };
+  const holds = policy.action === "require_approval";
   const result = useQuery({
     queryKey: ["policy-test", toYaml(wanted)],
     queryFn: () => test(toYaml(wanted)),
@@ -95,13 +136,13 @@ export function EnforceDialog({ policy, onClose }: { policy: Policy; onClose: ()
     gcTime: 0,
     refetchOnWindowFocus: false,
   });
-  const enforce = useAction(() => save(wanted), { said: `${policy.name} now blocks calls.`, done: onClose });
+  const enforce = useAction(() => save(wanted), { said: `${policy.name} ${holds ? "now holds calls for a person" : "now blocks calls"}.`, done: onClose });
   return (
     <Confirm
       open
       onClose={onClose}
       wide
-      title={`Let ${policy.name} block calls?`}
+      title={holds ? `Let ${policy.name} hold calls for a person?` : `Let ${policy.name} block calls?`}
       description="This is what it would have done."
       action="Enforce"
       pending={!result.data || enforce.isPending}
@@ -155,6 +196,12 @@ export function PolicyEditor({ view, onClose }: { view: PolicyView | null; onClo
         </>
       }
     >
+      {!view && (
+        <Select aria-label="Start from" value={Object.keys(STARTS).find((name) => STARTS[name as keyof typeof STARTS] === text) ?? ""} onChange={(event) => event.target.value && setText(STARTS[event.target.value as keyof typeof STARTS])}>
+          <option value="">Your own policy</option>
+          {Object.keys(STARTS).map((name) => <option key={name} value={name}>{name}</option>)}
+        </Select>
+      )}
       <Textarea
         aria-label="Policy as YAML"
         aria-invalid={problem ? true : undefined}
@@ -169,7 +216,7 @@ export function PolicyEditor({ view, onClose }: { view: PolicyView | null; onClo
         {problem ? (
           <><CircleAlert size={16} strokeWidth={1.75} className="mt-0.5 shrink-0 text-info" /><span className="min-w-0 break-words text-primary">{problem}</span></>
         ) : policy && untested ? (
-          <><CircleAlert size={16} strokeWidth={1.75} className="mt-0.5 shrink-0 text-info" /><span>This would block calls. Test it first, then save.</span></>
+          <><CircleAlert size={16} strokeWidth={1.75} className="mt-0.5 shrink-0 text-info" /><span>This would {policy.action === "block" ? "block" : "hold"} calls. Test it first, then save.</span></>
         ) : policy ? (
           <><CircleCheck size={16} strokeWidth={1.75} className="mt-0.5 shrink-0 text-success" /><span>Valid</span></>
         ) : (

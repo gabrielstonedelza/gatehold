@@ -19,7 +19,7 @@ import { Tabs } from "@/components/ui/tabs";
 import { call, query, useAction, useApi } from "@/lib/api";
 import { fullTime, plural, visible, words } from "@/lib/format";
 import { useCan, useNames } from "@/lib/me";
-import type { Agent, Server, ServerDetail, ServerPin, ServerStatus, Tool, ToolDetail } from "@/lib/types";
+import type { Agent, Reach, Server, ServerDetail, ServerPin, ServerStatus, Tool, ToolDetail } from "@/lib/types";
 import { useUrl } from "@/lib/url";
 
 const MOST = 500;
@@ -230,6 +230,7 @@ function ServerDrawer({ id, onClose }: { id: string | null; onClose: () => void 
                 <Fact name="First seen">{fullTime(data.first_seen)}</Fact>
                 <Fact name="Last seen">{fullTime(data.last_seen)}</Fact>
               </Facts>
+              <ReachChoice server={data} />
               <Section title={plural(data.tools.length, "tool")}>
                 <ul className="divide-y divide-subtle rounded-control border border-subtle">
                   {data.tools.map((tool) => (
@@ -262,6 +263,30 @@ function ServerDrawer({ id, onClose }: { id: string | null; onClose: () => void 
         />
       )}
     </>
+  );
+}
+
+const REACHES: Record<Reach, string> = {
+  nowhere: "Nowhere: it only works on this computer",
+  own: "Only our own systems, such as the company's chat",
+  outside: "Outside: it can send something to others",
+};
+
+/** For policies that hold what an agent sends. Gatehold cannot find it out by itself. */
+function ReachChoice({ server }: { server: ServerDetail }) {
+  const isAdmin = useCan("admin");
+  const change = useAction(
+    (reach: Reach | null) => call(`servers/${encodeURIComponent(server.id)}/reach`, { method: "PUT", json: { reach } }),
+    { said: "Saved." },
+  );
+  return (
+    <Section title="Where it passes things on">
+      <Select aria-label="Where it passes things on" disabled={!isAdmin || change.isPending} value={server.reach ?? ""} onChange={(event) => change.mutate((event.target.value || null) as Reach | null)}>
+        <option value="">Not known</option>
+        {(Object.keys(REACHES) as Reach[]).map((one) => <option key={one} value={one}>{REACHES[one]}</option>)}
+      </Select>
+      <p className="mt-2 text-xs text-muted">For policies about what an agent sends. Not known counts as outside where a policy asks for every possible send.</p>
+    </Section>
   );
 }
 

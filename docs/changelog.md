@@ -4,6 +4,17 @@ What changed in each version, and what to do about it. To upgrade, follow [Upgra
 
 ## Not released yet
 
+- **A theft of data can be stopped before the last step.** Policies can look at what the agent read before (`after`) and at whether
+  a call sends something (`sends`). One policy then holds an email, upload or `curl` once the agent has read a secret,
+  whichever server or tool it read it with. Nothing is held until you enforce such a policy. See
+  [Stop a theft before the last step](policies.md#stop-a-theft-before-the-last-step), which also says what it misses.
+  **To use it:** upgrade `gatehold wrap`, restart your agents, and run `gatehold install claude-code` again.
+- **It covers Claude Code's own tools:** `Read`, `Grep`, `Bash`, `WebFetch` and `WebSearch`, also in sessions that you resume or fork. Each
+  shell command takes about a twentieth of a second longer with the new hooks.
+- **Say where a server passes things on,** in the inventory.
+- **Approvals show everything:** all reasons for a call to wait, how many characters of long arguments are missing, what the agent
+  read before, and where the call sends something. An approval for the session can cover just one recipient.
+- **The console tests policies that ask a person before they are enforced,** as it did with those that block.
 - **A profile that only learns no longer raises `GH-09`,** "Agent keeps trying what its profile denies". It did when an
   agent used tools that nobody had approved yet, although nothing was refused. **Agents** no longer counts such calls as
   denied either.

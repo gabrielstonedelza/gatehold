@@ -1,6 +1,6 @@
 "use client";
 
-import { MoreHorizontal, Plus } from "lucide-react";
+import { CircleAlert, MoreHorizontal, Plus } from "lucide-react";
 import { useState } from "react";
 
 import { ModeChip, Tag } from "@/components/chips";
@@ -14,7 +14,7 @@ import { useCan } from "@/lib/me";
 import type { Policy, PolicyList, PolicyView } from "@/lib/types";
 import { useUrl } from "@/lib/url";
 
-const ACTIONS = { block: "Blocks", alert: "Raises an alert for", allow: "Always allows" };
+const ACTIONS = { block: "Blocks", require_approval: "Asks a person about", alert: "Raises an alert for", allow: "Always allows" };
 
 function about({ action, scope, conditions }: Policy): string {
   const list = (value: unknown) => (Array.isArray(value) ? value.join(", ") : String(value));
@@ -50,10 +50,17 @@ export default function Policies() {
       actions={canWrite && add}
     >
       <Loaded query={found}>
-        {({ policies }) =>
+        {({ policies, outdated }) =>
           policies.length === 0 ? (
             <Card><Empty title="No policies yet"><p>Gatehold reports what it finds suspicious without any. Write a policy to block or allow calls.</p>{canWrite && add}</Empty></Card>
           ) : (
+            <>
+            {outdated && outdated.length > 0 && (
+              <p role="status" className="mb-3 flex items-start gap-2 rounded-card border border-subtle bg-surface p-4">
+                <CircleAlert size={16} strokeWidth={1.75} className="mt-0.5 shrink-0 text-info" />
+                <span className="min-w-0 break-words text-primary">Restart the agents that use {outdated.join(", ")}. They still run an older Gatehold, which does not know policies about what was read before or what is sent.</span>
+              </p>
+            )}
             <ul className="space-y-3">
               {policies.map((view) => {
                 const { policy, from_file, tested } = view;
@@ -65,7 +72,7 @@ export default function Policies() {
                         <button onClick={() => setEdited(view)} className="rounded-control text-left font-mono text-table font-medium break-all text-primary hover:underline">{policy.name}</button>
                         {from_file && <Tag>from a file</Tag>}
                         {!policy.enabled && <Tag>off</Tag>}
-                        {policy.action === "block" && !tested && <Tag>not tested</Tag>}
+                        {(policy.action === "block" || policy.action === "require_approval") && !tested && <Tag>not tested</Tag>}
                       </div>
                       <p className="break-words">{about(policy)}</p>
                     </div>
@@ -88,6 +95,7 @@ export default function Policies() {
                 );
               })}
             </ul>
+            </>
           )
         }
       </Loaded>

@@ -38,6 +38,7 @@ Until Gatehold is set up, the API answers 503 to everyone without the administra
 | `GET /api/agents?needs_owner=true` | Agents, with their profile mode and owner |
 | `GET /api/servers?status=unapproved` | Servers, optionally by status |
 | `GET /api/servers/{id}` | One server with its tools, its agents and its current `revision` |
+| `PUT /api/servers/{id}/reach` | `{"reach": "nowhere"}`, `own`, `outside` or `null`: where it passes on what it is given. For [policies with `sends`](policies.md#stop-a-theft-before-the-last-step) |
 | `PATCH /api/servers/{id}` | `{"status": "approved", "revision": "..."}`, or `blocked` or `unapproved` |
 | `GET /api/tools?state=changed` | Tools, most recently changed first. States: `new`, `approved`, `changed` |
 | `GET /api/tools/{id}` | One tool with all versions of its definition |

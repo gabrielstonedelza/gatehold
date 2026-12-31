@@ -300,9 +300,12 @@ export type Server = {
   transport: "stdio" | "http";
   command_or_url: string;
   status: ServerStatus;
+  /** Where it passes on what it is given, if an administrator said so. */
+  reach: Reach | null;
   first_seen: string;
   last_seen: string;
 };
+export type Reach = "nowhere" | "own" | "outside";
 export type Tool = {
   id: string;
   server_id: string;
@@ -426,27 +429,35 @@ export type Policy = {
   mode: Mode;
   scope: Record<string, unknown>;
   conditions: Record<string, unknown>;
-  action: Decision;
+  action: Decision | "require_approval";
   message: string;
 };
 export type PolicyView = { policy: Policy; from_file: boolean; tested: boolean };
-export type PolicyList = { mode: Mode; problem?: string; policies: PolicyView[] };
+export type PolicyList = { mode: Mode; problem?: string; policies: PolicyView[]; outdated?: string[] | null };
+export type TestSample = {
+  event_id: string;
+  ts: string;
+  agent: string;
+  server: string;
+  tool: string;
+  arguments: string;
+  policy: string;
+  /** What the agent had read before, if the policy looks at that. */
+  earlier: { ts: number; server: string; tool: string; tags: string[]; event_id: string | null }[];
+};
 export type TestResult = {
   calls: number;
   blocked: number;
   alerted: number;
+  held: number;
   not_checked: number;
   truncated: boolean;
   policies: { policy: string; decided: number }[];
-  samples: {
-    event_id: string;
-    ts: string;
-    agent: string;
-    server: string;
-    tool: string;
-    arguments: string;
-    policy: string;
-  }[];
+  samples: TestSample[];
+  held_samples: TestSample[];
+  held_per_day: number;
+  /** Used after a sensitive read, on servers of which nobody has said where they reach. */
+  unclear: { server: string; tool: string; calls: number }[];
 };
 
 export type Overview = {

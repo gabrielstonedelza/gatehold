@@ -693,6 +693,31 @@ test("policies: checked, then tested, and only then enforced", async () => {
   await expect(toggle).not.toBeChecked();
 });
 
+test("policies: a person is asked about a send after a sensitive read", async () => {
+  await page.goto("/inventory");
+  await page.getByRole("button", { name: "files", exact: true }).click();
+  const reach = drawer().getByRole("combobox", { name: "Where it passes things on" });
+  await reach.selectOption("nowhere");
+  await expect(page.getByText("Saved.")).toBeVisible();
+  await expect(reach).toHaveValue("nowhere");
+  await accessible(page, "inventory-reach");
+
+  await page.goto("/policies?new=1");
+  await page.getByLabel("Start from").selectOption("Ask before sending after a sensitive read");
+  await page.getByRole("button", { name: "Test on the last 7 days" }).click();
+  await expect(page.getByText(/in the last 7 days, it would have blocked 0/)).toBeVisible();
+  await accessible(page, "policy-after");
+  await page.getByRole("button", { name: "Save" }).click();
+  const name = "ask-before-sends-after-sensitive-reads";
+  await expect(page.getByText("Asks a person about calls, under conditions")).toBeVisible();
+  const toggle = page.getByRole("switch", { name: `Enforce ${name}` });
+  await toggle.click();
+  await page.getByRole("dialog", { name: `Let ${name} hold calls for a person?` }).getByRole("button", { name: "Enforce" }).click();
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+});
+
 test("temporary access: approved for an hour, granted by hand, and revoked", async () => {
   const id = await askApproval("deploy_site");
   await page.goto("/approvals");

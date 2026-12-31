@@ -168,7 +168,7 @@ function RequestDrawer({ id, onClose, act, pending }: DrawerProps) {
         request && waiting && (
           <>
             <Button variant="primary" disabled={pending} onClick={() => act(request, "approve_once")}><Check size={16} strokeWidth={1.75} /> Approve once</Button>
-            <Button disabled={pending} onClick={() => act(request, "approve_session")}><CheckCheck size={16} strokeWidth={1.75} /> {isCode ? "Approve file for session" : request.bound ? "Approve recipient for session" : "Approve for session"}</Button>
+            <Button disabled={pending} onClick={() => act(request, "approve_session")}><CheckCheck size={16} strokeWidth={1.75} /> {isCode && !request.bound ? "Approve file for session" : request.bound ? (request.sends_to.length > 0 ? "Approve recipient for session" : "Approve this call for session") : "Approve for session"}</Button>
             {!isCode && !request.bound && <Button disabled={pending} onClick={() => act(request, "approve_hour")}><Clock size={16} strokeWidth={1.75} /> Approve for 1 hour</Button>}
             <Button variant="danger" disabled={pending} onClick={() => act(request, "deny")}><X size={16} strokeWidth={1.75} /> Deny</Button>
             <Button variant="danger" disabled={pending} onClick={() => act(request, "deny_and_kill")}><Power size={16} strokeWidth={1.75} /> Deny and kill session</Button>

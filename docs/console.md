@@ -183,6 +183,8 @@ All servers and tools that Gatehold has seen.
 
 - **Approve** a server after reading what its tools say. This also approves its tools as they are now.
 - **Block** a server to cut it off. Wrappers follow within about three seconds.
+- **Where it passes things on** tells policies whether a server can send something outside: nowhere, only to your own
+  systems, or outside. Gatehold cannot find that out by itself.
 - **Compare versions** shows how a tool's definition changed. Characters that people cannot see are shown as
   their number.
 - **Tool approval** lists tools that wait for an administrator, with detections about them.

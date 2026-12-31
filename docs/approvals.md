@@ -19,6 +19,15 @@ Nobody deciding within `GATEHOLD_APPROVAL_TIMEOUT_SECONDS` (120 by default, or t
 `GATEHOLD_APPROVAL_HOLD_SECONDS`, gets "Waiting for approval (ref APR-…)" instead, and passes once it
 tries the same call again after a person approved it. Every decision is in the audit log.
 
+## What you see
+
+- **Every reason** why the call waits, if there are several.
+- **The arguments,** with secrets removed. If they are too long, it says how many characters are missing.
+- **What the agent read before,** and where the call sends something, if a
+  [policy that looks back](policies.md#stop-a-theft-before-the-last-step) holds it. **Approve recipient for session** then
+  covers this tool to exactly these recipients, until the agent reads something else that is sensitive. Such a call cannot be
+  approved for an hour.
+
 ## Changes to code
 
 [Code Guard](code-guard.md#approve-a-change) asks here too. The agent is not kept waiting: it is told that a person
