@@ -310,11 +310,13 @@ def decide(policies: Iterable[Policy], call: Call) -> Ruling:
         if policy.action is PolicyAction.BLOCK:
             message = policy.message or f"Gatehold blocked this call (policy: {policy.name})."
             return Ruling(Decision.BLOCK, policy.name, message)
-    for policy in enforced:
-        reason = policy.message or f"The policy {policy.name} asks a person to approve it."
-        return Ruling(
-            Decision.ALLOW, policy.name, approval=ApprovalNeed(reason, policy=policy.name)
-        )
+    if enforced:
+        # All of them: a person who sees one harmless reason would not look for another.
+        reasons = [
+            p.message or f"The policy {p.name} asks a person to approve it." for p in enforced
+        ]
+        first = enforced[0].name
+        return Ruling(Decision.ALLOW, first, approval=ApprovalNeed(" ".join(reasons), policy=first))
     for action, decision in (
         (PolicyAction.BLOCK, Decision.ALERT),
         (PolicyAction.REQUIRE_APPROVAL, Decision.ALERT),

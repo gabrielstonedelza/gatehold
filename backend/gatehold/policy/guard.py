@@ -257,6 +257,27 @@ def _refuse(items: list[dict[str, Any]], rulings: list[Ruling]) -> Check:
     return Check(tuple(blocked), blocked=True, reply=reply)
 
 
+MAX_REASON = 1000
+"""What the server accepts. It refuses a longer one, and the call could not be approved."""
+
+
+def _both(first: ApprovalNeed | None, second: ApprovalNeed | None) -> ApprovalNeed | None:
+    """Everything that asks for approval, for the person who decides."""
+    need = first or second
+    if need is None:
+        return None
+    if first and second:
+        need = replace(
+            second,
+            reason=f"{first.reason} {second.reason}",
+            timeout_s=first.timeout_s,
+            rule_id=first.rule_id,
+        )
+    if len(need.reason) > MAX_REASON:
+        need = replace(need, reason=need.reason[: MAX_REASON - 1] + "…")
+    return need
+
+
 def _granted(snapshot: Snapshot, agent_id: str, call: Call) -> GrantRule | None:
     if not (grants := snapshot.grants.get(agent_id)):
         return None
@@ -463,7 +484,7 @@ class Guard:
             conversation.meter.add(size, tool, moment)
 
         # 8. Approval, which the profile asks for before any policy. A block wins over it.
-        need = None if decision is Decision.BLOCK else need or ruling.approval
+        need = None if decision is Decision.BLOCK else _both(need, ruling.approval)
         return replace(
             found,
             decision=decision,

@@ -40,6 +40,10 @@ class NoServerError(ValueError):
     """Only calls to an MCP server can be approved for an hour."""
 
 
+class BoundError(ValueError):
+    """A grant for an hour would not get past the policy that holds this call."""
+
+
 class Approvals:
     def __init__(
         self,
@@ -90,6 +94,8 @@ class Approvals:
                 .where(ApprovalRequest.agent_id == info.agent_id)
                 .where(ApprovalRequest.server_id == info.server_id)
                 .where(ApprovalRequest.tool_name == asked.tool)
+                # An approval for one recipient, or for another reason, does not cover this.
+                .where(col(ApprovalRequest.bound) == asked.bound)
             )
             for_session = db.exec(
                 same.where(ApprovalRequest.session_id == info.session_id)
@@ -127,6 +133,10 @@ class Approvals:
                 rule_id=asked.rule_id,
                 policy=asked.policy,
                 timeout_s=asked.timeout_s or self._timeout_s,
+                left_out=asked.left_out,
+                bound=asked.bound,
+                sends_to=list(asked.sends_to),
+                earlier=[read.model_dump(mode="json") for read in asked.earlier],
             )
             db.add(request)
             db.flush()
@@ -243,6 +253,8 @@ class Approvals:
                 raise NotFoundError("grants")
             if decision is ApprovalDecision.APPROVE_HOUR and request.server_id is None:
                 raise NoServerError
+            if decision is ApprovalDecision.APPROVE_HOUR and request.bound is not None:
+                raise BoundError
             server = db.get(McpServer, request.server_id) if request.server_id else None
             server_name = server.name if server else None
             request.state = RequestState.APPROVED if approved else RequestState.DENIED

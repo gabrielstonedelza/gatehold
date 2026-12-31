@@ -189,6 +189,13 @@ export type ApprovalRequest = {
   risk_summary: string;
   rule_id: string | null;
   policy: string | null;
+  /** Characters of the arguments that are not shown. */
+  left_out: number;
+  /** An approval for the session only covers these recipients, and none can be given for an hour. */
+  bound: boolean;
+  sends_to: string[];
+  /** What the agent read before, which is why this waits. */
+  earlier: { ts: number; server: string; tool: string; tags: string[]; event_id: string | null }[];
   state: ApprovalState;
   for_session: boolean;
   decided_by: string | null;

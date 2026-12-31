@@ -168,8 +168,8 @@ function RequestDrawer({ id, onClose, act, pending }: DrawerProps) {
         request && waiting && (
           <>
             <Button variant="primary" disabled={pending} onClick={() => act(request, "approve_once")}><Check size={16} strokeWidth={1.75} /> Approve once</Button>
-            <Button disabled={pending} onClick={() => act(request, "approve_session")}><CheckCheck size={16} strokeWidth={1.75} /> {isCode ? "Approve file for session" : "Approve for session"}</Button>
-            {!isCode && <Button disabled={pending} onClick={() => act(request, "approve_hour")}><Clock size={16} strokeWidth={1.75} /> Approve for 1 hour</Button>}
+            <Button disabled={pending} onClick={() => act(request, "approve_session")}><CheckCheck size={16} strokeWidth={1.75} /> {isCode ? "Approve file for session" : request.bound ? "Approve recipient for session" : "Approve for session"}</Button>
+            {!isCode && !request.bound && <Button disabled={pending} onClick={() => act(request, "approve_hour")}><Clock size={16} strokeWidth={1.75} /> Approve for 1 hour</Button>}
             <Button variant="danger" disabled={pending} onClick={() => act(request, "deny")}><X size={16} strokeWidth={1.75} /> Deny</Button>
             <Button variant="danger" disabled={pending} onClick={() => act(request, "deny_and_kill")}><Power size={16} strokeWidth={1.75} /> Deny and kill session</Button>
           </>
@@ -195,12 +195,35 @@ function RequestDrawer({ id, onClose, act, pending }: DrawerProps) {
                 <p className="mt-1 text-xs text-muted">{data.policy ? `Policy ${data.policy}` : `${data.code_change_id ? "Rule" : "Profile rule"} ${data.rule_id}`}</p>
               )}
             </Section>
+            {data.earlier.length > 0 && (
+              <Section title="What the agent read before">
+                <ul className="space-y-1">
+                  {data.earlier.map((read) => (
+                    <li key={`${read.ts}${read.tool}${read.event_id}`} className="break-words">
+                      At {fullTime(new Date(read.ts * 1000).toISOString())} with{" "}
+                      {read.event_id ? (
+                        <Link href={`/activity?open=${read.event_id}`} className="rounded-control font-mono text-accent hover:underline">{visible(read.tool)}</Link>
+                      ) : <span className="font-mono">{visible(read.tool)}</span>}
+                      {" "}on {visible(read.server)}{read.tags.length > 0 && <>: <span className="font-mono">{read.tags.join(", ")}</span></>}
+                    </li>
+                  ))}
+                </ul>
+              </Section>
+            )}
+            {data.bound && (
+              <Section title="Where it goes">
+                {data.sends_to.length > 0 ? (
+                  <ul>{data.sends_to.map((place) => <li key={place} className="break-all font-mono text-primary">{visible(place)}</li>)}</ul>
+                ) : <p>Gatehold cannot tell. Read the arguments. An approval covers only this exact call.</p>}
+              </Section>
+            )}
             {data.risk_summary && (
               <Section title="Risk">
                 <p className="break-words">{visible(data.risk_summary)}</p>
               </Section>
             )}
             <Section title={data.code_change_id ? "The change, with secrets removed" : "Arguments, with secrets removed"}>
+              {data.left_out > 0 && <p className="mb-2 text-primary">Too long to show: {data.left_out.toLocaleString("en")} characters are left out, and may hold anything.</p>}
               <Content label={data.code_change_id ? "Change" : "Arguments"} text={data.args_redacted || "{}"} />
             </Section>
             {data.code_change_id && <p>After you approve it, the agent has to do exactly the same again. Tell it to go on.</p>}

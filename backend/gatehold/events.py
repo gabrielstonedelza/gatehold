@@ -64,6 +64,18 @@ def client_type(name: str) -> ClientType:
     return ClientType.UNKNOWN if name == "unknown" else ClientType.CUSTOM
 
 
+class Earlier(BaseModel):
+    """An answer that the agent got before, which is why a later call waits."""
+
+    model_config = ConfigDict(frozen=True)
+
+    ts: float
+    server: str
+    tool: str
+    tags: list[str] = []
+    event_id: str | None = None
+
+
 @dataclass(frozen=True)
 class ApprovalNeed:
     """Why a call waits for a person, and for how long at most."""
@@ -73,6 +85,12 @@ class ApprovalNeed:
     """Nothing for the default."""
     rule_id: str | None = None
     policy: str | None = None
+    bound: str | None = None
+    """If set, an approval only covers calls with the same value: to the same recipients, after the
+    same reads."""
+    sends_to: tuple[str, ...] = ()
+    """The recipients, for the person who decides."""
+    earlier: tuple[Earlier, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -238,3 +256,8 @@ class Asked:
     rule_id: str | None = None
     policy: str | None = None
     timeout_s: int | None = None
+    left_out: int = 0
+    """Characters of the arguments that the person does not see."""
+    bound: str | None = None
+    sends_to: tuple[str, ...] = ()
+    earlier: tuple[Earlier, ...] = ()

@@ -17,8 +17,8 @@ from sqlmodel import Session as DbSession
 
 from gatehold.api.auth import Analyst, Viewer, check_bearer
 from gatehold.control import ApprovalDecision, RequestState
-from gatehold.events import Asked, Direction, SessionInfo
-from gatehold.store.approvals import DecidedError, NoServerError
+from gatehold.events import Asked, Direction, Earlier, SessionInfo
+from gatehold.store.approvals import BoundError, DecidedError, NoServerError
 from gatehold.store.inventory import NotFoundError
 from gatehold.store.models import Agent, ApprovalRequest, CodeChange, McpServer, Repo, now
 from gatehold.store.store import Store
@@ -50,6 +50,10 @@ class AskBody(BaseModel):
     rule_id: str | None = Field(default=None, max_length=100)
     policy: str | None = Field(default=None, max_length=100)
     timeout_s: int | None = Field(default=None, ge=10, le=86_400)
+    left_out: int = Field(default=0, ge=0)
+    bound: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    sends_to: tuple[Annotated[str, Field(max_length=500)], ...] = Field(default=(), max_length=50)
+    earlier: tuple[Earlier, ...] = Field(default=(), max_length=20)
 
 
 class Waiting(BaseModel):
@@ -68,7 +72,11 @@ def _waiting(request: ApprovalRequest) -> Waiting:
 @router.post("/approval-requests", include_in_schema=False)
 async def ask(body: AskBody, request: Request, store: Stored) -> Waiting:
     check_bearer(request, request.app.state.ingest_token)
-    asked = Asked(**body.model_dump(exclude={"session"}), session=body.session)
+    asked = Asked(
+        **body.model_dump(exclude={"session", "earlier"}),
+        session=body.session,
+        earlier=body.earlier,
+    )
     found = await to_thread.run_sync(store.approvals.ask, asked)
     return _waiting(found)
 
@@ -123,6 +131,14 @@ class ApprovalView(BaseModel):
     policy: str | None
     state: RequestState
     for_session: bool
+    left_out: int
+    """Characters of the arguments that are not shown."""
+    bound: bool
+    """An approval for the session covers only these recipients, until the agent reads something
+    else that is sensitive. It cannot be approved for an hour."""
+    sends_to: list[str]
+    earlier: list[Earlier]
+    """What the agent read before, which is why this call waits."""
     decided_by: str | None
     decided_at: datetime | None
     recent: list[RecentCall] = []
@@ -150,7 +166,8 @@ def _views(store: Store, found: list[ApprovalRequest]) -> list[ApprovalView]:
         server = servers.get(r.server_id) if r.server_id else None
         views.append(
             ApprovalView(
-                **r.model_dump(),
+                **r.model_dump(exclude={"bound"}),
+                bound=r.bound is not None,
                 expires_at=r.ts + timedelta(seconds=r.timeout_s),
                 agent=agent.name if agent else r.agent_id,
                 server=server.name if server else repos.get(r.id) or r.server_id or "",
@@ -205,6 +222,12 @@ async def decide(
     except NoServerError:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "Only a tool can be approved for an hour."
+        ) from None
+    except BoundError:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "This call waits because of what the agent read before. Approve it once, or for the "
+            "session.",
         ) from None
     except DecidedError as error:
         raise HTTPException(status.HTTP_409_CONFLICT, f"It is {error} already.") from None

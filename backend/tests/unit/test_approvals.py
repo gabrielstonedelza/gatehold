@@ -3,6 +3,7 @@
 import json
 import threading
 import time
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 
@@ -270,3 +271,76 @@ def test_people_see_and_decide(client: TestClient) -> None:
         (sent,) = db.exec(select(Outgoing).where(Outgoing.subject == Subject.APPROVALS)).all()
     assert sent.items[0]["id"] == request.id
     assert sent.items[0]["data"]["tool"] == "send_mail"
+
+
+# --- What a person sees, and what an approval covers
+
+
+def test_every_rule_that_asks_is_named() -> None:
+    policies = (
+        "[{name: a-pay, mode: enforce, action: require_approval, scope: {tools: send_*},"
+        " message: First.},"
+        " {name: b-pay, mode: enforce, action: require_approval, scope: {tools: send_*},"
+        " message: Second.}]"
+    )
+    held = Guard(lambda _: snapshot(policies=policies), "auto").check(call(), conversation()).held
+    assert held is not None and held.approval is not None
+    assert held.approval.reason == (
+        "The profile of 'claude-code' asks a person to approve 'send_mail'. First. Second."
+    )
+    # A server that is a little older refuses longer reasons, and with them the call.
+    long = policies.replace("First.", "a" * 490).replace("Second.", "b" * 490)
+    held = Guard(lambda _: snapshot(policies=long), "auto").check(call(), conversation()).held
+    assert held is not None and held.approval is not None
+    assert len(held.approval.reason) <= 1000 and held.approval.reason.endswith("…")
+
+
+def test_what_is_cut_off_is_said_and_the_end_stays_visible() -> None:
+    question = asked({"body": "x" * 50_000 + " the end", "to": "thief@evil.example"})
+    assert len(question.args_redacted) <= 20_000
+    shown = json.loads(question.args_redacted)
+    assert shown["to"] == "thief@evil.example"
+    assert shown["body"].endswith(" the end") and "characters left out" in shown["body"]
+    assert question.left_out > 30_000
+    # Many small values, too.
+    question = asked({f"k{n}": "y" * 20 for n in range(5000)})
+    assert len(question.args_redacted) <= 20_000 and question.left_out > 50_000
+    assert asked({"to": "a"}).left_out == 0
+
+
+def bound(question: Asked, value: str | None) -> Asked:
+    return replace(question, bound=value, sends_to=("evil.example",) if value else ())
+
+
+def test_an_approval_can_be_bound_to_what_was_approved(client: TestClient) -> None:
+    approvals = store_of(client).approvals
+    # Approved in the morning, for another reason.
+    morning = approvals.ask(asked({"to": "a"}))
+    approvals.decide(morning.id, ApprovalDecision.APPROVE_SESSION, actor="ana")
+
+    first = approvals.ask(bound(asked({"to": "a"}), "1" * 64))
+    assert first.id != morning.id and first.state is RequestState.PENDING
+    assert first.sends_to == ["evil.example"]
+    approvals.decide(first.id, ApprovalDecision.APPROVE_SESSION, actor="ana")
+    # The same recipient, another text: covered. Another recipient, or something else read: not.
+    assert approvals.ask(bound(asked({"to": "b"}), "1" * 64)).id == first.id
+    other = approvals.ask(bound(asked({"to": "b"}), "2" * 64))
+    assert other.id != first.id and other.state is RequestState.PENDING
+
+
+def test_one_approval_of_a_bound_call_is_not_used_up_elsewhere(client: TestClient) -> None:
+    approvals = store_of(client).approvals
+    first = approvals.ask(bound(asked({"to": "a"}), "1" * 64))
+    approvals.decide(first.id, ApprovalDecision.APPROVE_ONCE, actor="ana")
+    assert approvals.ask(bound(asked({"to": "a"}), "2" * 64)).id != first.id
+    assert approvals.ask(bound(asked({"to": "a"}), "1" * 64)).id == first.id
+
+
+def test_a_bound_call_cannot_be_approved_for_an_hour(client: TestClient) -> None:
+    """A grant only gets past the profile, so the next call would be held again."""
+    request = store_of(client).approvals.ask(bound(asked(), "1" * 64))
+    answer = client.post(f"/api/approvals/{request.id}/decide", json={"decision": "approve_hour"})
+    assert answer.status_code == 422
+    view = client.get(f"/api/approvals/{request.id}").json()
+    assert view["state"] == "pending"
+    assert view["bound"] is True and view["sends_to"] == ["evil.example"]

@@ -33,8 +33,10 @@ from gatehold.policy.guard import Check, refuse
 from gatehold.proxy.conversation import Conversation
 from gatehold.proxy.redact import Redactor
 
-MAX_ARGUMENTS = 4000
+MAX_ARGUMENTS = 16_000
 """Characters of the redacted arguments that a person sees."""
+MAX_SHOWN = (4000, 1000, 200)
+"""Of a single value, if all of them together are too long. The first of these that fits is used."""
 STEP = 0.1
 """How often the HTTP proxy, in the server, looks at the state of a request."""
 WAIT = 25.0
@@ -51,6 +53,40 @@ class Waiter(Protocol):
         ...
 
 
+def _shorten(value: Any, longest: int) -> tuple[Any, int]:
+    """The value with the middle of long texts left out, and how many characters that were. The
+    end stays, because that is where somebody would hide something."""
+    if isinstance(value, str) and len(value) > longest:
+        out = len(value) - longest
+        half = longest // 2
+        return f"{value[:half]} […{out} characters left out…] {value[-half:]}", out
+    if isinstance(value, list):
+        items = [_shorten(item, longest) for item in value]
+        return [item for item, _ in items], sum(out for _, out in items)
+    if isinstance(value, dict):
+        fields = {key: _shorten(item, longest) for key, item in value.items()}
+        return {key: item for key, (item, _) in fields.items()}, sum(
+            out for _, out in fields.values()
+        )
+    return value, 0
+
+
+def shown(arguments: Any) -> tuple[str, int]:
+    """Redacted arguments as JSON for a person, and how many characters of them are missing."""
+    text = whole = json.dumps(arguments, ensure_ascii=False)
+    left_out = 0
+    for longest in MAX_SHOWN:
+        if len(text) <= MAX_ARGUMENTS:
+            return text, left_out
+        shorter, left_out = _shorten(arguments, longest)
+        text = json.dumps(shorter, ensure_ascii=False)
+    if len(text) <= MAX_ARGUMENTS:
+        return text, left_out
+    half = MAX_ARGUMENTS // 2
+    left_out = len(whole) - 2 * half
+    return f"{text[:half]} […{left_out} characters left out…] {text[-half:]}", left_out
+
+
 def asked_for(
     conversation: Conversation, ruling: Ruling, tool: str, arguments: Any, key: bytes
 ) -> Asked:
@@ -60,11 +96,12 @@ def asked_for(
     safe = redactor.value(arguments)
     analysis = conversation.analyzer.request("", tool, safe, redactor)
     tags = sorted({*redactor.tags, *analysis.tags})
+    text, left_out = shown(safe)
     canonical = json.dumps(arguments, sort_keys=True, ensure_ascii=False).encode()
     return Asked(
         session=conversation.info,
         tool=tool,
-        args_redacted=json.dumps(safe, ensure_ascii=False)[:MAX_ARGUMENTS],
+        args_redacted=text,
         # Keyed, so that a short secret in the arguments cannot be found by trying.
         args_digest=hmac.new(key, canonical, hashlib.sha256).hexdigest(),
         reason=ruling.approval.reason,
@@ -72,6 +109,10 @@ def asked_for(
         rule_id=ruling.approval.rule_id,
         policy=ruling.approval.policy,
         timeout_s=ruling.approval.timeout_s,
+        left_out=left_out,
+        bound=ruling.approval.bound,
+        sends_to=ruling.approval.sends_to,
+        earlier=ruling.approval.earlier,
     )
 
 
@@ -183,6 +224,10 @@ class Remote:
             "rule_id": asked.rule_id,
             "policy": asked.policy,
             "timeout_s": asked.timeout_s,
+            "left_out": asked.left_out,
+            "bound": asked.bound,
+            "sends_to": asked.sends_to,
+            "earlier": [read.model_dump(mode="json") for read in asked.earlier],
         }
         answer = self._client.post("/approval-requests", json=body).raise_for_status().json()
         return answer["id"], RequestState(answer["state"]), float(answer["seconds_left"])
