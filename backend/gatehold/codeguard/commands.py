@@ -253,6 +253,8 @@ def _bypass(run: _Run) -> str | None:
         return _git_bypass(run.arguments)
     if run.name == "gatehold" and run.arguments[:1] in (["uninstall"], ["install"]):
         return "it changes how Gatehold checks this agent"
+    if run.name == "gatehold" and run.arguments[:2] == ["notify", "off"]:
+        return "it hides from the person what Gatehold blocks"
     package = any(word in ("gatehold", "gatehold-hook") for word in run.arguments)
     if package and {"uninstall", "remove"} & set(run.arguments):
         return "it removes Gatehold"

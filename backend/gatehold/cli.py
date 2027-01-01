@@ -778,6 +778,37 @@ def override(
         webbrowser.open(address)
 
 
+class NotifyChoice(StrEnum):
+    ON = "on"
+    OFF = "off"
+    TEST = "test"
+
+
+@app.command()
+def notify(
+    choice: Annotated[NotifyChoice, typer.Argument(help="Show one now, or turn them on or off.")],
+) -> None:
+    """Notifications on this computer when Gatehold blocks something or needs your decision."""
+    from gatehold import notify as notices
+
+    if choice is not NotifyChoice.TEST:
+        notices.switch(choice is NotifyChoice.ON)
+        typer.echo(f"Notifications on this computer are {choice.value}.")
+        return
+    if not notices.possible():
+        raise _fail("This computer has no screen that Gatehold can show notifications on.")
+    if not notices.enabled():
+        raise _fail("Notifications are off. Run: gatehold notify on")
+    typer.echo("Look at your screen. Nothing was blocked: this is only a test.")
+    notices.ask(
+        "This is a test",
+        "Gatehold shows a notification like this when it blocks something or needs your decision.",
+        [notices.CLOSE],
+        30,
+        lambda: True,
+    )
+
+
 @uninstall_app.command("git")
 def uninstall_git(everywhere: Everywhere = False) -> None:
     """Remove the git hooks, and put back those that were there before."""

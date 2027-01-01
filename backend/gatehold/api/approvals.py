@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session as DbSession
 
 from gatehold.api.auth import Analyst, Viewer, check_bearer
+from gatehold.config import Settings
 from gatehold.control import ApprovalDecision, RequestState
 from gatehold.events import Asked, Direction, Earlier, SessionInfo
 from gatehold.store.approvals import BoundError, DecidedError, NoServerError
@@ -27,6 +28,8 @@ router = APIRouter()
 
 STEP = 0.1
 RECENT_CALLS = 10
+NOTIFICATION = "computer notification"
+"""Who decided, if somebody rejected a request without opening the console."""
 
 
 def _store(request: Request) -> Store:
@@ -107,6 +110,28 @@ def take(request_id: str, request: Request, store: Stored) -> dict[str, bool]:
     """Before the call goes on. An approval lets one call out."""
     check_bearer(request, request.app.state.ingest_token)
     return {"taken": store.approvals.take(request_id)}
+
+
+@router.post("/approval-requests/{request_id}/reject", include_in_schema=False)
+def reject(request_id: str, request: Request, store: Stored) -> dict[str, str]:
+    """From the notification on a person's computer. There is no such way to approve: agents can
+    read the token that this takes."""
+    check_bearer(request, request.app.state.ingest_token)
+    try:
+        decided = store.approvals.decide(request_id, ApprovalDecision.DENY, actor=NOTIFICATION)
+    except NotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such request.") from None
+    except DecidedError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"It is {error} already.") from None
+    return {"id": decided.id, "state": decided.state.value}
+
+
+@router.get("/notifications/console", include_in_schema=False)
+def console(request: Request) -> dict[str, str]:
+    """Where a notification leads to."""
+    check_bearer(request, request.app.state.ingest_token)
+    settings: Settings = request.app.state.settings
+    return {"address": str(settings.console_url).rstrip("/")}
 
 
 # --- For people

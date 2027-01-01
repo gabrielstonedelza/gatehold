@@ -4,6 +4,10 @@ What changed in each version, and what to do about it. To upgrade, follow [Upgra
 
 ## Not released yet
 
+- **A notification on your computer when something is blocked or needs your decision,** also when the console is closed. You can
+  reject there, and **Approve…** opens the request in the console. For Claude Code and `gatehold wrap`, on macOS and Linux.
+  See [Notifications on your computer](approvals.md#notifications-on-your-computer). **To get it:** upgrade `gatehold` on the
+  computer where your agents run, and restart them. `gatehold notify off` turns it off.
 - **A theft of data can be stopped before the last step.** Policies can look at what the agent read before (`after`) and at whether
   a call sends something (`sends`). One policy then holds an email, upload, push or `curl` once the agent has read a secret,
   whichever server or tool it read it with. You approve each send by itself. Nothing is held until you enforce such a policy. See

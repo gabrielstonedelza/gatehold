@@ -14,6 +14,7 @@ def isolated_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
         if name.startswith("GATEHOLD_"):
             monkeypatch.delenv(name)
     monkeypatch.setenv("PYTHON_KEYRING_BACKEND", "keyring.backends.fail.Keyring")
+    monkeypatch.setenv("GATEHOLD_NOTIFY", "off")  # nothing on the developer's screen
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
 
 

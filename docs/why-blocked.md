@@ -29,6 +29,8 @@ hashed credential, and keep secrets out of the code.
 | "Stopped this commit" | The same as blocked. You can also commit with `git commit --no-verify`, which only people may do. It is still on record |
 | A failed pull request check | A person approves or overrides it under **Code** in the console and runs the check again. Without a Gatehold server, someone who may merge decides |
 
+If this is your own computer, Gatehold also shows a [notification](approvals.md#notifications-on-your-computer) that leads there.
+
 An agent cannot let its own change happen. The console needs a person who confirms it is them.
 
 ## When it is wrong

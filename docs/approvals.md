@@ -27,6 +27,33 @@ tries the same call again after a person approved it. Every decision is in the a
   [policy that looks back](policies.md#stop-a-theft-before-the-last-step) holds it. Such a call can
   only be approved once.
 
+## Notifications on your computer
+
+When Gatehold blocks something or needs your decision, a window appears on your screen, whatever you are doing and
+whether or not the console is open:
+
+| Button | What it does |
+|---|---|
+| **Reject** | Denies the request at once |
+| **Approve…** | Opens the request in the console, where you approve it |
+| **Later** | Closes the window. The request still waits under **Approvals** |
+
+If something was blocked and there is nothing to decide, it offers **See why** instead.
+
+- **Approving always takes the console.** An agent on your computer can do what a notification can, so it could otherwise
+  approve its own calls. Rejecting is safe.
+- **If you do not answer** within five minutes, or before the time runs out, a line stays in your computer's list of notifications. If you
+  decide in the console first, the window closes.
+- **The same thing is shown once in 10 minutes.** At most one window is open, and if many wait, the rest become one line each.
+- **No secrets are shown,** and no commands or code: only the agent, the tool or file, and the reason.
+
+Try it with `gatehold notify test`, and turn it off on this computer with `gatehold notify off`. Agents that Code Guard checks
+may not turn it off.
+
+**Where it works:** macOS, and Linux desktops with `notify-send` from libnotify 0.8 or newer. It covers Claude Code with [Code Guard](code-guard.md)
+and servers that run through `gatehold wrap`. It does not cover remote servers that agents reach through Gatehold's own address, or Windows:
+look in the console for those.
+
 ## Changes to code
 
 [Code Guard](code-guard.md#approve-a-change) asks here too. The agent is not kept waiting: it is told that a person
