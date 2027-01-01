@@ -1,6 +1,6 @@
 # Upgrade
 
-From 0.1 to 0.4. The upgrade changes nothing that your agents notice: every new control starts off, or
+From 0.1 or later to 0.5. The upgrade changes nothing that your agents notice: every new control starts off, or
 only watches, until you turn it on. Then it leads to a first agent that may only do what it needs, in
 about ten minutes.
 
@@ -18,27 +18,36 @@ Keep `.env` as well, somewhere else. [Run and maintain](operate.md#back-up) has 
 
 ## 2. Update
 
-Get the new version of the folder, then:
+**If you installed Gatehold with its install command,** run that command again. It keeps your data and updates both the server and
+the `gatehold` command on this computer:
+
+```bash
+curl -fsSL https://github.com/gabrielstonedelza/gatehold/releases/latest/download/install.sh | sh
+```
+
+Then restart your agents. If you use [Code Guard](code-guard.md) in Claude Code, also run `gatehold install claude-code` again.
+
+**If you run Gatehold from its source,** get the new version of the folder, then:
 
 ```bash
 docker compose up --build --detach --wait
 uv tool install --reinstall ./backend
 ```
 
-**Run the second line on every computer where `gatehold wrap` runs.** For the servers it starts, the
+**Update the `gatehold` command on every computer where `gatehold wrap` runs.** For the servers it starts, the
 wrapper is what refuses calls, and a wrapper of 0.1 only knows policies: kill switches, tool approval,
 profiles, grants, caps and approvals do not reach agents that still use it, even where the console says
 they are enforced. Until then such a wrapper keeps working, and its agents are recorded as before.
 Remote servers behind the HTTP proxy need no update.
 
 The server brings its database up to date when it starts, in one step that either succeeds completely or
-changes nothing. When it is done, `docker compose logs gatehold` shows `started` with `version=0.4.0`.
+changes nothing. When it is done, `docker compose logs gatehold` shows `started` with `version=0.5.0`.
 
 ## 3. What is different now
 
 Nothing that 0.1 allowed is refused after the upgrade:
 
-| New in 0.2, 0.3 and 0.4 | After the upgrade | On a new installation |
+| New since 0.1 | After the upgrade | On a new installation |
 |---|---|---|
 | [Profiles](profiles.md) | Every agent has one in `learning` mode, with no rules: it blocks nothing | The same |
 | [Tool approval](tool-approval.md) | `monitor`: tools that nobody approved are allowed, with an alert. Tools you approved in 0.1 stay approved | What was chosen in setup |
@@ -47,7 +56,8 @@ Nothing that 0.1 allowed is refused after the upgrade:
 | [Agents without an enrollment token](people.md#enrolling-agents) | Allowed | Allowed |
 | [Agent register](register.md) | Every agent, without an owner | The same |
 | [Temporary access](grants.md), [simulation](simulation.md), [reports](reports.md), [AI-BOM](aibom.md), [templates](templates.md) | Available, used only when someone does | The same |
-| [Policies that look back](policies.md#stop-a-theft-before-the-last-step), after 0.4 | None until you write one. Before you do, run `gatehold install claude-code` again and restart your agents. Servers that you approved before count as sends until you say where they reach. If you have a [catalog](detections.md) of your own, write `internal_remotes` with host and owner, such as `github.com/acme` | The same |
+| [Policies that look back](policies.md#stop-a-theft-before-the-last-step), new in 0.5 | None until you write one. Before you do, run `gatehold install claude-code` again and restart your agents. Servers that you approved before count as sends until you say where they reach. If you have a [catalog](detections.md) of your own, write `internal_remotes` with host and owner, such as `github.com/acme` | The same |
+| [Notifications on your computer](approvals.md#notifications-on-your-computer), new in 0.5 | On, where your agents run. They show what is blocked or waits, and change nothing else. `gatehold notify off` turns them off | The same |
 | [Code Guard](code-guard.md) | Does nothing until you run `gatehold install claude-code` or `gatehold install git` | The same |
 | [Daily report](reports.md#the-daily-report) and alarm | On. The report is filed on your Gatehold and sent nowhere | The same |
 

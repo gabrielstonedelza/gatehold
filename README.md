@@ -6,7 +6,7 @@ Gatehold is a self-hosted security monitor for AI agent tool activity (MCP serve
 calls). [GATEHOLD_SPEC.md](GATEHOLD_SPEC.md) is the full specification and build plan, and
 [GATEHOLD_SPEC_ADDENDUM_01.md](GATEHOLD_SPEC_ADDENDUM_01.md) adds the control layer.
 
-**Status:** 0.4.0, [what changed](docs/changelog.md). Gatehold relays and records MCP traffic, keeps an
+**Status:** 0.5.0, [what changed](docs/changelog.md). Gatehold relays and records MCP traffic, keeps an
 inventory of agents, servers and tools, and reports threats. It limits each agent to what it needs, holds
 risky calls for a person, blocks what your policies forbid, and can stop an agent at once. [Code Guard](docs/code-guard.md)
 checks the code that agents write. People work on

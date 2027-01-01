@@ -2,7 +2,7 @@
 
 Gatehold sits between AI agents and their tools, sees what passes, and can stop it. That makes it
 useful to an attacker as well. This page says what it protects, against whom, how, and where that ends.
-Checked against the code of version 0.4.0.
+Checked against the code of version 0.5.0.
 
 ## What is worth protecting
 
@@ -78,6 +78,7 @@ Checked against the code of version 0.4.0.
 | Using the MCP address `/mcp/NAME` | Websites are refused by their `Origin`. The remote server still asks for the agent's credentials | **The address has no login of its own.** Anyone who can reach it can use a remote server that asks for no credentials, and can add made-up activity. Let only your agents reach it |
 | Guessing passwords | Argon2id, a second factor for every password, locks that double after 5 wrong tries, and 20 tries per 15 minutes from one address. All in the audit log | Anyone can lock an account whose address they know. Passkeys still work then |
 | A computer left unlocked | Logins end after 30 minutes without use. Changes to people, tokens, exporters, the AI key and enforced policies need a passkey or code from the last 5 minutes | Whoever sits there can still read for a while |
+| An agent approving its own calls through the [notification](approvals.md#notifications-on-your-computer) on the computer | It can only reject. Approving opens the console, where a person has to be logged in | An agent can reject a request that waits. The audit log says that it came from a notification |
 | An agent claiming to be another | Optional enrollment tokens decide an agent's name, and the HTTP proxy can refuse agents without one | Off by default |
 | Other websites acting for someone who is logged in | `SameSite=Strict` cookies, a required header, and checked `Host` and `Origin`. Websites cannot send the header, so this stands in for CSRF tokens, as OWASP accepts | |
 | Clickjacking and injected scripts | No framing, and scripts only with a nonce | |

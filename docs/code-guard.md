@@ -180,7 +180,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: gabrielstonedelza/gatehold@v0.4.0
+      - uses: gabrielstonedelza/gatehold@v0.5.0
         with:
           server: ${{ vars.GATEHOLD_URL }}
           token: ${{ secrets.GATEHOLD_TOKEN }}
