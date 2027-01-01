@@ -27,7 +27,8 @@ from gatehold.config import Settings
 from gatehold.control import RequestState
 from gatehold.engine.analyze import Analyzer
 from gatehold.engine.catalog import Catalog
-from gatehold.events import Transport
+from gatehold.events import Decision, Ruling, Transport
+from gatehold.notify import tell
 from gatehold.policy.files import named_files
 from gatehold.policy.guard import Check, Guard, Snapshot, Source, refuse, subject
 from gatehold.policy.pins import observe_command
@@ -116,6 +117,29 @@ def _held_key(message: dict[str, Any]) -> str:
     return json.dumps(message.get("id")) if "method" in message else f"answer {message.get('id')}"
 
 
+def _tell(
+    line: bytes, conversation: Conversation, ruling: Ruling | None, request: str | None = None
+) -> None:
+    """Shows the person that a call was blocked or waits, without waiting for them."""
+    try:
+        if ruling is None:
+            return
+        tool, _ = subject(json.loads(line), conversation) or ("", None)
+        what = f"{tool or 'a message'} on {conversation.server_name}"
+        why = ruling.message
+        path = "/activity?decision=block"
+        if request and ruling.approval:
+            why, path = ruling.approval.reason, f"/approvals?open={request}"
+        tell(what, why, by="wrap", agent=conversation.info.agent_name,
+             notice={"path": path, "request": request})  # fmt: skip
+    except Exception as error:
+        log.error("not_notified", error=type(error).__name__)
+
+
+def _blocking(check: Check) -> Ruling | None:
+    return next((one for one in check.rulings if one.decision is Decision.BLOCK), None)
+
+
 def _hold(
     line: bytes,
     check: Check,
@@ -132,12 +156,19 @@ def _hold(
     message = json.loads(line)
     key = _held_key(message)
     cancelled = holder.held.get(key) or threading.Event()
+    outcome = None
     try:
         tool, arguments = subject(message, conversation) or ("", None)
         folder = str(Path.cwd())  # the server's too
         files = named_files(arguments, folder)
         asked = asked_for(conversation, ruling, tool, arguments, holder.key, files)
-        outcome = hold(holder.waiter, asked, longest=holder.longest, cancelled=cancelled)
+        outcome = hold(
+            holder.waiter,
+            asked,
+            longest=holder.longest,
+            cancelled=cancelled,
+            waits=partial(_tell, line, conversation, ruling),
+        )
         stopped = guard.stopped(conversation) if outcome.state is RequestState.APPROVED else None
         if stopped is None and named_files(arguments, folder) != files:
             stopped = (
@@ -161,6 +192,8 @@ def _hold(
         target.write(final.instead + b"\n")
     elif final.reply and not cancelled.is_set():
         output.write(final.reply + b"\n")
+    if final.blocked and outcome is None:
+        _tell(line, conversation, _blocking(final))  # nobody could be asked
     if recorder:
         recorder.record(conversation, line, from_agent=True, rulings=final.rulings)
 
@@ -204,6 +237,8 @@ def _relay_agent(
             target.write(check.instead + b"\n")
         elif check.reply:
             output.write(check.reply + b"\n")
+        if check.blocked:
+            _tell(line, conversation, _blocking(check))
         if recorder:
             recorder.record(conversation, line, from_agent=True, rulings=check.rulings)
 

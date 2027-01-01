@@ -126,6 +126,7 @@ def place(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Place]:
         "GATEHOLD_PORT": str(free_port()),
         "GATEHOLD_ENCRYPTION_KEY": "only-for-these-tests-" * 2,
         "GATEHOLD_KNOWN_AGENTS": KNOWN_AGENTS,
+        "GATEHOLD_NOTIFY": "off",
         "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
         "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com",
         "GIT_CONFIG_NOSYSTEM": "1",

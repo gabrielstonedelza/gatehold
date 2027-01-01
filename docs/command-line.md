@@ -33,6 +33,11 @@ it may happen.
 gatehold override CG-7KQ2M9XA --reason "Test account, only in the demo"
 ```
 
+## gatehold notify
+
+`gatehold notify test` shows a [notification](approvals.md#notifications-on-your-computer) on this computer, as you get one when something is
+blocked or needs your decision. `gatehold notify off` turns them off on this computer, and `gatehold notify on` turns them on again.
+
 ## gatehold review
 
 Checks what a pull request changes with [Code Guard](code-guard.md#pull-requests), and fails if a change in it is

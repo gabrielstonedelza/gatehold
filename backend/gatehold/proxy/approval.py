@@ -186,13 +186,21 @@ def settle(raw: bytes, check: Check, outcome: Outcome, stopped: str | None = Non
 
 
 def hold(
-    waiter: Waiter, asked: Asked, *, longest: float | None, cancelled: threading.Event
+    waiter: Waiter,
+    asked: Asked,
+    *,
+    longest: float | None,
+    cancelled: threading.Event,
+    waits: Callable[[str], None] = lambda _request_id: None,
 ) -> Outcome:
-    """Wait for a decision, in a thread of its own. ``cancelled`` ends the wait early."""
+    """Wait for a decision, in a thread of its own. ``cancelled`` ends the wait early. ``waits`` is
+    called with the request once somebody has to decide."""
     until = None if longest is None else time.monotonic() + longest
     while True:
         request_id, state, left = waiter.ask(asked)
         waited = state is RequestState.PENDING
+        if waited:
+            waits(request_id)
         deadline = time.monotonic() + left
         deadline = deadline if until is None else min(deadline, until)
         while state is RequestState.PENDING and not cancelled.is_set():

@@ -64,6 +64,7 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "PTH", "ASYNC"]
 "gatehold/engine/injection.py" = ["RUF001"]
 # Starts before every edit of an agent, and pathlib alone would make that slower.
 "gatehold/codeguard/hook.py" = ["PTH", "SIM105"]
+"gatehold/notify.py" = ["PTH"]
 "gatehold/codeguard/notes.py" = ["PTH", "SIM105"]
 "gatehold/codeguard/tools.py" = ["PTH"]
 "gatehold/codeguard/engines.py" = ["PTH"]

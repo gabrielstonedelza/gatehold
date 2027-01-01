@@ -1350,6 +1350,12 @@ class Code:
             db.expunge(config)
         return config
 
+    def asked(self, change_id: str | None) -> str | None:
+        """The approval request that the change waits for."""
+        with DbSession(self._database) as db:
+            change = db.get(CodeChange, change_id) if change_id else None
+            return change.approval_request_id if change else None
+
     def override(
         self, key: str, scope: OverrideScope, reason: str, *, actor: str
     ) -> tuple[CodeChange, Override]:

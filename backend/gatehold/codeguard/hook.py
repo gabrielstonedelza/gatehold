@@ -341,7 +341,19 @@ def _print(content: Json) -> None:
     sys.stdout.write(json.dumps(content))
 
 
-def _deny(reason: str) -> None:
+def _notify(reason: str, notice: Any = None) -> None:
+    """Shows it to the person, who may not be looking at the agent."""
+    try:
+        from gatehold.notify import tell
+
+        found = notice if isinstance(notice, dict) else {}
+        what = str(found.get("what") or "A change or command was stopped")
+        tell(what, str(found.get("why") or reason), by="hook", agent="Claude Code", notice=found)
+    except Exception:
+        return  # it is blocked all the same
+
+
+def _deny(reason: str, notice: Any = None) -> None:
     _print(
         {
             "hookSpecificOutput": {
@@ -351,6 +363,8 @@ def _deny(reason: str) -> None:
             }
         }
     )
+    sys.stdout.flush()
+    _notify(reason, notice)
 
 
 def _tell(event: str, message: str) -> None:
@@ -386,7 +400,7 @@ def _before(call: Json, report: str, body: Json, repository: Repository, **alone
         return not reason
     repository.remember(str(verdict.get("mode", "strict")))
     if verdict.get("blocked"):
-        _deny(str(verdict["message"]))
+        _deny(str(verdict["message"]), verdict.get("notice"))
         return False
     return True
 
@@ -530,7 +544,7 @@ def _before_sending(call: Json) -> bool:
         return not reason
     _keep(verdict)
     if verdict.get("blocked"):
-        _deny(str(verdict["message"]))
+        _deny(str(verdict["message"]), verdict.get("notice"))
         return False
     return True
 
@@ -1222,6 +1236,7 @@ def _git_alone(repository: Repository, error: UnreachableError, names: bytes | N
         paths = [n for n in (names or b"").decode("utf-8", "surrogateescape").split("\0") if n]
         if reason := _judge_alone(repository, paths):
             _say(reason)
+            _notify(reason)
             return 1
     _say(f"Gatehold did not check this: {error}.")
     return 0
@@ -1240,6 +1255,8 @@ def _pre_commit(repository: Repository) -> int:
         return _git_alone(repository, error, names)
     if verdict.get("blocked"):
         _say(str(verdict["message"]))
+        if session:  # whoever commits without an agent reads it here
+            _notify(str(verdict["message"]), verdict.get("notice"))
         return 1
     return 0
 
@@ -1281,7 +1298,7 @@ def _commit_msg(repository: Repository, arguments: list[str]) -> int:
 def _pre_push(repository: Repository, arguments: list[str]) -> int:
     remote = arguments[0] if arguments else ""
     session = _git_session()
-    blocked = []
+    blocked, notice = [], None
     for line in sys.stdin.buffer.read().decode("utf-8", "replace").splitlines():
         parts = line.split()
         if len(parts) != 4 or not parts[1].strip("0"):
@@ -1316,10 +1333,13 @@ def _pre_push(repository: Repository, arguments: list[str]) -> int:
                 return 0  # one message is enough
             if verdict.get("blocked"):
                 blocked.append(f"{commit[:10]}: {verdict['message']}")
+                notice = notice or verdict.get("notice")
             elif verdict.get("message"):
                 _say(f"{commit[:10]}: {verdict['message']}")
     if blocked:
         _say("\n".join(blocked))
+        if session:
+            _notify(blocked[0], notice)
     return 1 if blocked else 0
 
 

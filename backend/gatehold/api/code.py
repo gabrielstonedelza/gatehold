@@ -4,6 +4,7 @@ submit events. People see what changed, and administrators decide how strict a r
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from typing import Annotated, Any
+from urllib.parse import urlencode
 
 from anyio import to_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -106,6 +107,39 @@ class JudgedView(BaseModel):
     findings: list[PointView] = []
 
 
+class Notice(BaseModel):
+    """For the notification on the person's computer."""
+
+    what: str
+    why: str
+    path: str
+    """In the console."""
+    request: str | None
+    """The approval request, if a person can still decide."""
+
+
+def _notice(store: Store, verdict: "Verdict") -> Notice | None:
+    """About the first change that was stopped."""
+    stopped = [one for one in verdict.changes if one.decision in _STOPS]
+    if not verdict.blocked or not stopped:
+        return None
+    first = next((one for one in stopped if one.decision is CodeDecision.WAITING), stopped[0])
+    more = f", and {len(stopped) - 1} more" if len(stopped) > 1 else ""
+    request = store.code.asked(first.id) if first.decision is CodeDecision.WAITING else None
+    if request:
+        path = f"/approvals?{urlencode({'open': request})}"
+    elif first.reference:
+        path = f"/approvals?{urlencode({'state': 'blocked', 'change': first.reference})}"
+    else:
+        path = "/approvals?state=blocked"
+    return Notice(
+        what=f"{first.path[:300]}{more}",
+        why="; ".join(dict.fromkeys(one.why for one in first.findings))[:600],
+        path=path,
+        request=request,
+    )
+
+
 class Verdict(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -116,6 +150,7 @@ class Verdict(BaseModel):
     """For the agent. Empty if there is nothing to say."""
     session_id: str | None
     changes: list[JudgedView]
+    notice: Notice | None = None
     guide: str = ""
     """Why changes are blocked, and what to do: in the documentation in the console."""
 
@@ -144,6 +179,7 @@ class CallVerdict(BaseModel):
     policies: list[dict[str, Any]] = []
     """Those that look at more than the one call. The hook keeps them for when it cannot reach the
     server."""
+    notice: Notice | None = None
 
 
 class Begun(BaseModel):
@@ -182,6 +218,7 @@ async def _recorded(
 ) -> Verdict:
     try:
         verdict = Verdict.model_validate(await to_thread.run_sync(store.code.record, report, who))
+        verdict.notice = _notice(store, verdict)
         return verdict.guided(request.app.state.settings)
     except DiffError:
         raise HTTPException(
@@ -202,6 +239,7 @@ async def report_command(request: Request, store: Stored) -> Verdict:
     report = await _read(request, CommandReport)
     who = await _who(request, store, report.session, report.repo.host)
     verdict = Verdict.model_validate(await to_thread.run_sync(store.code.command, report, who))
+    verdict.notice = _notice(store, verdict)
     verdict = verdict.guided(request.app.state.settings)
     if not verdict.blocked:
         snapshots: Snapshots = request.app.state.snapshots
@@ -227,6 +265,7 @@ async def report_call(request: Request, store: Stored) -> CallVerdict:
         blocked=verdict.blocked,
         message=verdict.message if verdict.blocked else "",
         policies=policies,
+        notice=_notice(store, verdict),
     )
 
 
