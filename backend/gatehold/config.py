@@ -76,6 +76,11 @@ class Settings(BaseSettings):
     catalog: Path | None = None
     """Replaces the built-in catalog of sensitive sources and external destinations."""
 
+    known_agents: list[str] = []
+    """Names of programs that are agents, besides those that Gatehold knows: Claude Code, Codex,
+    VS Code, Cursor and the Claude app. All servers that one of them starts belong to one window,
+    for policies that look at what an agent read before."""
+
     policies: Path | None = None
     """A YAML file with policies, or a directory of such files. Changes are picked up."""
     profiles: Path | None = None
@@ -216,6 +221,11 @@ class Settings(BaseSettings):
     @property
     def sqlite_path(self) -> Path:
         return self.data_dir / "gatehold.db"
+
+    @property
+    def windows_dir(self) -> Path:
+        """Notes of what agents read, for policies that look back."""
+        return self.data_dir / "windows"
 
     @property
     def events_dir(self) -> Path:

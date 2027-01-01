@@ -4,6 +4,24 @@ What changed in each version, and what to do about it. To upgrade, follow [Upgra
 
 ## Not released yet
 
+- **A theft of data can be stopped before the last step.** Policies can look at what the agent read before (`after`) and at whether
+  a call sends something (`sends`). One policy then holds an email, upload, push or `curl` once the agent has read a secret,
+  whichever server or tool it read it with. You approve each send by itself. Nothing is held until you enforce such a policy. See
+  [Stop a theft before the last step](policies.md#stop-a-theft-before-the-last-step), which also says what it misses.
+  **To use it:** upgrade `gatehold wrap`, restart your agents, and run `gatehold install claude-code` again.
+- **It covers all of Claude Code's own tools,** also in sessions that you resume or fork. While such a policy watches or is enforced, Gatehold looks
+  before and after each tool call, which takes about a fifth of a second in all, more on a busy computer.
+- **It says where it does not work yet.** The console, `/api/health` and reports show **Not everywhere yet** as long as a connected agent is not
+  covered in full, and **Policies** says what is missing. In VS Code and Codex, only servers through Gatehold are covered.
+- **Such a policy has to watch for a day** before you can enforce it. Then you see how often a day you would have been asked.
+- **Approving a server asks where it passes things on.** Until somebody says so, its calls count as sends, unless Gatehold knows the tool. That
+  includes servers that you approved before.
+- **Name your private repositories** under **Policies**, so that pushes to them are not held.
+- **`internal_remotes` in a catalog of your own needs whole addresses,** such as `github.com/acme`. An entry such as `acme` matched look-alike
+  addresses, so it no longer counts. **Policies** and the log name such entries.
+- **Approvals show everything:** all reasons for a call to wait, how many characters of long arguments are missing, what the agent
+  read before, and where the call sends something.
+- **The console tests policies that ask a person before they are enforced,** as it did with those that block.
 - **A profile that only learns no longer raises `GH-09`,** "Agent keeps trying what its profile denies". It did when an
   agent used tools that nobody had approved yet, although nothing was refused. **Agents** no longer counts such calls as
   denied either.

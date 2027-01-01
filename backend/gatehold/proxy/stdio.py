@@ -15,7 +15,10 @@ import sys
 import threading
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path, PurePath
+from typing import Any
+from uuid import uuid4
 
 import httpx2
 import structlog
@@ -25,9 +28,11 @@ from gatehold.control import RequestState
 from gatehold.engine.analyze import Analyzer
 from gatehold.engine.catalog import Catalog
 from gatehold.events import Transport
-from gatehold.policy.guard import Check, Guard, Snapshot, Source, refuse
+from gatehold.policy.files import named_files
+from gatehold.policy.guard import Check, Guard, Snapshot, Source, refuse, subject
 from gatehold.policy.pins import observe_command
 from gatehold.policy.remote import RemotePolicies, UnknownPoliciesError
+from gatehold.policy.window import Later, window_of
 from gatehold.proxy.approval import Remote, Waiter, asked_for, hold, settle
 from gatehold.proxy.conversation import Conversation, make_id
 from gatehold.proxy.delivery import Delivery
@@ -106,6 +111,11 @@ def _cancelled(line: bytes) -> str | None:
         return None
 
 
+def _held_key(message: dict[str, Any]) -> str:
+    # The ids of the agent's requests and of the server's are not related.
+    return json.dumps(message.get("id")) if "method" in message else f"answer {message.get('id')}"
+
+
 def _hold(
     line: bytes,
     check: Check,
@@ -120,13 +130,20 @@ def _hold(
     ruling = check.held
     assert ruling is not None  # noqa: S101 (only held calls come here)
     message = json.loads(line)
-    key = json.dumps(message.get("id"))
+    key = _held_key(message)
     cancelled = holder.held.get(key) or threading.Event()
     try:
-        params = message["params"]
-        asked = asked_for(conversation, ruling, params["name"], params.get("arguments"), holder.key)
+        tool, arguments = subject(message, conversation) or ("", None)
+        folder = str(Path.cwd())  # the server's too
+        files = named_files(arguments, folder)
+        asked = asked_for(conversation, ruling, tool, arguments, holder.key, files)
         outcome = hold(holder.waiter, asked, longest=holder.longest, cancelled=cancelled)
         stopped = guard.stopped(conversation) if outcome.state is RequestState.APPROVED else None
+        if stopped is None and named_files(arguments, folder) != files:
+            stopped = (
+                "Gatehold blocked this call: a file that it names was changed while a person "
+                "looked at it. Make the call again, and they are asked again."
+            )
         final = settle(line, check, outcome, stopped)
     except Exception as error:
         log.error("approval_not_asked", problem=type(error).__name__)
@@ -138,7 +155,10 @@ def _hold(
     finally:
         holder.held.pop(key, None)
     if not final.blocked:
+        guard.passed(line, conversation, final)
         target.write(line)
+    elif final.instead:
+        target.write(final.instead + b"\n")
     elif final.reply and not cancelled.is_set():
         output.write(final.reply + b"\n")
     if recorder:
@@ -170,7 +190,7 @@ def _relay_agent(
                 check = refuse(line, replace(check.held, approval=None, message=unasked))
             else:
                 # Before the thread starts, so that a cancellation cannot come too early.
-                holder.held[json.dumps(json.loads(line).get("id"))] = threading.Event()
+                holder.held[_held_key(json.loads(line))] = threading.Event()
                 threading.Thread(
                     target=_hold,
                     args=(line, check, target, output, guard, recorder, conversation, holder),
@@ -180,6 +200,8 @@ def _relay_agent(
                 continue
         if not check.blocked:
             target.write(line)
+        elif check.instead:
+            target.write(check.instead + b"\n")
         elif check.reply:
             output.write(check.reply + b"\n")
         if recorder:
@@ -215,9 +237,37 @@ def _unknown(server_id: str) -> Snapshot:
     raise UnknownPoliciesError
 
 
-def _policies(settings: Settings, server_id: str) -> Source:
+LOOK_SECONDS = 5.0
+"""How long new rules may wait for the window to be found. The console would otherwise learn of it
+only with the next request, up to 25 seconds later."""
+
+
+def _policies(settings: Settings, conversation: Conversation) -> Source:
+    me = uuid4().hex
+
+    def says() -> str:
+        about: dict[str, object] = {"id": me, "host": conversation.host,
+                                    "server": conversation.server_name,
+                                    "folder": conversation.workspace}  # fmt: skip
+        later = conversation.window
+        if isinstance(later, Later) and later.ready:
+            window = later()
+            about |= {
+                "looked": window.placed,
+                "window": None if window.path is None else window.id,
+                "kind": window.found.kind,
+                "launcher": window.found.launcher,
+                "above": window.found.above is not None,
+                "older": window.with_older,
+            }
+        return json.dumps(about)
+
+    def settle() -> None:
+        if isinstance(conversation.window, Later):
+            conversation.window.wait(LOOK_SECONDS)
+
     try:
-        return RemotePolicies(settings, server_id)
+        return RemotePolicies(settings, conversation.server_id, says, settle)
     except Exception as error:
         log.error("policies_not_available", error=str(error))
         return _unknown
@@ -251,6 +301,14 @@ def _pin_refusal(
         f"the MCP server '{conversation.server_name}' differs from its pin, so it was not "
         f"started. {' '.join(found['problems'])}"
     )
+
+
+def _key(settings: Settings) -> bytes:
+    """The same for all wrappers of this computer, so that they recognise the same read."""
+    try:
+        return settings.load_ingest_token().encode()
+    except Exception:
+        return b""
 
 
 def _holder(settings: Settings) -> Holder | None:
@@ -317,6 +375,12 @@ def wrap(settings: Settings, command: Sequence[str], name: str | None = None) ->
         client=f"process {os.getppid()}",
         workspace=workspace(),
         analyzer=Analyzer(Catalog.load(settings.catalog)),
+        window=Later(
+            partial(
+                window_of, settings.windows_dir, os.getppid(), _key(settings), settings.known_agents
+            ),
+            _key(settings),
+        ),
     )
 
     if refusal := _pin_refusal(settings, conversation, command, executable):
@@ -328,7 +392,7 @@ def wrap(settings: Settings, command: Sequence[str], name: str | None = None) ->
     environment = {k: v for k, v in os.environ.items() if k not in secret}
     recording = _start_recorder(settings)
     recorder = recording[0] if recording else None
-    guard = Guard(_policies(settings, conversation.server_id), settings.policy_on_failure)
+    guard = Guard(_policies(settings, conversation), settings.policy_on_failure)
     output = _Output(1)
 
     child = subprocess.Popen(  # noqa: S603 (running the given command is the purpose)
@@ -360,6 +424,8 @@ def wrap(settings: Settings, command: Sequence[str], name: str | None = None) ->
     except BrokenPipeError:
         child.terminate()  # nobody is left to read the answers
     status = child.wait()
+    if isinstance(conversation.window, Later) and conversation.window.ready:
+        conversation.window().close()
     if recording:
         recording[0].end(conversation)
         recording[0].close()

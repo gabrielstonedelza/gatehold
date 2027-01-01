@@ -32,6 +32,7 @@ from gatehold.events import (
     new_id,
 )
 from gatehold.policy.caps import Meter
+from gatehold.policy.window import Later, Window, fingerprint
 from gatehold.proxy.redact import Redactor, to_text
 
 _CLIENT_INFO_META = "io.modelcontextprotocol/clientInfo"
@@ -102,6 +103,19 @@ class _Pending:
 
 
 @dataclass
+class Open:
+    """A request that went to the server, and what its answer will be about."""
+
+    tool: str
+    arguments: Any
+    tags: set[str]
+    """Of what it asks for."""
+    of: str
+    event: str | None = None
+    noted: bool = False
+
+
+@dataclass
 class Conversation:
     """One agent talking to one server."""
 
@@ -136,7 +150,23 @@ class Conversation:
     """The ids of tool calls, as JSON, whose results may have to be quarantined."""
     quarantined: dict[str, tuple[str, str]] = field(default_factory=dict)
     """Results that the agent got changed, by id as JSON: the action, and the original's hash."""
+    window: Window | Later = field(default_factory=Window)
+    """What the agent has read, through this server and others."""
+    open: OrderedDict[str, Open] = field(default_factory=OrderedDict)
+    """Requests that wait for an answer, by id as JSON."""
+    questions: OrderedDict[str, str] = field(default_factory=OrderedDict)
+    """What the server asked the agent, by id as JSON."""
     _pending: OrderedDict[tuple[bool, str], _Pending] = field(default_factory=OrderedDict)
+
+    @property
+    def notes(self) -> Window:
+        if isinstance(self.window, Later):
+            self.window = self.window()
+        return self.window
+
+    def fingerprint(self, *what: Any) -> str:
+        """Without waiting for the window."""
+        return fingerprint(self.window.key, *what)
 
     @property
     def agent_name(self) -> str:
@@ -171,7 +201,9 @@ class Conversation:
     def exchange(self) -> "Conversation":
         """For one HTTP request and its response, where there is no session id: several agents
         may then share this conversation, and use the same message ids at the same time."""
-        return replace(self, client_name=None, parent=self, _pending=OrderedDict())
+        return replace(
+            self, client_name=None, parent=self, _pending=OrderedDict(), open=OrderedDict()
+        )
 
     def observe(self, message: Message) -> EventBatch:
         """Never raises for bad input: a message that cannot be read is still recorded."""
@@ -278,6 +310,7 @@ class Conversation:
             request.method if request else "unknown",
             tool_name,
             result=to_text(safe),
+            ruling=replace(ruling, ref=None),
             tags=[*redactor.tags, *analysis.tags],
             latency_ms=(message.clock - request.clock) * 1000 if request else None,
             quarantine=quarantine,

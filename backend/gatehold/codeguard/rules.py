@@ -35,6 +35,8 @@ class Rule(NamedTuple):
     """Also insisted on in balanced mode."""
     people: bool = False
     """Also holds for what people write, and not only for agents."""
+    fixed: bool = False
+    """The same in every mode: a policy has a mode of its own."""
 
     @property
     def class_code(self) -> str:
@@ -119,6 +121,8 @@ class Found(NamedTuple):
 
 def action_in(mode: CodeMode, rule: Rule) -> Action:
     """Section 5. Balanced mode only insists on what could undo all the rest."""
+    if rule.fixed:
+        return rule.action
     if mode is CodeMode.MONITOR:
         return Action.ALERT
     if mode is CodeMode.BALANCED and not rule.always and rule.class_code not in ("GH-14", "GH-16"):

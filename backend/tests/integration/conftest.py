@@ -1,3 +1,4 @@
+import json
 import socket
 import subprocess
 import sys
@@ -15,6 +16,11 @@ from gatehold.events import Event
 from gatehold.store.events import EventStore
 
 SERVER = Path(__file__).parent / "server.py"
+KNOWN_AGENTS = json.dumps(
+    sorted({"pytest", "agent.py", "python", "python3", "Python", Path(sys.executable).name,
+            Path(sys.executable).resolve().name})
+)  # fmt: skip
+"""These tests take the place of an agent."""
 
 EventReader = Callable[[int], list[Event]]
 
@@ -62,6 +68,7 @@ def live_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
     monkeypatch.setenv("GATEHOLD_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("GATEHOLD_PORT", str(free_port()))
     monkeypatch.setenv("GATEHOLD_ENCRYPTION_KEY", "only-for-these-tests-" * 2)
+    monkeypatch.setenv("GATEHOLD_KNOWN_AGENTS", KNOWN_AGENTS)
     return Settings()
 
 
@@ -118,6 +125,16 @@ BUSY_POLICIES = """
   conditions: {arg_matches: {text: {matches: "(secret|internal)-[0-9]+$"}}}
 """
 """Policies that make Gatehold look at everything."""
+CHAIN_POLICIES = """
+- name: sends-after-reads
+  mode: enforce
+  action: require_approval
+  conditions: {sends: possible, after: {tags: "source:*"}}
+- name: watch-all-sends
+  action: alert
+  conditions: {sends: possible, after: {tools: "*"}}
+"""
+"""The second one looks at every call, because every answer counts."""
 
 
 def use_policies(settings: Settings, content: str = BUSY_POLICIES) -> None:
@@ -127,11 +144,15 @@ def use_policies(settings: Settings, content: str = BUSY_POLICIES) -> None:
     settings.policies = path
 
 
-MANY_POLICIES = BUSY_POLICIES + "".join(
-    f"- {{name: tool-{n}, mode: enforce, action: block,"
-    f" scope: {{tools: [other_{n}, 'x{n}_*']}},"
-    f" conditions: {{arg_matches: {{query: {{matches: '^drop-{n}-[a-z]+$'}}}}}}}}\n"
-    for n in range(45)
+MANY_POLICIES = (
+    BUSY_POLICIES
+    + CHAIN_POLICIES
+    + "".join(
+        f"- {{name: tool-{n}, mode: enforce, action: block,"
+        f" scope: {{tools: [other_{n}, 'x{n}_*']}},"
+        f" conditions: {{arg_matches: {{query: {{matches: '^drop-{n}-[a-z]+$'}}}}}}}}\n"
+        for n in range(43)
+    )
 )
 """50 policies, which are all checked for every call."""
 

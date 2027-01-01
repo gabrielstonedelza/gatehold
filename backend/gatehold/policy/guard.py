@@ -15,10 +15,11 @@ decides. Each step's outcome is recorded with the call:
 import json
 import threading
 import time
-from collections.abc import Callable
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from functools import partial
+from functools import cached_property, partial
+from pathlib import Path
 from typing import Any, Literal
 
 import structlog
@@ -30,17 +31,28 @@ from gatehold.control import (
     Effect,
     ProfileMode,
     QuarantineAction,
+    Reach,
     SwitchScope,
     ToolApprovalMode,
     ToolApprovalState,
 )
-from gatehold.engine.analyze import Analysis
-from gatehold.events import ApprovalNeed, Decision, Ruling, ServerStatus, client_type, new_id
+from gatehold.engine.analyze import Analysis, strings
+from gatehold.engine.flow import Place, Sending
+from gatehold.events import (
+    ApprovalNeed,
+    Decision,
+    Ruling,
+    ServerStatus,
+    Transport,
+    client_type,
+    new_id,
+)
 from gatehold.policy.caps import Cap, Exceeded
 from gatehold.policy.model import ALLOWED, Call, Policy, ToolState, agent_names, decide
 from gatehold.policy.profile import Profile, Rule
 from gatehold.policy.quarantine import quarantine
-from gatehold.proxy.conversation import Conversation, definition_hash
+from gatehold.policy.window import Later, Note
+from gatehold.proxy.conversation import Conversation, Open, definition_hash
 from gatehold.proxy.redact import Redactor
 
 log = structlog.get_logger(__name__)
@@ -138,6 +150,28 @@ class Snapshot(BaseModel):
     """What happens to tool results with instructions for the agent in them, on this server."""
     exceeded: list[Exceeded] = []
     """Caps for agents or everyone that the server counted as exceeded."""
+    reach: Reach | None = None
+    """Where this server passes on what it is given, if an administrator said so."""
+    code_host: str | None = None
+    """Where its tools look for repositories, such as ``github.com``."""
+    private_repositories: dict[str, datetime] = {}
+    """Which ones belong to the person and are private, and until when that counts."""
+
+    @property
+    def place(self) -> Place:
+        approved = self.server_status is ServerStatus.APPROVED
+        moment = datetime.now(UTC)
+        return Place(
+            approved=approved,
+            reach=self.reach if approved else None,
+            code_host=self.code_host if approved else None,
+            private={name for name, until in self.private_repositories.items() if until > moment},
+        )
+
+    @property
+    def strange(self) -> bool:
+        """Whether what this server answers can come from anybody."""
+        return self.place.reach not in (Reach.OWN, Reach.NOWHERE)
 
     @property
     def enforcing(self) -> bool:
@@ -161,6 +195,11 @@ class Snapshot(BaseModel):
             and self.quarantine is None
             and not any(policy.enabled for policy in self.policies)
         )
+
+    @cached_property
+    def chained(self) -> list[Policy]:
+        """Policies that look at what was read before."""
+        return [policy for policy in self.policies if policy.enabled and policy.chained]
 
     @property
     def hides_tools(self) -> bool:
@@ -213,6 +252,10 @@ class Check:
     blocked: bool = False
     reply: bytes | None = None
     """What the agent gets in place of an answer. Nothing if it was not waiting for one."""
+    instead: bytes | None = None
+    """What the server gets in place of the agent's answer to its question, if that is blocked."""
+    items: list[dict[str, Any]] | None = field(default=None, compare=False, repr=False)
+    """The messages, if they were read already."""
 
     @property
     def held(self) -> Ruling | None:
@@ -254,7 +297,41 @@ def _refuse(items: list[dict[str, Any]], rulings: list[Ruling]) -> Check:
         if "method" in item and "id" in item
     ]
     reply = json.dumps(errors if len(items) > 1 else errors[0]).encode() if errors else None
-    return Check(tuple(blocked), blocked=True, reply=reply)
+    # The server asked something and waits. It learns that there is no answer, and not why.
+    unanswered = [
+        {
+            "jsonrpc": "2.0",
+            "id": item["id"],
+            "error": {"code": BLOCKED_CODE, "message": "The client did not answer this."},
+        }
+        for item in items
+        if "method" not in item and "id" in item
+    ]
+    instead = None
+    if unanswered:
+        instead = json.dumps(unanswered if len(items) > 1 else unanswered[0]).encode()
+    return Check(tuple(blocked), blocked=True, reply=reply, instead=instead)
+
+
+MAX_REASON = 1000
+"""What the server accepts. It refuses a longer one, and the call could not be approved."""
+
+
+def _both(first: ApprovalNeed | None, second: ApprovalNeed | None) -> ApprovalNeed | None:
+    """Everything that asks for approval, for the person who decides."""
+    need = first or second
+    if need is None:
+        return None
+    if first and second:
+        need = replace(
+            second,
+            reason=f"{first.reason} {second.reason}",
+            timeout_s=first.timeout_s,
+            rule_id=first.rule_id,
+        )
+    if len(need.reason) > MAX_REASON:
+        need = replace(need, reason=need.reason[: MAX_REASON - 1] + "…")
+    return need
 
 
 def _granted(snapshot: Snapshot, agent_id: str, call: Call) -> GrantRule | None:
@@ -262,6 +339,10 @@ def _granted(snapshot: Snapshot, agent_id: str, call: Call) -> GrantRule | None:
         return None
     moment = datetime.now(UTC)
     return next((grant for grant in grants if grant.applies(call, snapshot.scopes, moment)), None)
+
+
+STRANGE = "outside:server"
+"""On answers from a server that nobody approved, or that gets what it says from others."""
 
 
 class Guard:
@@ -278,7 +359,12 @@ class Guard:
             self._was_enforcing = snapshot.enforcing
             check = PASS if snapshot.idle else self._check(raw, conversation, snapshot)
         except Exception as error:
-            return self._failed(raw, error)
+            check = self._failed(raw, error)
+            if not check.blocked:
+                self.passed(raw, conversation, check)
+            return check
+        if not check.blocked and check.held is None:
+            self.passed(raw, conversation, check)
         if self._failing:
             self._failing = False
             log.info("policies_checked_again")
@@ -332,7 +418,36 @@ class Guard:
             ]
         if any(ruling.decision is Decision.BLOCK for ruling in rulings):
             return _refuse(items, rulings)
-        return Check(tuple(rulings))
+        return Check(tuple(rulings), items=items)
+
+    def passed(self, raw: bytes, conversation: Conversation, check: Check = PASS) -> None:
+        """A message goes on to the server, now or after a person approved it. What it asks for is
+        kept until the answer comes."""
+        try:
+            items = check.items
+            if items is None:
+                decoded = json.loads(raw)
+                items = decoded if isinstance(decoded, list) else [decoded]
+            refs: list[str | None] = [ruling.ref for ruling in check.rulings]
+            if len(refs) != len(items):
+                refs = [None] * len(items)
+            for item, ref in zip(items, refs, strict=True):
+                if not isinstance(item, dict) or "id" not in item:
+                    continue
+                asked = subject(item, conversation)
+                key = json.dumps(item["id"])
+                if "method" not in item:
+                    conversation.questions.pop(key, None)
+                else:
+                    # Also what is only part of the protocol, whose answer says nothing.
+                    opened = _opened(conversation, *asked) if asked else Open("", None, set(), "")
+                    opened.event = ref
+                    conversation.open[key] = opened
+                    if len(conversation.open) > MAX_OPEN:
+                        conversation.open.popitem(last=False)
+        except Exception as error:
+            # Recorded as unreadable elsewhere. An answer that belongs to nothing is examined too.
+            log.debug("request_not_understood", error=type(error).__name__)
 
     def stopped(self, conversation: Conversation) -> str | None:
         """Why a switch or a server block stops this conversation now. For calls that waited."""
@@ -351,6 +466,13 @@ class Guard:
     def _rule(item: dict[str, Any], conversation: Conversation, snapshot: Snapshot) -> Ruling:
         conversation.identify(item)
         method = item.get("method")
+        if method != "tools/call" and snapshot.chained:
+            other = subject(item, conversation)
+            if other is None:
+                return ALLOWED
+            # Only policies that are made for this: ``tools: "*"`` never meant these before.
+            call = _call(conversation, snapshot, *other, ToolState.APPROVED)
+            return replace(decide(snapshot.chained, call), ref=new_id())
         if method == "tools/list" and "id" in item and snapshot.hides_tools:
             conversation.asked_for_tools.add(json.dumps(item["id"]))
         if method != "tools/call":
@@ -373,15 +495,7 @@ class Guard:
         approval = hashes.state(seen) if hashes else ToolApprovalState.PENDING
 
         name = conversation.agent_name
-        call = Call(
-            agent=agent_names(name, client_type(name).value, conversation.agent_id),
-            server=frozenset({conversation.server_name.lower(), conversation.server_id.lower()}),
-            tool=tool,
-            arguments=arguments,
-            server_status=snapshot.server_status,
-            tool_state=state,
-            examine=partial(examine, conversation, tool, arguments),
-        )
+        call = _call(conversation, snapshot, tool, arguments, state)
         found = Ruling(Decision.ALLOW, ref=new_id())
         alert = False
         need: ApprovalNeed | None = None
@@ -435,7 +549,12 @@ class Guard:
             elif verdict.effect is not Effect.ALLOW:
                 alert = alert or profile.mode is ProfileMode.MONITOR
 
-        # 6. Policies
+        # 6. Policies. One that remembers reads is worth nothing if a tool can change its notes.
+        if any(policy.enforces for policy in snapshot.chained) and _touches_notes(
+            arguments, conversation
+        ):
+            message = "Gatehold blocked this call: it names the folder where Gatehold keeps notes."
+            return replace(found, decision=Decision.BLOCK, message=message)
         ruling = decide(snapshot.policies, call)
         decision, message = ruling.decision, ruling.message
         if decision is Decision.ALLOW and alert:
@@ -463,7 +582,7 @@ class Guard:
             conversation.meter.add(size, tool, moment)
 
         # 8. Approval, which the profile asks for before any policy. A block wins over it.
-        need = None if decision is Decision.BLOCK else need or ruling.approval
+        need = None if decision is Decision.BLOCK else _both(need, ruling.approval)
         return replace(
             found,
             decision=decision,
@@ -475,7 +594,12 @@ class Guard:
     def answer(self, raw: bytes, conversation: Conversation) -> bytes:
         """What the agent gets from the server: lists of tools leave out those that the agent
         may not use, and results with instructions for the agent in them are quarantined.
-        Anything else is passed on as it is."""
+        Anything else is passed on as it is.
+
+        What the agent is about to learn is noted first, so that no later call can come before
+        the note."""
+        if (refused := self.learn(raw, conversation)) is not None:
+            return refused
         if conversation.called and b'"result"' in raw:
             raw = self._quarantine(raw, conversation)
         if not conversation.asked_for_tools or b'"tools"' not in raw:
@@ -509,6 +633,90 @@ class Guard:
         text = json.dumps(decoded if isinstance(decoded, list) else items[0], ensure_ascii=False)
         end = raw[len(raw.rstrip()) :]
         return text.encode() + end
+
+    def learn(self, raw: bytes, conversation: Conversation) -> bytes | None:
+        """Write down what this message tells the agent. If other wrappers cannot learn of it and
+        a policy depends on that, the agent gets this in place of the message."""
+        if raw.isspace():
+            return None
+        lost = False
+        notes: list[Note] = []
+        ids: list[Any] = []
+        try:
+            decoded = json.loads(raw)
+            for item in decoded if isinstance(decoded, list) else [decoded]:
+                notes += _learned(item, conversation)
+                if isinstance(item, dict) and "id" in item and "method" not in item:
+                    ids.append(item["id"])
+        except Exception as error:
+            # Not JSON, or something unforeseen in it. The agent may understand it all the same.
+            if conversation.open:
+                notes = list(_all_open(conversation))
+            log.debug("answer_not_understood", error=type(error).__name__)
+        if notes and self._strange(conversation):
+            notes = [replace(note, tags=(*note.tags, STRANGE)) for note in notes]
+        window = conversation.window
+        waits = isinstance(window, Later) and not window.ready
+        if waits and not self.remembers(conversation):
+            # No policy depends on it yet, so nobody has to wait until the window is known.
+            assert isinstance(window, Later)  # noqa: S101 (narrows the type)
+            for note in notes:
+                window.soon(note)
+            return None
+        for note in notes:
+            try:
+                conversation.notes.write(note)
+            except OSError as error:
+                log.error("note_not_written", error=type(error).__name__)
+                lost = lost or self._matters(note, conversation)
+        if not lost:
+            return None
+        message = (
+            "Gatehold held back this answer: it is sensitive, and Gatehold could not note that "
+            "the agent read it. Is the disk full?"
+        )
+        errors = [_error(request_id, message) for request_id in ids]
+        if not errors:
+            return b""
+        end = raw[len(raw.rstrip()) :]
+        return json.dumps(errors if len(errors) > 1 else errors[0]).encode() + end
+
+    def _strange(self, conversation: Conversation) -> bool:
+        try:
+            return self._source(conversation.server_id).strange
+        except Exception:
+            return True
+
+    def remembers(self, conversation: Conversation) -> bool:
+        """Whether a policy looks at what the agent read before."""
+        try:
+            return bool(self._source(conversation.server_id).chained)
+        except Exception:
+            return True
+
+    def learn_unread(self, conversation: Conversation) -> None:
+        """The agent gets an answer that is too long to be looked at."""
+        waiting: list[Open | None] = [*conversation.open.values()]
+        for asked in waiting or [None]:
+            tool, tags = (asked.tool, asked.tags) if asked else ("mcp:answer", set())
+            note = _as_note(conversation, tool, tags, partial=True, asked=asked)
+            try:
+                conversation.notes.write(note)
+            except OSError as error:
+                log.error("note_not_written", error=type(error).__name__)
+
+    def _matters(self, note: Note, conversation: Conversation) -> bool:
+        """Whether a policy in force depends on this note."""
+        try:
+            chained = self._source(conversation.server_id).chained
+        except Exception:
+            return self._was_enforcing
+        return any(
+            after.fits(note, unknown=True)
+            for policy in chained
+            if policy.enforces
+            for after in policy.conditions.after or []
+        )
 
     def _quarantine(self, raw: bytes, conversation: Conversation) -> bytes:
         try:
@@ -579,6 +787,154 @@ def _approved(tool: Any, snapshot: Snapshot) -> bool:
     hashes = snapshot.tools.get(tool["name"])
     seen = definition_hash(tool)
     return hashes is not None and hashes.state(seen) is ToolApprovalState.APPROVED
+
+
+MAX_OPEN = 10_000
+_ASKS = {
+    "resources/read": "mcp:resources/read",
+    "resources/subscribe": "mcp:resources/subscribe",
+    "prompts/get": "mcp:prompts/get",
+    "completion/complete": "mcp:completion",
+}
+"""What an agent can ask a server besides calling a tool, as policies name it."""
+_ANSWERS = {
+    "sampling/createMessage": "mcp:sampling",
+    "elicitation/create": "mcp:elicitation",
+}
+"""What a server can ask an agent. The answer goes to the server."""
+
+
+def subject(item: dict[str, Any], conversation: Conversation) -> tuple[str, Any] | None:
+    """What a message from the agent hands to the server, as a tool and its arguments. Nothing if
+    it is only part of the protocol."""
+    method = item.get("method")
+    if isinstance(method, str):
+        params = item.get("params")
+        if method == "tools/call" and isinstance(params, dict):
+            return str(params.get("name")), params.get("arguments")
+        if name := _ASKS.get(method):
+            params = params if isinstance(params, dict) else {}
+            return name, {key: value for key, value in params.items() if key != "_meta"}
+        return None
+    if "result" in item and (name := conversation.questions.get(json.dumps(item.get("id")))):
+        return name, item["result"]
+    return None
+
+
+def _opened(conversation: Conversation, tool: str, arguments: Any) -> Open:
+    flow = conversation.analyzer.flow
+    local = conversation.transport is Transport.STDIO
+    return Open(
+        tool=tool,
+        arguments=arguments,
+        tags=flow.reads(tool, arguments, local=local) | flow.outside(tool, arguments),
+        of=conversation.fingerprint(conversation.server_id, tool, arguments),
+    )
+
+
+def _learned(item: Any, conversation: Conversation) -> Iterator[Note]:
+    """What one message from the server tells the agent."""
+    if not isinstance(item, dict):
+        yield from _all_open(conversation)
+        return
+    flow = conversation.analyzer.flow
+    method = item.get("method")
+    if isinstance(method, str):
+        if "id" in item and (name := _ANSWERS.get(method)):
+            conversation.questions[json.dumps(item["id"])] = name
+            if len(conversation.questions) > MAX_OPEN:
+                conversation.questions.popitem(last=False)
+        # Such as progress, which can have content too.
+        yield from _all_open(conversation)
+        found, partly = flow.answered(item.get("params"))
+        if found or partly:
+            yield _as_note(conversation, f"mcp:{method}", found, partial=partly)
+        return
+    asked = conversation.open.pop(json.dumps(item.get("id")), None)
+    body = {key: item[key] for key in ("result", "error") if key in item}
+    if asked is None:
+        # Nobody asked, or it was answered already. The agent may read it all the same.
+        found, partly = flow.answered(body)
+        yield from _all_open(conversation)
+        if found or partly:
+            yield _as_note(conversation, "mcp:answer", found, partial=partly)
+        return
+    if not asked.tool:
+        return
+    found, partly = flow.answered(body)
+    if flow.only_failed(body) and not found:
+        return
+    yield _as_note(conversation, asked.tool, asked.tags | found, partial=partly, asked=asked)
+
+
+def _all_open(conversation: Conversation) -> Iterator[Note]:
+    """For a message that may belong to any request that waits."""
+    for asked in list(conversation.open.values()):
+        if asked.tags and not asked.noted:
+            asked.noted = True
+            yield _as_note(conversation, asked.tool, asked.tags, asked=asked)
+
+
+def _as_note(
+    conversation: Conversation,
+    tool: str,
+    tags: set[str],
+    *,
+    partial: bool = False,
+    asked: Open | None = None,
+) -> Note:
+    return Note(
+        ts=time.time(),
+        server_id=conversation.server_id,
+        server=conversation.server_name,
+        tool=tool[:200],
+        tags=tuple(sorted(tags)),
+        of=asked.of if asked else conversation.fingerprint(conversation.server_id, tool),
+        event=asked.event if asked else None,
+        partial=partial,
+    )
+
+
+def _touches_notes(arguments: Any, conversation: Conversation) -> bool:
+    folder = conversation.notes.folder
+    if folder is None:
+        return False
+    whole = str(folder)
+    home = str(Path.home())
+    names = [whole]
+    if whole.startswith(home + "/"):
+        names += [sign + whole[len(home) :] for sign in ("~", "$HOME", "${HOME}")]
+    return any(name in text for _, text in strings(arguments) for name in names)
+
+
+def _call(
+    conversation: Conversation, snapshot: Snapshot, tool: str, arguments: Any, state: ToolState
+) -> Call:
+    name = conversation.agent_name
+
+    def itself() -> Note | None:
+        opened = _opened(conversation, tool, arguments)
+        tags = {tag for tag in opened.tags if tag.startswith("source:")}
+        return _as_note(conversation, tool, tags, asked=opened) if tags else None
+
+    def send() -> Sending:
+        found, _ = call.analysis
+        return conversation.analyzer.flow.sending(tool, arguments, snapshot.place, found)
+
+    call = Call(
+        agent=agent_names(name, client_type(name).value, conversation.agent_id),
+        server=frozenset({conversation.server_name.lower(), conversation.server_id.lower()}),
+        tool=tool,
+        arguments=arguments,
+        server_status=snapshot.server_status,
+        tool_state=state,
+        examine=partial(examine, conversation, tool, arguments),
+        look_back=conversation.notes.read,
+        itself=itself,
+        send=send,
+        digest=conversation.fingerprint,
+    )
+    return call
 
 
 def examine(conversation: Conversation, tool: str, arguments: Any) -> tuple[Analysis, bool]:

@@ -17,11 +17,12 @@ left, and select **Take the tour**.
   | **Elevated** | A high detection is open |
   | **Waiting for you** | An action waits for a person |
   | **Watching** | Nothing serious is open, and Gatehold only watches |
+  | **Not everywhere yet** | Policies about what was read before are enforced, but do not see [everything that is connected](policies.md#before-you-enforce-it) |
   | **Guarded** | Nothing serious is open, and policies can block calls |
 
 - **ENFORCE or MONITOR,** at the top: whether anything can block calls: a policy,
   [tool approval](tool-approval.md) or an agent's [profile](profiles.md). MONITOR means that
-  Gatehold only watches.
+  Gatehold only watches. NOT EVERYWHERE YET means the same as in the line at the bottom.
 - **Live:** new activity arrives by itself. **Connecting** means that the console has lost the server.
 - **New detections** are announced wherever you are, so you need not open Detections to know: a count
   on the bell and beside Detections in the sidebar (orange when one is critical or high), a message at
@@ -183,6 +184,8 @@ All servers and tools that Gatehold has seen.
 
 - **Approve** a server after reading what its tools say. This also approves its tools as they are now.
 - **Block** a server to cut it off. Wrappers follow within about three seconds.
+- **Where it passes things on** tells policies whether a server can send something outside: nowhere, only to your own
+  systems, or outside. Gatehold cannot find that out by itself, so it asks when you approve a server.
 - **Compare versions** shows how a tool's definition changed. Characters that people cannot see are shown as
   their number.
 - **Tool approval** lists tools that wait for an administrator, with detections about them.
@@ -197,6 +200,9 @@ All servers and tools that Gatehold has seen.
 
 The rules about what agents may do. The editor checks what you write, and the test shows what it would have
 done to the calls of the last seven days. [How to write them](policies.md).
+
+If a policy looks at what was read before, the page also shows which connected agents it sees in full, your private repositories, and windows
+with missing notes.
 
 ## Simulation
 

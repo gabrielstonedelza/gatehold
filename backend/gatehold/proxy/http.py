@@ -26,8 +26,9 @@ from gatehold.config import Settings, is_loopback
 from gatehold.control import ENROLLMENT_HEADER, PinType, RequestState
 from gatehold.engine.analyze import Analyzer
 from gatehold.events import Ruling, Transport, new_id
-from gatehold.policy.guard import PASS, Check, Guard, refuse
+from gatehold.policy.guard import PASS, Check, Guard, refuse, subject
 from gatehold.policy.pins import Observed, certificate_fingerprint
+from gatehold.policy.window import Window
 from gatehold.proxy.approval import Local, asked_for, hold_here, settle
 from gatehold.proxy.conversation import Conversation, make_id
 from gatehold.proxy.recorder import Recorder
@@ -138,6 +139,12 @@ class _EventStream:
         self._buffer = bytearray()
         self._data: list[bytes] = []
         self._oversized = False
+        self._begun = 0
+
+    @property
+    def unread(self) -> int:
+        """How many of the last bytes belong to an event that is not complete."""
+        return self._begun + len(self._buffer)
 
     def feed(self, chunk: bytes) -> list[bytes]:
         messages: list[bytes] = []
@@ -149,7 +156,10 @@ class _EventStream:
             return messages
         *lines, self._buffer = self._buffer.split(b"\n")
         for line in lines:
+            self._begun += len(line) + 1
             line = line.removesuffix(b"\r")
+            if not line:
+                self._begun = 0
             if self._oversized and not line:
                 # Recorded as unreadable, so that its passing is at least visible.
                 self._data = [b"(too large)"]
@@ -162,24 +172,6 @@ class _EventStream:
                 if message:  # an empty one only primes the client for reconnecting
                     messages.append(message)
         return messages
-
-
-class _Body:
-    """Collects the one message in a JSON response."""
-
-    def __init__(self) -> None:
-        self._parts: list[bytes] = []
-        self._size = 0
-
-    def feed(self, chunk: bytes) -> list[bytes]:
-        self._size += len(chunk)
-        if self._size <= MAX_RECORDED_BYTES:
-            self._parts.append(chunk)
-        return []
-
-    def finish(self) -> list[bytes]:
-        body = b"".join(self._parts)
-        return [body] if body.strip() else []
 
 
 async def _answer_whole(
@@ -252,6 +244,69 @@ async def _tls_refusal(state: Any, conversation: Conversation, url: str) -> str 
     return refusal
 
 
+async def _noted(
+    chunks: AsyncIterator[bytes],
+    conversation: Conversation,
+    guard: Guard,
+    recorder: Recorder,
+    streaming: bool,
+) -> AsyncIterator[bytes]:
+    """What the agent gets, each message only once it is noted what it says. Nothing waits for more
+    than the message that it belongs to."""
+    reader = _EventStream()
+    held = bytearray()
+    unread = False
+
+    async def learn(message: bytes) -> bytes | None:
+        if len(message) > LARGE_BODY_BYTES:
+            refused = await to_thread.run_sync(guard.learn, message, conversation)
+        else:
+            refused = guard.learn(message, conversation)
+        recorder.record(conversation, message, from_agent=False)
+        return refused
+
+    async for chunk in chunks:
+        if streaming and guard.blocks_server(conversation.server_id):
+            return
+        held += chunk
+        messages = reader.feed(chunk) if streaming else []
+        if len(held) > MAX_RECORDED_BYTES:
+            # Too large to be looked at. It goes on, and counts as if it could hold anything.
+            if not unread:
+                await to_thread.run_sync(guard.learn_unread, conversation)
+                if not streaming:
+                    recorder.record(conversation, b"(too large)", from_agent=False)
+                unread = True
+            yield bytes(held)
+            held.clear()
+            continue
+        if not streaming:
+            if unread:
+                yield bytes(held)
+                held.clear()
+            continue
+        refused = [await learn(message) for message in messages]
+        ready = len(held) - min(reader.unread, len(held))
+        if any(one is not None for one in refused):
+            for message, instead in zip(messages, refused, strict=True):
+                yield b"data: " + (message if instead is None else instead) + b"\n\n"
+        elif ready:
+            yield bytes(held[:ready])
+        del held[:ready]
+    if not held:
+        return
+    if streaming or unread:
+        # An event that never ended. A client may read it all the same.
+        messages = reader.feed(b"\n\n") if streaming else []
+    else:
+        messages = [bytes(held)] if held.strip() else []
+    for message in messages:
+        if (instead := await learn(message)) is not None:
+            yield (b"data: " + instead + b"\n\n") if streaming else instead
+            return
+    yield bytes(held)
+
+
 async def _hold(
     body: bytes, check: Check, held: Ruling, conversation: Conversation, request: Request
 ) -> Check:
@@ -259,10 +314,8 @@ async def _hold(
     state = request.app.state
     guard: Guard = state.guard
     try:
-        params = json.loads(body)["params"]
-        asked = asked_for(
-            conversation, held, params["name"], params.get("arguments"), state.ingest_token.encode()
-        )
+        tool, arguments = subject(json.loads(body), conversation) or ("", None)
+        asked = asked_for(conversation, held, tool, arguments, state.ingest_token.encode())
         outcome = await hold_here(
             Local(state.store.approvals),
             asked,
@@ -277,7 +330,10 @@ async def _hold(
         )
         return refuse(body, replace(held, approval=None, message=unasked))
     stopped = guard.stopped(conversation) if outcome.state is RequestState.APPROVED else None
-    return settle(body, check, outcome, stopped)
+    final = settle(body, check, outcome, stopped)
+    if not final.blocked:
+        guard.passed(body, conversation, final)
+    return final
 
 
 def _forwardable(headers: httpx2.Headers, *also_drop: str) -> list[tuple[bytes, bytes]]:
@@ -356,6 +412,24 @@ async def proxy(name: str, request: Request) -> Response:
         request.method, url, headers=headers, content=body if request.method == "POST" else None
     )
     conversation = find(session)
+    who = request.client
+    window = state.windows.behind(
+        who.host if who else "",
+        who.port if who else 0,
+        (request.scope.get("server") or ("", 0))[1] or 0,
+        request.headers.get("user-agent", ""),
+        enrolled.agent_id if enrolled else "",
+    )
+
+    def place(conversation: Conversation) -> None:
+        """A session stays in its window, whichever connection it comes through."""
+        known = conversation.window
+        if not session or (isinstance(known, Window) and not known.placed):
+            conversation.window = window
+
+    place(conversation)
+    if body and not window.ready and guard.remembers(conversation):
+        await to_thread.run_sync(lambda: conversation.notes)
     if url.scheme == "https" and (refusal := await _tls_refusal(state, conversation, str(url))):
         return JSONResponse(
             {"jsonrpc": "2.0", "id": None, "error": {"code": -32002, "message": refusal}},
@@ -372,6 +446,15 @@ async def proxy(name: str, request: Request) -> Response:
         check = await _hold(body, check, held, conversation, request)
     if check.blocked:
         recorder.record(conversation, body, from_agent=True, rulings=check.rulings)
+        if check.instead is not None:
+            # The server asked something and waits. It learns that there is no answer.
+            outgoing = client.build_request(
+                request.method, url, headers=headers, content=check.instead
+            )
+            try:
+                await client.send(outgoing)
+            except httpx2.HTTPError as error:
+                log.warning("mcp_server_unreachable", server=name, problem=type(error).__name__)
         if check.reply is None:
             return Response(status_code=status.HTTP_202_ACCEPTED)
         return Response(check.reply, media_type="application/json")
@@ -391,8 +474,10 @@ async def proxy(name: str, request: Request) -> Response:
     if not session:
         # The answer to ``initialize`` is what starts a session.
         name_given, asked = conversation.client_name, conversation.asked_for_tools
-        called = conversation.called
+        called, opened, notes = conversation.called, conversation.open, conversation.window
         conversation = find(upstream.headers.get("mcp-session-id"))
+        conversation.window = notes
+        conversation.open.update(opened)
         conversation.client_name = conversation.client_name or name_given
         conversation.asked_for_tools |= asked
         conversation.called |= called
@@ -400,7 +485,6 @@ async def proxy(name: str, request: Request) -> Response:
             recorder.record(conversation, body, from_agent=True, rulings=check.rulings)
 
     content_type = upstream.headers.get("content-type", "").split(";")[0].strip().lower()
-    reader = _EventStream() if content_type == "text/event-stream" else _Body()
     streaming = content_type == "text/event-stream"
     readable = content_type in ("text/event-stream", "application/json")
     # Only the answer to this request, which ends, never the stream that a GET opens.
@@ -410,18 +494,13 @@ async def proxy(name: str, request: Request) -> Response:
 
     async def stream() -> AsyncIterator[bytes]:
         try:
-            async for chunk in upstream.aiter_raw():
-                if streaming and guard.blocks_server(conversation.server_id):
-                    break
+            chunks: AsyncIterator[bytes] = upstream.aiter_raw()
+            if readable:
+                chunks = _noted(chunks, conversation, guard, recorder, streaming)
+            async for chunk in chunks:
                 yield chunk
-                if readable:
-                    for message in reader.feed(chunk):
-                        recorder.record(conversation, message, from_agent=False)
         finally:
             await upstream.aclose()
-            if readable and isinstance(reader, _Body):
-                for message in reader.finish():
-                    recorder.record(conversation, message, from_agent=False)
 
     response = StreamingResponse(stream(), status_code=upstream.status_code)
     # Assigned directly because a header such as Set-Cookie can occur more than once.

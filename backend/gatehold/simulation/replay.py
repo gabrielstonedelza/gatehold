@@ -26,6 +26,7 @@ from gatehold.policy.guard import Guard, Snapshot
 from gatehold.policy.profile import Profile
 from gatehold.policy.profiles import Profiles
 from gatehold.policy.store import Policies
+from gatehold.policy.window import Window
 from gatehold.proxy.conversation import Conversation, Message, make_id
 from gatehold.simulation.fixtures import fill
 from gatehold.store.accounts import Accounts
@@ -136,6 +137,8 @@ class Run:
     probing_denials: int | None = None
     ts: datetime = START
     conversations: dict[tuple[str, str], Conversation] = field(default_factory=dict)
+    windows: dict[str, Window] = field(default_factory=dict)
+    """What each running copy of the agent has read, which its servers' guards share."""
     next_id: int = 0
     steps: list[Step] = field(default_factory=list)
 
@@ -224,6 +227,7 @@ class Run:
                 host=HOST,
                 client=client,
                 client_name=AGENT,
+                window=self.windows.setdefault(client, Window()),
             ),
         )
         self.next_id += 1
@@ -234,7 +238,8 @@ class Run:
         rulings = check.rulings if check else ()
         self.store.add(conversation.observe(Message(request, True, self.ts, clock, rulings)))
         self.ts += timedelta(milliseconds=200)
-        held = check is not None and check.held is not None and self.guard_for is not None
+        waits = check is not None and check.held is not None
+        held = waits and self.guard_for is not None
         if check and method == "tools/call":
             ruling = next((r for r in check.rulings if r.ref), None)
             if ruling is not None:
@@ -255,7 +260,12 @@ class Run:
         if check and (check.blocked or held):
             return  # the server never hears of it
         clock = (self.ts - START).total_seconds()
-        message = Message(json.dumps({**head, **answer}).encode(), False, self.ts, clock)
+        raw = json.dumps({**head, **answer}).encode()
+        if self.guard:
+            if waits:  # only while calls held for approval go through
+                self.guard.passed(request, conversation)
+            self.guard.learn(raw, conversation)
+        message = Message(raw, False, self.ts, clock)
         self.store.add(conversation.observe(message))
         self.ts += timedelta(milliseconds=200)
 

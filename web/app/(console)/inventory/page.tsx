@@ -13,13 +13,13 @@ import { type Columns, columnsOf, DataTable, RowButton } from "@/components/data
 import { definition, DefinitionDiff } from "@/components/definition-diff";
 import { Age, Content, Empty, Fact, Facts, Loaded, Page, Section } from "@/components/layout";
 import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/field";
+import { Field, Input, Select } from "@/components/ui/field";
 import { Confirm, Dialog, Drawer, Menu, MenuItem } from "@/components/ui/overlay";
 import { Tabs } from "@/components/ui/tabs";
 import { call, query, useAction, useApi } from "@/lib/api";
 import { fullTime, plural, visible, words } from "@/lib/format";
 import { useCan, useNames } from "@/lib/me";
-import type { Agent, Server, ServerDetail, ServerPin, ServerStatus, Tool, ToolDetail } from "@/lib/types";
+import type { Agent, Reach, Server, ServerDetail, ServerPin, ServerStatus, Tool, ToolDetail } from "@/lib/types";
 import { useUrl } from "@/lib/url";
 
 const MOST = 500;
@@ -199,10 +199,14 @@ function ServerDrawer({ id, onClose }: { id: string | null; onClose: () => void 
   const found = useApi<ServerDetail>(id && `servers/${encodeURIComponent(id)}`);
   // As it was when the question was asked: the answer is about the tools that were on screen.
   const [asked, setAsked] = useState<{ server: ServerDetail; status: ServerStatus } | null>(null);
+  // Nothing is chosen for you: a wrong answer here lets things out.
+  const [reach, setReach] = useState<Reach | "unknown" | null>(null);
+  const ask = (question: typeof asked) => { setReach(null); setAsked(question); };
   const change = useAction(
     ({ server, status }: { server: ServerDetail; status: ServerStatus }) =>
-      call(`servers/${server.id}`, { method: "PATCH", json: { status, revision: server.revision } }),
+      call(`servers/${server.id}`, { method: "PATCH", json: { status, revision: server.revision, ...(status === "approved" && reach && reach !== "unknown" ? { reach } : {}) } }),
   );
+  const asksReach = asked?.status === "approved" && asked.server.reach === null;
   const server = found.data;
   return (
     <>
@@ -213,10 +217,10 @@ function ServerDrawer({ id, onClose }: { id: string | null; onClose: () => void 
         footer={
           server && isAdmin && (
             <>
-              {server.status !== "approved" && <Button variant="primary" onClick={() => setAsked({ server, status: "approved" })}><ShieldCheck size={16} strokeWidth={1.75} /> Approve</Button>}
-              {server.status === "blocked" && <Button onClick={() => setAsked({ server, status: "unapproved" })}>Unblock</Button>}
-              {server.status === "approved" && <Button onClick={() => setAsked({ server, status: "unapproved" })}>Withdraw approval</Button>}
-              {server.status !== "blocked" && <Button variant="danger" onClick={() => setAsked({ server, status: "blocked" })}><Ban size={16} strokeWidth={1.75} /> Block</Button>}
+              {server.status !== "approved" && <Button variant="primary" onClick={() => ask({ server, status: "approved" })}><ShieldCheck size={16} strokeWidth={1.75} /> Approve</Button>}
+              {server.status === "blocked" && <Button onClick={() => ask({ server, status: "unapproved" })}>Unblock</Button>}
+              {server.status === "approved" && <Button onClick={() => ask({ server, status: "unapproved" })}>Withdraw approval</Button>}
+              {server.status !== "blocked" && <Button variant="danger" onClick={() => ask({ server, status: "blocked" })}><Ban size={16} strokeWidth={1.75} /> Block</Button>}
             </>
           )
         }
@@ -230,6 +234,7 @@ function ServerDrawer({ id, onClose }: { id: string | null; onClose: () => void 
                 <Fact name="First seen">{fullTime(data.first_seen)}</Fact>
                 <Fact name="Last seen">{fullTime(data.last_seen)}</Fact>
               </Facts>
+              <ReachChoice server={data} />
               <Section title={plural(data.tools.length, "tool")}>
                 <ul className="divide-y divide-subtle rounded-control border border-subtle">
                   {data.tools.map((tool) => (
@@ -257,11 +262,70 @@ function ServerDrawer({ id, onClose }: { id: string | null; onClose: () => void 
           description={CHANGES[asked.status].about}
           action={asked.server.status === "blocked" && asked.status === "unapproved" ? "Unblock" : CHANGES[asked.status].action}
           danger={asked.status === "blocked"}
-          pending={change.isPending}
+          pending={change.isPending || (asksReach && reach === null)}
           onConfirm={() => change.mutate(asked, { onSettled: () => setAsked(null) })}
-        />
+        >
+          {asksReach && (
+            <fieldset className="space-y-2">
+              <legend className="mb-2 font-medium text-primary">Where does it pass on what it is given?</legend>
+              {([...Object.entries(REACHES), ["unknown", "I do not know"]] as [Reach | "unknown", string][]).map(([one, says]) => (
+                <label key={one} className="flex cursor-pointer gap-3 rounded-control border border-strong p-3 hover:bg-hover has-checked:border-accent has-checked:bg-accent-subtle">
+                  <input type="radio" name="reach" className="mt-0.5 size-4 accent-accent" checked={reach === one} onChange={() => setReach(one)} />
+                  <span className="text-primary">{says}</span>
+                </label>
+              ))}
+              <p className="text-xs text-muted">For policies that hold what an agent sends. If you do not know, its calls count as sends.</p>
+            </fieldset>
+          )}
+        </Confirm>
       )}
     </>
+  );
+}
+
+const REACHES: Record<Reach, string> = {
+  nowhere: "Nowhere: it only works on this computer",
+  own: "Only our own systems, such as the company's chat",
+  outside: "Outside: it can send something to others",
+};
+
+/** For policies that hold what an agent sends. Gatehold cannot find it out by itself. */
+function ReachChoice({ server }: { server: ServerDetail }) {
+  const isAdmin = useCan("admin");
+  const change = useAction(
+    (reach: Reach | null) => call(`servers/${encodeURIComponent(server.id)}/reach`, { method: "PUT", json: { reach } }),
+    { said: "Saved." },
+  );
+  return (
+    <Section title="Where it passes things on">
+      <Select aria-label="Where it passes things on" disabled={!isAdmin || change.isPending} value={server.reach ?? ""} onChange={(event) => change.mutate((event.target.value || null) as Reach | null)}>
+        <option value="">Not known</option>
+        {(Object.keys(REACHES) as Reach[]).map((one) => <option key={one} value={one}>{REACHES[one]}</option>)}
+      </Select>
+      <p className="mt-2 text-xs text-muted">For policies about what an agent sends. As long as it is not known, or the server is not approved, its calls count as sends, except for tools that Gatehold knows to send nothing.</p>
+      <CodeHost server={server} disabled={!isAdmin} />
+    </Section>
+  );
+}
+
+/** Lets a policy tell which repository a server's tools write to. */
+function CodeHost({ server, disabled }: { server: ServerDetail; disabled: boolean }) {
+  const [host, setHost] = useState(server.code_host ?? "");
+  const change = useAction(
+    () => call(`servers/${encodeURIComponent(server.id)}/reach`, { method: "PUT", json: { reach: server.reach, code_host: host.trim() || null } }),
+    { said: "Saved." },
+  );
+  return (
+    <form className="mt-4 space-y-1.5" onSubmit={(event) => { event.preventDefault(); change.mutate(); }}>
+      <Field label="Its code host, if it works with one" hint="Then its writes to your private repositories do not count as sends.">
+        {(props) => (
+          <div className="flex gap-2">
+            <Input {...props} disabled={disabled} value={host} placeholder="github.com" spellCheck={false} onChange={(event) => setHost(event.target.value)} />
+            <Button type="submit" disabled={disabled || change.isPending || host.trim() === (server.code_host ?? "")}>Save</Button>
+          </div>
+        )}
+      </Field>
+    </form>
   );
 }
 

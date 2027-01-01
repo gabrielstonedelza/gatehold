@@ -48,6 +48,14 @@ class ToolApprovalState(StrEnum):
     REJECTED = "rejected"
 
 
+class Reach(StrEnum):
+    """Where an MCP server passes on what it is given."""
+
+    NOWHERE = "nowhere"  # files, a local database
+    OWN = "own"  # the company's own chat or repositories
+    OUTSIDE = "outside"
+
+
 class RequestState(StrEnum):
     """Of a call that waits for a person."""
 

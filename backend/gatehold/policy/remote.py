@@ -6,6 +6,7 @@ The last ones received are kept on disk, so that they stay in force while the se
 import os
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
 
@@ -23,13 +24,28 @@ WAIT_SECONDS = 25.0
 """How long the server holds an unchanged snapshot before saying so."""
 
 
+UNDERSTANDS = "chain"
+"""Tells the server that this version knows policies with ``after`` and ``sends``. An older one
+would reject all policies because of them, and with them the kill switches."""
+
+
 class UnknownPoliciesError(Exception):
     pass
 
 
 class RemotePolicies:
-    def __init__(self, settings: Settings, server_id: str) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        server_id: str,
+        says: Callable[[], str] = lambda: "",
+        settle: Callable[[], None] = lambda: None,
+    ) -> None:
+        """``says`` is what this program tells of itself with each request. ``settle`` waits a
+        moment until it knows that, before a request that stays open for long."""
         self._server_id = server_id
+        self._says = says
+        self._settle = settle
         self._path: Path = settings.data_dir / "policies" / f"{server_id}.json"
         self._snapshot: Snapshot | None = None
         self._etag = ""
@@ -72,6 +88,7 @@ class RemotePolicies:
             log.warning("policies_not_saved", error=type(error).__name__)
 
     def _run(self) -> None:
+        self._settle()
         while not self._stop.is_set():
             started = time.monotonic()
             if not self._refresh(wait=WAIT_SECONDS if self._etag else 0):
@@ -83,8 +100,8 @@ class RemotePolicies:
         try:
             response = self._client.get(
                 self._url,
-                params={"server_id": self._server_id, "wait": wait},
-                headers={"If-None-Match": self._etag},
+                params={"server_id": self._server_id, "wait": wait, "understands": UNDERSTANDS},
+                headers={"If-None-Match": self._etag, "X-Gatehold-Wrapper": self._says()},
                 timeout=httpx2.Timeout(wait + 10, connect=1)
                 if wait
                 else httpx2.Timeout(3, connect=1),

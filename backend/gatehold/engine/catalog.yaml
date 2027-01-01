@@ -8,7 +8,8 @@
 internal_domains: [localhost, "*.localhost", "*.local", "*.internal", "*.lan", "*.test"]
 
 # Git remotes that belong to you, such as "github.com/your-org/". With none listed, pushing to a
-# remote that is given as a URL counts as external.
+# remote that is given as a URL counts as external. Host and owner have to be exactly the same, and
+# the name of the repository if it is given: "acme" alone matches nothing.
 internal_remotes: []
 
 sources:
@@ -21,6 +22,10 @@ sources:
     key_directory: '(?:^|/)\.aws$|(?:^|/)\.(?:ssh|gnupg)(?:/(?!known_hosts$|config$|[^/]*\.pub$).*)?$'
     personnel_finance: >-
       (?:^|/)(?:hr|human[ _-]resources|payroll|finance|salar(?:y|ies))/.*\.(?:xlsx?|csv|pdf|docx?|md|txt|json)$|(?:^|/)[^/]*(?:salar(?:y|ies)|payroll|compensation)[^/]*\.(?:xlsx?|csv|pdf|docx?|md|txt)$
+  # More of them, only for policies with `after`: what was enforced before stays as it was.
+  more_paths:
+    env_file: '(?:^|/)\.env(?!.*\.(?:example|sample|template|dist|defaults?|schema)$)(?:\.[\w-]+)+$|(?:^|/)\.envrc$|^/proc/[^/]+/environ$'
+    credentials: '(?:^|/)(?:\.config/gh/hosts\.yml|\.config/gcloud/.+|[^/]*\.tfstate(?:\.backup)?|config/database\.ya?ml|\.htpasswd|\.vault-token)$'
   # Names of tools that read secrets.
   tools:
     secrets_manager: '(?:get|read|fetch|access|reveal|list)\w*[_-]?secrets?(?:[_-]?(?:value|version))?$|vault[_-]?read'
@@ -34,6 +39,14 @@ scopes:
             "source:key_directory", "source:secrets_manager", "source:credential"]
   hr: ["source:personnel_finance", "source:database"]
   finance: ["source:personnel_finance", "source:database"]
+
+# Names of tools whose answers were written by other people. Used by policies with `after`, as
+# `outside:web` and so on. Every call to an outside address counts as `web`.
+outside:
+  web: '(?:^|_)(?:web|browser|crawl|scrape)(?:_|$)|web_?(?:search|fetch)|search_?web|^(?:fetch|browse|crawl|scrape)(?:_\w+)?$'
+  email: '(?:get|read|list|search|fetch)\w*_?(?:e?mails?|inbox|mailbox)|(?:gmail|outlook)\w*(?:get|read|list|search|fetch)'
+  ticket: '(?:get|read|list|search|fetch|view)\w*_(?:issues?|tickets?|pull_requests?|prs?|comments?|reviews?|discussions?)(?:_\w+)?$'
+  chat: '(?:slack|discord|teams|telegram|whatsapp)\w*(?:get|read|list|history|search|fetch)|(?:get|read|list)\w*_(?:channel|chat)_?(?:history|messages)'
 
 sinks:
   # Names of tools that send something out.

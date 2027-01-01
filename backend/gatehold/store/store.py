@@ -1,6 +1,6 @@
 """Both halves of Gatehold's storage, opened together."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Self
@@ -15,6 +15,7 @@ from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
 from gatehold.config import Settings
+from gatehold.engine.analyze import Analyzer
 from gatehold.engine.catalog import Catalog
 from gatehold.engine.engine import Engine
 from gatehold.events import EventBatch, new_id
@@ -27,6 +28,7 @@ from gatehold.store.approvals import Approvals
 from gatehold.store.caps import UsageCaps
 from gatehold.store.cases import Cases
 from gatehold.store.code import Code
+from gatehold.store.coverage import Coverage
 from gatehold.store.database import open_database
 from gatehold.store.events import EventStore, summary
 from gatehold.store.exporters import Exporters
@@ -93,6 +95,8 @@ class Store:
     analyst: AnalystStore
     storage: Storage
     _write: Writer
+    coverage: Coverage = field(default_factory=Coverage)
+    """What was heard from the programs that ask this server."""
 
     @classmethod
     def open(cls, settings: Settings) -> Self:
@@ -151,6 +155,11 @@ class Store:
             Packages(database, write, options),
             settings.data_dir / "code-guard.key",
             policies.invalidate,
+            policies=policies.all,
+            analyzer=Analyzer(Catalog.load(settings.catalog)),
+            private=lambda: [
+                name for name, until in options.private_repositories.items() if until > now()
+            ],
         )
         store = cls(
             database=database,
@@ -235,6 +244,11 @@ class Store:
             for event in batch.events
         ]
         return batch.model_copy(update={"events": events})
+
+    def note(self, actor: str, action: str, target: str) -> None:
+        """In the audit log, for what changes nothing in the database."""
+        with self._write() as db:
+            audit.record(db, actor, action, target)
 
     def set_detection_status(
         self, detection_id: str, status: DetectionStatus, *, actor: str

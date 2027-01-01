@@ -2,7 +2,9 @@
 
 import hashlib
 import json
+import time
 from collections.abc import Iterable
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -32,6 +34,7 @@ from gatehold.store.models import (
     Tool,
     ToolApproval,
     ToolVersion,
+    now,
 )
 from gatehold.store.models import Policy as PolicyRow
 from gatehold.store.writer import Writer
@@ -50,6 +53,14 @@ MAX_FILE_BYTES = 1_000_000
 
 class FromFileError(Exception):
     """The policy is defined in a file, and can only be changed there."""
+
+
+TRIAL = timedelta(days=1)
+"""How long a policy that looks back has to watch before it may hold calls."""
+
+
+class NoTrialError(Exception):
+    """The policy has not watched real work for long enough."""
 
 
 class UntestedError(Exception):
@@ -73,6 +84,8 @@ class Policies:
         self._fingerprint: tuple[tuple[str, int, int], ...] | None = None
         self._version = 0
         self._snapshots: dict[str, Snapshot] = {}
+        self._old_wrappers: dict[str, float] = {}
+        """When a wrapper that does not know all policies last asked, by server."""
         self.switches: KillSwitches | None = None
         self.caps: UsageCaps | None = None
         self.profiles: Profiles | None = None
@@ -198,8 +211,11 @@ class Policies:
     def put(self, policy: Policy, *, untested: bool = False, actor: str) -> None:
         if policy.name in self.names_from_files():
             raise FromFileError
-        if policy.enforces and not untested and not self.tested([policy]):
-            raise UntestedError
+        if policy.enforces and not untested:
+            if not self.tested([policy]):
+                raise UntestedError
+            if self.needs_trial(policy) and not self._watched_long_enough(policy):
+                raise NoTrialError
         content = {
             "enabled": policy.enabled,
             "mode": policy.mode,
@@ -214,6 +230,8 @@ class Policies:
                 row = PolicyRow(name=policy.name, action=policy.action)
             row.sqlmodel_update(content)
             db.add(row)
+            if self.options and policy.conditions.after:
+                self.options.note_trial(db, policy.name, policy.digest if policy.enabled else None)
             audit.record(
                 db,
                 actor,
@@ -232,10 +250,30 @@ class Policies:
             if row is None:
                 raise NotFoundError
             db.delete(row)
+            if self.options and name in self.options.policy_trials:
+                self.options.note_trial(db, name, None)
             audit.record(db, actor, "policy.delete", f"policy:{name}")
         self.invalidate()
 
     # --- Tests
+
+    def needs_trial(self, policy: Policy) -> bool:
+        """Recorded calls do not say how often such a policy would ask: what agents do with their
+        own tools is not among them. So it has to watch real work first."""
+        if not policy.conditions.after or policy.name in self.names_from_files():
+            return False
+        current = next((one for one in self.all() if one.name == policy.name), None)
+        # What is in force already may be switched off and on again.
+        return current is None or not (current.enforces and current.digest == policy.digest)
+
+    def watched_since(self, policy: Policy) -> datetime | None:
+        trials = self.options.policy_trials if self.options else {}
+        digest, since = trials.get(policy.name, ("", None))
+        return since if digest == policy.digest else None
+
+    def _watched_long_enough(self, policy: Policy) -> bool:
+        since = self.watched_since(policy)
+        return since is not None and now() - since >= TRIAL
 
     def mark_tested(self, policies: Iterable[Policy], *, actor: str) -> None:
         with self._write() as db:
@@ -266,6 +304,18 @@ class Policies:
         """Changes whenever a snapshot may have changed."""
         return self._version
 
+    def heard_from(self, server_id: str, *, old: bool) -> None:
+        if old:
+            self._old_wrappers[server_id] = time.monotonic()
+
+    def outdated(self) -> list[str]:
+        """The names of servers that an old ``gatehold wrap`` runs now. It asks twice a minute."""
+        since = time.monotonic() - 60
+        ids = [server_id for server_id, at in list(self._old_wrappers.items()) if at > since]
+        with DbSession(self._database) as db:
+            servers = [db.get(McpServer, server_id) for server_id in ids]
+        return sorted({server.name for server in servers if server})
+
     def snapshot(self, server_id: str) -> Snapshot:
         if known := self._snapshots.get(server_id):
             return known
@@ -294,6 +344,9 @@ class Policies:
                 ],
                 policies=self.all(),
                 server_status=server.status if server else ServerStatus.UNAPPROVED,
+                reach=server.reach if server else None,
+                code_host=server.code_host if server else None,
+                private_repositories=self.options.private_repositories if self.options else {},
                 tools={
                     tool.name: ToolHashes(
                         current=tool.desc_hash,

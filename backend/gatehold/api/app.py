@@ -51,6 +51,7 @@ from gatehold.governance import daily
 from gatehold.policy.guard import Guard
 from gatehold.proxy import http
 from gatehold.proxy.recorder import Recorder
+from gatehold.proxy.windows import Windows
 from gatehold.store.store import Store
 
 log = structlog.get_logger(__name__)
@@ -114,6 +115,7 @@ def create_app(settings: Settings) -> FastAPI:
         app.state.passkeys = Passkeys(store.accounts, settings.console_origin)
         app.state.ingest_token = settings.load_ingest_token()
         app.state.snapshots = Snapshots()
+        app.state.coverage = store.coverage
         app.state.admin_token = settings.load_admin_token()
         app.state.setup_token = SetupToken()
         if not store.accounts.exist():
@@ -125,8 +127,21 @@ def create_app(settings: Settings) -> FastAPI:
                 url=f"{settings.console_origin}/setup#token={token}",
             )
         app.state.analyzer = Analyzer(Catalog.load(settings.catalog))
+        if unclear := app.state.analyzer.catalog.unclear_remotes:
+            log.warning(
+                "internal_remotes_unclear",
+                entries=unclear,
+                effect="pushes to them count as sends",
+                advice="Give host, owner and name, such as github.com/acme.",
+            )
         app.state.guard = Guard(store.policies.snapshot, settings.policy_on_failure)
         app.state.conversations = http.Conversations(app.state.analyzer)
+        app.state.windows = Windows(
+            settings.windows_dir,
+            app.state.ingest_token.encode(),
+            settings.known_agents,
+            app.state.coverage.over_http,
+        )
         app.state.analyst = Analyst(store, settings, detections.find_evidence)
         assert settings.export_dir is not None  # noqa: S101 (Settings fills it in)
         dispatcher = Dispatcher(

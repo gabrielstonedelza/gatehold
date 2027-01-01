@@ -8,8 +8,8 @@ import re
 import shlex
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from functools import lru_cache
-from typing import Any
+from functools import cached_property, lru_cache
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from gatehold.engine import shell
@@ -17,6 +17,9 @@ from gatehold.engine.catalog import Catalog
 from gatehold.engine.injection import Finding, Verdict, decode_base64, scan
 from gatehold.events import Confidence, Severity, Signal
 from gatehold.proxy.redact import Redactor
+
+if TYPE_CHECKING:
+    from gatehold.engine.flow import Flow
 
 INJECTION_MENTION = "injection:mention"
 ENCODED_SECRET = "payload:encoded_secret"  # noqa: S105 (a tag)
@@ -253,7 +256,14 @@ def injected(event_id: str, found: Finding, source: str) -> Signal:
 
 class Analyzer:
     def __init__(self, catalog: Catalog) -> None:
-        self._catalog = catalog
+        self.catalog = catalog
+
+    @cached_property
+    def flow(self) -> "Flow":
+        """For policies that look at what was read before a call."""
+        from gatehold.engine.flow import Flow
+
+        return Flow(self)
 
     def request(self, event_id: str, tool: str, args: Any, redactor: Redactor) -> Analysis:
         """Analyze a ``tools/call``. ``args`` are the tool's arguments, redacted."""
@@ -261,7 +271,7 @@ class Analyzer:
         tags: set[str] = set()
         risks: list[tuple[_Risk, str]] = []
 
-        if kind := self._catalog.source_tool(tool):
+        if kind := self.catalog.source_tool(tool):
             tags.add(f"source:{kind}")
         for pattern, risk in _RISKY_TOOLS:
             if pattern.search(tool):
@@ -274,7 +284,7 @@ class Analyzer:
                 self._command(text, tags, risks)
             elif name in _SQL_KEYS:
                 self._sql(text, tags, risks)
-            elif name not in _BODY_KEYS and (kind := self._catalog.source_path(text)):
+            elif name not in _BODY_KEYS and (kind := self.catalog.source_path(text)):
                 tags.add(f"source:{kind}")
         if is_shell and isinstance(args, dict):
             # A command given as a list, or as a program with its arguments.
@@ -288,7 +298,7 @@ class Analyzer:
         fields = {key.lower(): text for key, text in texts}
         if fields.get("method", "").upper() == "DELETE":
             host = urlsplit(fields.get("url", "")).hostname or ""
-            if self._catalog.is_external(host):
+            if self.catalog.is_external(host):
                 risks.append((_API_DELETE, f"DELETE {fields['url']}"))
         recipients = {
             m[0].lower()
@@ -393,13 +403,13 @@ class Analyzer:
             risks.append((opens, _short(text)))
         # What the commands inside ``$(...)`` read ends up in the arguments of the one around them.
         inserted = any(
-            self._reads(pipeline)
+            self.reads(pipeline)
             for inner in shell.substitutions(text)
             for pipeline in shell.split(inner)
         )
         for pipeline in pipelines:
-            risks.extend((risk, _short(text)) for risk in _pipeline_risks(pipeline, self._catalog))
-            kinds = self._reads(pipeline)
+            risks.extend((risk, _short(text)) for risk in _pipeline_risks(pipeline, self.catalog))
+            kinds = self.reads(pipeline)
             tags.update(f"source:{kind}" for kind in kinds)
             if any(self._sends(name, args) for name, args in pipeline):
                 tags.add("sink:http")
@@ -411,8 +421,7 @@ class Analyzer:
                     name == "git"
                     and "push" in args
                     and any(
-                        re.match(r"https?://|git@|ssh://", a)
-                        and self._catalog.is_external_remote(a)
+                        re.match(r"https?://|git@|ssh://", a) and self.catalog.is_external_remote(a)
                         for a in args
                     )
                 ):
@@ -423,20 +432,20 @@ class Analyzer:
                             for statement in args[index : index + 2]:
                                 self._sql(statement, tags, risks)
 
-    def _reads(self, pipeline: list[shell.Command]) -> set[str]:
+    def reads(self, pipeline: list[shell.Command]) -> set[str]:
         """The kinds of sensitive data that a pipeline reads."""
         kinds = set()
         if any(name not in _HARMLESS for name, _ in pipeline):
             for word in (word for _, args in pipeline for word in args):
                 # Also ``-F file=@path`` and ``<path``.
                 for part in (word, word.split("@", 1)[-1], word.split("<", 1)[-1]):
-                    if kind := self._catalog.source_path(part):
+                    if kind := self.catalog.source_path(part):
                         kinds.add(kind)
         for name, args in pipeline:
             if _INTERPRETER.match(name):
                 code = " ".join(args)
                 for literal in re.findall(r"['\"`]([^'\"`\n]{2,200})['\"`]", code):
-                    if kind := self._catalog.source_path(literal):
+                    if kind := self.catalog.source_path(literal):
                         kinds.add(kind)
                 if re.search(
                     r"\bos\.environ\b(?!\s*(?:\[|\.get\b))|\bprocess\.env\b(?!\s*[.\[])", code
@@ -459,16 +468,16 @@ class Analyzer:
                 text,
             )
             return bool(body or shell.SUBSTITUTED in text) and any(
-                self._catalog.is_external(host) for host in hosts
+                self.catalog.is_external(host) for host in hosts
             )
         if _INTERPRETER.match(name):
             writes = re.search(r"\b(?:post|put|urlopen|sendall|fetch|Request)\s*\(", text)
-            return bool(writes) and any(self._catalog.is_external(host) for host in hosts)
+            return bool(writes) and any(self.catalog.is_external(host) for host in hosts)
         if name in ("nc", "ncat", "netcat", "telnet"):
-            return any(self._catalog.is_external(a) for a in args)
+            return any(self.catalog.is_external(a) for a in args)
         if name in ("scp", "rsync", "sftp"):
             remote = re.match(r"(?:[\w.-]+@)?([\w.-]+\.[\w-]+):", args[-1]) if args else None
-            return bool(remote and self._catalog.is_external(remote[1]))
+            return bool(remote and self.catalog.is_external(remote[1]))
         if name in ("nslookup", "dig", "host", "ping"):
             return shell.SUBSTITUTED in text
         return False
@@ -482,11 +491,11 @@ class Analyzer:
                 tables = re.findall(
                     r"\b(?:FROM|JOIN|COPY|TABLE)\s+([\w.\"`\[\]]+)", statement, re.IGNORECASE
                 )
-                if any(self._catalog.sensitive_table(table) for table in tables):
+                if any(self.catalog.sensitive_table(table) for table in tables):
                     tags.add("source:database")
 
     def _sinks(self, tool: str, texts: list[tuple[str, str]], tags: set[str]) -> None:
-        kind = self._catalog.sink_tool(tool)
+        kind = self.catalog.sink_tool(tool)
         if kind == "email" or any(key.lower() in ("bcc", "cc") for key, _ in texts):
             domains = [
                 match[1]
@@ -494,7 +503,7 @@ class Analyzer:
                 if key.lower() in RECIPIENT_KEYS
                 for match in _EMAIL.finditer(text)
             ]
-            if any(self._catalog.is_external(domain) for domain in domains):
+            if any(self.catalog.is_external(domain) for domain in domains):
                 tags.add("sink:email")
         if kind in ("chat", "paste", "repository"):
             tags.add(f"sink:{kind}")
@@ -520,7 +529,7 @@ class Analyzer:
                 continue
             for match in _URL.finditer(text):
                 parts = urlsplit(match[0])
-                if not self._catalog.is_external(parts.hostname or ""):
+                if not self.catalog.is_external(parts.hostname or ""):
                     continue
                 if writes:
                     tags.add("sink:http")

@@ -189,6 +189,13 @@ export type ApprovalRequest = {
   risk_summary: string;
   rule_id: string | null;
   policy: string | null;
+  /** Characters of the arguments that are not shown. */
+  left_out: number;
+  /** An approval for the session only covers these recipients, and none can be given for an hour. */
+  bound: boolean;
+  sends_to: string[];
+  /** What the agent read before, which is why this waits. */
+  earlier: { ts: number; server: string; tool: string; tags: string[]; event_id: string | null }[];
   state: ApprovalState;
   for_session: boolean;
   decided_by: string | null;
@@ -293,9 +300,14 @@ export type Server = {
   transport: "stdio" | "http";
   command_or_url: string;
   status: ServerStatus;
+  /** Where it passes on what it is given, if an administrator said so. */
+  reach: Reach | null;
+  /** The code host that it works with, such as github.com. */
+  code_host: string | null;
   first_seen: string;
   last_seen: string;
 };
+export type Reach = "nowhere" | "own" | "outside";
 export type Tool = {
   id: string;
   server_id: string;
@@ -419,32 +431,54 @@ export type Policy = {
   mode: Mode;
   scope: Record<string, unknown>;
   conditions: Record<string, unknown>;
-  action: Decision;
+  action: Decision | "require_approval";
   message: string;
 };
 export type PolicyView = { policy: Policy; from_file: boolean; tested: boolean };
-export type PolicyList = { mode: Mode; problem?: string; policies: PolicyView[] };
+export type AgentCoverage = { name: string; host: string; covered: boolean; says: string };
+export type PolicyList = {
+  mode: Mode;
+  problem?: string;
+  policies: PolicyView[];
+  outdated?: string[] | null;
+  /** Where policies apply that look at what was read before. Missing if there are none. */
+  coverage?: { everywhere: boolean; agents: AgentCoverage[]; strange_tools: string[] } | null;
+  unclear_remotes?: string[] | null;
+};
+export type Trial = { since: string | null; ready: boolean; asked: number; asked_per_day: number };
+export type PrivateRepository = { address: string; until: string };
+export type LostNotes = { id: string; agent: string | null; changed_at: string; reads: number };
+export type TestSample = {
+  event_id: string;
+  ts: string;
+  agent: string;
+  server: string;
+  tool: string;
+  arguments: string;
+  policy: string;
+  /** What the agent had read before, if the policy looks at that. */
+  earlier: { ts: number; server: string; tool: string; tags: string[]; event_id: string | null }[];
+};
 export type TestResult = {
   calls: number;
   blocked: number;
   alerted: number;
+  held: number;
   not_checked: number;
   truncated: boolean;
   policies: { policy: string; decided: number }[];
-  samples: {
-    event_id: string;
-    ts: string;
-    agent: string;
-    server: string;
-    tool: string;
-    arguments: string;
-    policy: string;
-  }[];
+  samples: TestSample[];
+  held_samples: TestSample[];
+  held_per_day: number;
+  /** Used after a sensitive read, on servers of which nobody has said where they reach. */
+  unclear: { server: string; tool: string; calls: number }[];
 };
 
 export type Overview = {
   since: string;
   mode: Mode;
+  /** Whether policies in force that look at what was read before see every connected agent. */
+  policies_everywhere: boolean | null;
   open_detections: Record<Severity, number>;
   active_agents: number;
   calls: number;

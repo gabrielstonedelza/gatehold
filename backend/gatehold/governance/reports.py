@@ -25,6 +25,7 @@ from gatehold.events import Decision, PolicyMode, ServerStatus, Severity
 from gatehold.governance import activity
 from gatehold.governance.text import cell, table
 from gatehold.store import audit
+from gatehold.store.coverage import policies_everywhere
 from gatehold.store.models import (
     Agent,
     AgentProfile,
@@ -152,6 +153,8 @@ class Evidence:
             )
             self.audit = audit.verify(db)
         self.policies = store.policies.all()
+        self.everywhere = policies_everywhere(store)
+        self.connected = store.coverage.agents()
         self.simulation = store.simulations.latest()
         hours = int((period.until - period.since).total_seconds() // 3600)
         self.calls: Counter[Decision] = Counter()
@@ -201,7 +204,23 @@ class Evidence:
     def _policies(self) -> list[str]:
         enabled = [p for p in self.policies if p.enabled]
         enforced = sum(p.mode is PolicyMode.ENFORCE for p in enabled)
-        return [f"{len(enabled)} policies are enabled, {enforced} of them enforced."]
+        found = [f"{len(enabled)} policies are enabled, {enforced} of them enforced."]
+        if self.everywhere is False:
+            gaps = [f"{one.name} on {one.host}" for one in self.connected if not one.covered]
+            found.append(
+                "Those that depend on what was read before are not in force everywhere yet. They "
+                "do not see everything that these do: "
+                f"{', '.join(dict.fromkeys(gaps)) or 'agents with an older Gatehold'}."
+            )
+        elif self.everywhere:
+            found.append(
+                "Those that depend on what was read before see everything that was connected when "
+                "this report was made."
+                if self.connected
+                else "Nothing was connected when this report was made, so it cannot say what those "
+                "see that depend on what was read before."
+            )
+        return found
 
     def _approvals(self) -> list[str]:
         states = Counter(a.state.value for a in self.approvals)

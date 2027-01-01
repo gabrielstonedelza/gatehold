@@ -39,7 +39,7 @@ simple questions have no answer:
 | The risk | What Gatehold does about it |
 |---|---|
 | Text that an agent reads tells it what to do | Looks for instructions in what tools return, and for actions that follow from them |
-| A secret is read, then sent away | Connects the two calls, reports them together, and can block the second |
+| A secret is read, then sent away | Connects the two calls and reports them together. A [policy](policies.md#stop-a-theft-before-the-last-step) can hold the second until a person agrees |
 | A tool changes after it was approved | Keeps every version, shows the difference, and can block it until a person looks |
 | A server that nobody approved | Lists every server and tool, and reports new ones |
 | A command that destroys something | Reports it, and blocks it if a policy says so |

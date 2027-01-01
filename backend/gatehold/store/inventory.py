@@ -9,7 +9,7 @@ import structlog
 from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
-from gatehold.control import ToolApprovalState
+from gatehold.control import Reach, ToolApprovalState
 from gatehold.events import Direction, EventBatch, SessionInfo, ToolDefinition, client_type
 from gatehold.store import audit
 from gatehold.store.models import (
@@ -229,6 +229,26 @@ class Inventory:
         db.add(tool)
         db.flush()
         return change
+
+    def set_server_reach(
+        self, server_id: str, reach: Reach | None, code_host: str | None = None, *, actor: str
+    ) -> None:
+        with self._write() as db:
+            server = db.get(McpServer, server_id)
+            if server is None:
+                raise NotFoundError
+            server.reach, server.code_host = reach, code_host
+            db.add(server)
+            audit.record(
+                db,
+                actor,
+                "server.set_reach",
+                f"server:{server_id}",
+                name=server.name,
+                reach=reach.value if reach else None,
+                code_host=code_host,
+            )
+        self._changed()
 
     def set_server_status(
         self, server_id: str, status: ServerStatus, reviewed: str | None = None, *, actor: str

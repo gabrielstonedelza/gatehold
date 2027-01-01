@@ -38,6 +38,7 @@ Until Gatehold is set up, the API answers 503 to everyone without the administra
 | `GET /api/agents?needs_owner=true` | Agents, with their profile mode and owner |
 | `GET /api/servers?status=unapproved` | Servers, optionally by status |
 | `GET /api/servers/{id}` | One server with its tools, its agents and its current `revision` |
+| `PUT /api/servers/{id}/reach` | `{"reach": "nowhere"}`, `own`, `outside` or `null`: where it passes on what it is given, and `code_host` such as `github.com`. For [policies with `sends`](policies.md#stop-a-theft-before-the-last-step) |
 | `PATCH /api/servers/{id}` | `{"status": "approved", "revision": "..."}`, or `blocked` or `unapproved` |
 | `GET /api/tools?state=changed` | Tools, most recently changed first. States: `new`, `approved`, `changed` |
 | `GET /api/tools/{id}` | One tool with all versions of its definition |
@@ -108,9 +109,12 @@ with its rule, line and advice, and without code. If something stops, `guide` li
 
 | Request | Purpose |
 |---|---|
-| `GET /api/policies` | All policies, and whether anything is enforced |
+| `GET /api/policies` | All policies, whether anything is enforced, and what of the connected agents they see |
 | `PUT /api/policies/{name}` | Create or replace one, sent as YAML or JSON |
 | `DELETE /api/policies/{name}` | Delete one |
+| `GET /api/policies/{name}/trial` | What a policy with `after` found since it watches, and whether it may be enforced |
+| `GET`, `PUT /api/policies/repositories` | Your private repositories. `{"address": "github.com/acme/app", "private": true}` adds one for 90 days |
+| `GET /api/policies/notes`, `POST /api/policies/notes/{id}/clear` | Windows with missing notes, and clearing one |
 | `POST /api/policies/test?days=7` | Try out the policies that you send, or the stored ones. Or `?session_id=...` |
 
 The API refuses to let a blocking policy block before it was tested as it is, unless you add

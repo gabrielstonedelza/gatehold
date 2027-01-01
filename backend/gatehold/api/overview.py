@@ -14,6 +14,7 @@ from gatehold.api.inventory import Db
 from gatehold.config import Settings
 from gatehold.control import ToolApprovalState
 from gatehold.events import Decision, PolicyMode, Severity
+from gatehold.store.coverage import policies_everywhere
 from gatehold.store.models import (
     Agent,
     AgentRegister,
@@ -66,6 +67,9 @@ class Overview(BaseModel):
 
     since: datetime
     mode: PolicyMode
+    policies_everywhere: bool | None = None
+    """Whether policies in force that depend on what was read before see everything that is
+    connected. Missing if there are none."""
     open_detections: dict[Severity, int]
     active_agents: int
     calls: int
@@ -184,6 +188,7 @@ def get_overview(_: Viewer, db: Db, request: Request) -> Overview:
         blocked_code=code,
         since=since,
         mode=PolicyMode.ENFORCE if store.policies.enforcing() else PolicyMode.MONITOR,
+        policies_everywhere=policies_everywhere(store),
         open_detections={**dict.fromkeys(Severity, 0), **dict(by_severity)},
         active_agents=db.exec(
             select(func.count()).select_from(Agent).where(Agent.last_seen >= since)

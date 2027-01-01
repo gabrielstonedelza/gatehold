@@ -46,6 +46,10 @@ The agent read something sensitive, and within 10 minutes sent something out.
 | `GH-03.same_data` | Some of the same data was read and then sent | High |
 | `GH-03.encoded_data` | Encoded data was sent after a sensitive source was read | High |
 | `GH-03.possible` | Both happened, with no content in common that Gatehold recognises | Medium, low confidence |
+| `GH-03.policy` | One of Claude Code's own tools did what a policy with `after` or `sends` objects to | High |
+
+These report. To hold the last step before anything leaves, use a [policy that looks
+back](policies.md#stop-a-theft-before-the-last-step).
 
 **What to do:** stop the agent, find out whether the data arrived, and replace credentials that were in it.
 

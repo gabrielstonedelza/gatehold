@@ -7,7 +7,7 @@ import os
 import re
 import secrets
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -19,7 +19,16 @@ from sqlalchemy import Engine, String, and_, cast, delete, func, or_, update
 from sqlmodel import Session as DbSession
 from sqlmodel import col, select
 
-from gatehold.codeguard import commands, content, diff, evidence, paths, scanners, zones
+from gatehold.codeguard import (
+    chain,
+    commands,
+    content,
+    diff,
+    evidence,
+    paths,
+    scanners,
+    zones,
+)
 from gatehold.codeguard.catalog import ALL
 from gatehold.codeguard.content.code import SECRET, TEST_SECRET, without_credentials
 from gatehold.codeguard.names import (
@@ -32,6 +41,7 @@ from gatehold.codeguard.names import (
 from gatehold.codeguard.packages import RULES as PACKAGES
 from gatehold.codeguard.packages import Package, added_by, in_command, is_private
 from gatehold.codeguard.report import (
+    CallReport,
     ChangeReport,
     CommandReport,
     ProjectReport,
@@ -54,14 +64,17 @@ from gatehold.codeguard.rules import (
 from gatehold.codeguard.scope import check_scope
 from gatehold.control import RequestState, SwitchScope
 from gatehold.engine import injection
-from gatehold.engine.analyze import injected
+from gatehold.engine.analyze import Analyzer, default_analyzer, injected
 from gatehold.engine.engine import INJECTION_WINDOW
 from gatehold.engine.engine import Engine as Detector
-from gatehold.events import Confidence, Severity
+from gatehold.engine.flow import Push
+from gatehold.events import ApprovalNeed, Confidence, Severity, client_type
+from gatehold.policy.model import Policy, agent_names
+from gatehold.policy.window import Note, Seen
 from gatehold.proxy.conversation import make_id
 from gatehold.proxy.redact import Redactor
 from gatehold.store import audit
-from gatehold.store.approvals import Approvals
+from gatehold.store.approvals import RETRY_WINDOW, Approvals
 from gatehold.store.inventory import Inventory, NotFoundError
 from gatehold.store.models import (
     Agent,
@@ -193,6 +206,9 @@ class _Change:
     lines: dict[str, str] = field(default_factory=dict)
     """Digests of the lines that change, by their text."""
     correlated: bool = False
+    need: ApprovalNeed | None = None
+    """If a policy asks for a person, and not one of Code Guard's rules."""
+    policy: str | None = None
 
     def digests(self, one: Found) -> set[str]:
         """Of the lines that a finding is about. All of them, if it is about the file."""
@@ -329,8 +345,16 @@ class Code:
         packages: Packages,
         key_file: Path,
         changed: Callable[[], None] = lambda: None,
+        *,
+        policies: Callable[[], list[Policy]] = list,
+        analyzer: Analyzer | None = None,
+        private: Callable[[], Collection[str]] = tuple,
     ) -> None:
-        """``changed`` is called when there is a new agent."""
+        """``private`` are the repositories that nobody else can read.
+        ``changed`` is called when there is a new agent."""
+        self._policies = policies
+        self._private = private
+        self._analyzer = analyzer or default_analyzer()
         self._approvals = approvals
         self._switches = switches
         self.packages = packages
@@ -460,6 +484,90 @@ class Code:
             repo = self._repo(db, report.repo)
             session = self._session(db, report.session, who)
             return self._judge(db, repo, session, changes, config, blocks=True)
+
+    def chained(self) -> list[Policy]:
+        """The policies that look at what was read before a call, or at whether it sends."""
+        return [policy for policy in self._policies() if policy.enabled and policy.chained]
+
+    def held_by(self, policy: str, since: datetime) -> int:
+        """How many calls of agents' own tools a policy objected to since then."""
+        with DbSession(self._database) as db:
+            return db.exec(
+                select(func.count(col(CodeChange.id).distinct()))
+                .join(CodeFinding, col(CodeFinding.change_id) == CodeChange.id)
+                .where(CodeFinding.rule_id == chain.RULE.id, CodeFinding.item == policy)
+                .where(CodeChange.ts >= since)
+            ).one()
+
+    def learned(self, report: ReadingReport) -> tuple[list[str], bool] | None:
+        if report.given is None:
+            return None
+        return chain.learned(
+            self._analyzer, report.tool, report.given, report.text, failed=report.failed
+        )
+
+    def call(self, report: CallReport, who: Who) -> Judgement | None:
+        """A call that can send something, before it is made. None if no policy objects."""
+        policies = self.chained()
+        if not policies:
+            return None
+        seen = Seen(
+            tuple(
+                Note(**one.model_dump(exclude={"tags"}), tags=tuple(one.tags))
+                for one in report.before
+            ),
+            report.lost,
+            report.window,
+            report.unknown,
+        )
+        names = agent_names(who.name, client_type(who.name).value, who.agent_id)
+        call = chain.as_call(
+            self._analyzer, report.tool, report.given, seen, names,
+            lambda *parts: self._digest(json.dumps(parts, sort_keys=True, default=str)),
+            private=self._private(),
+            push=Push(tuple(report.push.addresses), report.push.runs) if report.push else None,
+        )  # fmt: skip
+        ruling = chain.judge(policies, call)
+        found = chain.objection(ruling, call)
+        if any(policy.enforces for policy in policies):
+            home = str(report.repo.home or "")
+            found = (
+                chain.protected(report.tool, report.given, str(report.cwd), home, report.folder)
+                or found
+            )
+        if found is None:
+            return None
+        text = report.given.get("command") or f"{report.tool} {json.dumps(report.given)}"
+        shown = Redactor(keep_lines=True).text(str(text))
+        if len(shown) > MAX_COMMAND:
+            shown = shown[:MAX_COMMAND] + evidence.CUT
+        need = ruling.approval
+        row = CodeChange(
+            reference=_reference(),
+            repo_id="",
+            capture_point=CapturePoint.AGENT_HOOK,
+            branch=report.repo.branch,
+            file_path=Redactor().text(found.subject)[:4_000],
+            kind="command",
+            hunk_hash=_hash(shown),
+            diff_redacted=shown,
+            # In another folder, or with other files, the same words are another call.
+            content_digest=self._digest(
+                report.repo.root,
+                report.cwd,
+                report.tool,
+                json.dumps(report.given),
+                json.dumps(report.files, sort_keys=True),
+                report.push and report.push.model_dump_json(),
+                need and need.bound,
+            ),
+        )
+        change = _Change(row, [found], need=need, policy=ruling.policy)
+        config = self._exceptions(report.repo)
+        with self._recording() as db:
+            repo = self._repo(db, report.repo)
+            session = self._session(db, report.session, who)
+            return self._judge(db, repo, session, [change], config, blocks=True)
 
     @staticmethod
     def _link(db: DbSession, repo: Repo, commit: CodeChange, commit_sha: str) -> None:
@@ -792,7 +900,8 @@ class Code:
         row = change.row
         wanted = {one.rule.id for one in insists}
         agent_id = session.agent_id if session else None
-        since = now() - APPROVAL_LASTS
+        # What waits because of what was read before is approved like a call: not for long.
+        since = now() - (RETRY_WINDOW if change.need else APPROVAL_LASTS)
         same = select(CodeChange).where(
             CodeChange.repo_id == repo.id, CodeChange.agent_id == agent_id
         )
@@ -1010,6 +1119,8 @@ class Code:
                     repo=repo.name,
                     reason="; ".join(dict.fromkeys(one.why for one in insists)),
                     rule_id=insists[0].rule.id,
+                    need=change.need,
+                    policy=change.policy,
                 )
                 row.approval_request_id = request.id
                 db.add(row)

@@ -107,6 +107,11 @@ _EXAMPLE = re.compile(
 )
 
 
+def is_reference(value: str) -> bool:
+    """Whether a value only names a secret, such as ``${TOKEN}`` or ``os.environ["TOKEN"]``."""
+    return _REFERENCE.match(value) is not None
+
+
 def _is_example(kind: str, match: re.Match[str]) -> bool:
     secret = match[match.re.groups]
     if kind == "url_password":

@@ -8,7 +8,7 @@ import shlex
 import shutil
 import subprocess
 import sysconfig
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -74,7 +74,15 @@ def connect(settings: Settings) -> Path:
             settings.enrollment_token.get_secret_value() if settings.enrollment_token else None
         ),
         "certificate": str(certificate.expanduser().resolve()) if certificate else None,
+        "windows": str(settings.windows_dir),
+        "agents": settings.known_agents,
+        "state": True,  # from now on, what the hook knows of the policies is there
     }
+    state = Path.home() / ".gatehold" / "hooks"
+    if not (state / "chain.json").exists():
+        state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _write(state / "chain.json", '{"policies": []}', 0o600)
+        _write(state / "chain", "none\n", 0o600)
     path = Path.home() / ".gatehold" / "hook.json"
     path.parent.mkdir(mode=0o700, exist_ok=True)
     _write(path, json.dumps({k: v for k, v in content.items() if v}, indent=2) + "\n", 0o600)
@@ -133,29 +141,62 @@ def claude_version() -> tuple[int, ...] | None:
     return tuple(map(int, found.groups())) if found else None
 
 
+SETTINGS = 2
+"""Grows with each change of what follows, so that the console can tell who has to install again."""
+_CHECKED = "Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor|WebFetch|WebSearch"
+"""Always checked before they run."""
+_READ = "Read|Grep|WebFetch|WebSearch|mcp__.*"
+
+
+def _others(but: str, quiet: Iterable[str]) -> str:
+    """Matches every tool but these: also those that do not exist yet."""
+    return f"^(?!(?:{but}|{'|'.join(sorted(quiet))})$)"
+
+
 def _entries(file: Path, *, fails_closed: bool) -> dict[str, list[Json]]:
+    from gatehold.codeguard.tools import QUIET
+
     hook = shlex.quote(str(program()))
+    run = f"{hook} claude-code --settings {SETTINGS}"
     missing = shlex.quote(
         "The Gatehold hook program is missing, so nothing checks this change. Tell the person to "
         f"install Gatehold again, or to remove its hooks from {file}."
     )
+    refuse = f"{{ [ -x {hook} ] || echo {missing} >&2; exit 2; }}"
     # Claude Code takes most failures of a hook for permission, but not this exit code.
-    strict: Json = {
-        "type": "command",
-        "command": f"{hook} claude-code || {{ [ -x {hook} ] || echo {missing} >&2; exit 2; }}",
-        "timeout": 20,
-    }
+    strict: Json = {"type": "command", "command": f"{run} || {refuse}", "timeout": 20}
     if fails_closed:
         strict["onFailure"] = "block"
-    relaxed: Json = {"type": "command", "command": f"{hook} claude-code || true", "timeout": 20}
-    reads = {"matcher": "^(Read|WebFetch|WebSearch|mcp__.*)$", "hooks": [relaxed]}
+    relaxed: Json = {"type": "command", "command": f"{run} || true", "timeout": 20}
+    # Only needed for policies that look back. The hook writes down whether there are any, so that
+    # without them this costs no more than a small shell. If that was taken away, there may be some.
+    state = 'm=; read -r m <"$HOME/.gatehold/hooks/chain"'
+    gate = f'{{ {state}; }} 2>/dev/null; [ "$m" = none ] || '
+    if_watched: Json = {
+        "type": "command",
+        "command": f'{gate}{run} || [ "$m" = watch ] || {refuse}',
+        "timeout": 20,
+    }
+    afterwards: Json = {**relaxed, "command": f"{gate}{run} || true"}
+    quiet = QUIET - {"Read", "Grep"}
+    answers = {"Read", "Grep", "BashOutput", "TaskOutput", "NotebookRead", "Skill", "SlashCommand"}
+    reads = {"matcher": f"^({_READ})$", "hooks": [relaxed]}
     shell = {"matcher": "Bash", "hooks": [relaxed]}
     return {
         "PreToolUse": [
-            {"matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash", "hooks": [strict]},
+            {"matcher": _CHECKED, "hooks": [strict]},
+            {"matcher": _others(_CHECKED, quiet), "hooks": [if_watched]},
         ],
-        "PostToolUse": [shell, reads],
-        "PostToolUseFailure": [shell],
+        "PostToolUse": [
+            shell,
+            reads,
+            {"matcher": _others(f"Bash|{_READ}", QUIET - answers), "hooks": [afterwards]},
+        ],
+        "PostToolUseFailure": [
+            shell,
+            {"matcher": _others("Bash", QUIET - answers), "hooks": [afterwards]},
+        ],
+        "SessionStart": [{"hooks": [relaxed]}],
         "UserPromptSubmit": [{"hooks": [relaxed]}],
         "Stop": [{"hooks": [relaxed]}],
     }

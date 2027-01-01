@@ -25,6 +25,7 @@ from gatehold.control import (
     PolicyAction,
     ProfileMode,
     QuarantineAction,
+    Reach,
     ReportType,
     RequestState,
     RiskLevel,
@@ -160,6 +161,10 @@ class McpServer(SQLModel, table=True):
     transport: Transport = Field(sa_type=StrEnumType(Transport))
     command_or_url: str
     status: ServerStatus = Field(default=ServerStatus.UNAPPROVED, sa_type=StrEnumType(ServerStatus))
+    reach: Reach | None = Field(default=None, sa_type=StrEnumType(Reach))
+    """Where it passes on what it is given. Nothing until an administrator says so."""
+    code_host: str | None = None
+    """Where its tools look for repositories, if an administrator said so: ``github.com``."""
     first_seen: datetime = Field(default_factory=now, sa_type=UTCDateTime)
     last_seen: datetime = Field(default_factory=now, sa_type=UTCDateTime)
 
@@ -522,6 +527,13 @@ class ApprovalRequest(SQLModel, table=True):
     timeout_s: int = 120
     used_at: datetime | None = Field(default=None, sa_type=UTCDateTime)
     """When an approval that was given once was used up."""
+    left_out: int = 0
+    """Characters of the arguments that are not in ``args_redacted``."""
+    bound: str | None = None
+    """If set, an approval only covers calls with the same value."""
+    sends_to: list[str] = Field(default_factory=list, sa_type=JSON)
+    earlier: list[dict[str, Any]] = Field(default_factory=list, sa_type=JSON)
+    """The reads before this call, because of which it waits."""
 
 
 class UsageCap(SQLModel, table=True):

@@ -2,7 +2,7 @@
 
 A proxy asks; a person approves or denies; the proxy, which waits meanwhile, learns the state.
 Nobody deciding in time counts as a denial. An agent that stopped waiting can try the same call
-again within ten minutes of the approval, and it then goes through once.
+again within ten minutes of the approval. An approval lets one call out, whichever of the two it is.
 """
 
 import threading
@@ -15,7 +15,7 @@ from sqlmodel import col, select
 
 from gatehold.codeguard.names import CodeDecision
 from gatehold.control import ApprovalDecision, Effect, RequestState, SwitchScope
-from gatehold.events import Asked, EventBatch
+from gatehold.events import ApprovalNeed, Asked, EventBatch
 from gatehold.policy.profile import Rule
 from gatehold.store import audit
 from gatehold.store.grants import Grants
@@ -38,6 +38,11 @@ class DecidedError(Exception):
 
 class NoServerError(ValueError):
     """Only calls to an MCP server can be approved for an hour."""
+
+
+class BoundError(ValueError):
+    """What waits because of what the agent read before can only be approved once. Later calls
+    could carry it."""
 
 
 class Approvals:
@@ -90,6 +95,8 @@ class Approvals:
                 .where(ApprovalRequest.agent_id == info.agent_id)
                 .where(ApprovalRequest.server_id == info.server_id)
                 .where(ApprovalRequest.tool_name == asked.tool)
+                # An approval for one recipient, or for another reason, does not cover this.
+                .where(col(ApprovalRequest.bound) == asked.bound)
             )
             for_session = db.exec(
                 same.where(ApprovalRequest.session_id == info.session_id)
@@ -127,6 +134,10 @@ class Approvals:
                 rule_id=asked.rule_id,
                 policy=asked.policy,
                 timeout_s=asked.timeout_s or self._timeout_s,
+                left_out=asked.left_out,
+                bound=asked.bound,
+                sends_to=list(asked.sends_to),
+                earlier=[read.model_dump(mode="json") for read in asked.earlier],
             )
             db.add(request)
             db.flush()
@@ -150,12 +161,37 @@ class Approvals:
             self._changed()
         return created
 
+    def take(self, request_id: str) -> bool:
+        """Before a call that waited goes on: an approval lets one call out, and not also the next
+        one that is the same. False if another call was quicker, or nobody approved it."""
+        with self._write() as db:
+            request = db.get(ApprovalRequest, request_id)
+            if request is None or request.state is not RequestState.APPROVED:
+                return False
+            if request.for_session:
+                return True
+            if request.used_at is not None:
+                return False
+            request.used_at = now()
+            db.add(request)
+            return True
+
     # --- For Code Guard
 
     def ask_about_code(
-        self, db: DbSession, change: CodeChange, *, agent: str, repo: str, reason: str, rule_id: str
+        self,
+        db: DbSession,
+        change: CodeChange,
+        *,
+        agent: str,
+        repo: str,
+        reason: str,
+        rule_id: str,
+        need: ApprovalNeed | None = None,
+        policy: str | None = None,
     ) -> tuple[ApprovalRequest, dict[str, str]]:
-        """Inside a change that is going on. ``announce`` both once that is done."""
+        """Inside a change that is going on. ``announce`` both once that is done. ``need`` is what a
+        policy says that looks at what the agent read before."""
         assert change.agent_id and change.session_id and change.content_digest  # noqa: S101
         request = ApprovalRequest(
             agent_id=change.agent_id,
@@ -167,6 +203,10 @@ class Approvals:
             reason=reason[:1000],
             rule_id=rule_id,
             timeout_s=CODE_TIMEOUT_S,
+            policy=policy,
+            bound=need.bound if need else None,
+            sends_to=list(need.sends_to) if need else [],
+            earlier=[read.model_dump(mode="json") for read in need.earlier] if need else [],
         )
         db.add(request)
         db.flush()
@@ -243,6 +283,9 @@ class Approvals:
                 raise NotFoundError("grants")
             if decision is ApprovalDecision.APPROVE_HOUR and request.server_id is None:
                 raise NoServerError
+            lasts = decision in (ApprovalDecision.APPROVE_HOUR, ApprovalDecision.APPROVE_SESSION)
+            if lasts and request.bound is not None:
+                raise BoundError
             server = db.get(McpServer, request.server_id) if request.server_id else None
             server_name = server.name if server else None
             request.state = RequestState.APPROVED if approved else RequestState.DENIED
