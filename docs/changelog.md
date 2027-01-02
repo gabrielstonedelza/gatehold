@@ -2,7 +2,10 @@
 
 What changed in each version, and what to do about it. To upgrade, follow [Upgrade](upgrade.md).
 
-## Not released yet
+## 0.5.0 (1 January 2027)
+
+To update, run the install command again, then restart your agents. If you use Claude Code with Gatehold, also run
+`gatehold install claude-code` again. Your data stays, and nothing new is blocked. Migrations `0019` and `0020` run by themselves.
 
 - **A notification on your computer when something is blocked or needs your decision,** also when the console is closed. You can
   reject there, and **Approve…** opens the request in the console. For Claude Code and `gatehold wrap`, on macOS and Linux.
